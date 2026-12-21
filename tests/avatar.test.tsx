@@ -94,6 +94,9 @@ test('remote surfaces get the loop as one self-playing SVG at the chosen width',
     // a film strip of all 75 frames, slid one frame at a time by one CSS animation
     expect(source).toContain('steps(75)')
     expect(drawn).toContain('"isInteractive":true')
+    // any font lays out on the grid: held to 0.6em, each run placed by its middle
+    expect(source).toContain('font-size-adjust:ch-width .6')
+    expect(source).toContain('text-anchor:middle')
     // an explicit width keeps the pane from shrinking to nothing
     expect(drawn).toContain('"width":560')
     // one box for every skin: 560 x 462
