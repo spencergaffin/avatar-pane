@@ -20,24 +20,24 @@
     },
     "thinking": {
       "motion": "swing",
-      "loop": 3.5,
+      "loop": 3.6,
       "color": "#c9b3ff",
       "label": "Thinking",
-      "fps": 24
+      "fps": 30
     },
     "talking": {
       "motion": "pulse",
       "loop": 3,
       "color": "#9eecc8",
       "label": "Writing",
-      "fps": 25
+      "fps": 30
     },
     "tool": {
       "motion": "spin",
       "loop": 3,
       "color": "#ffc48a",
       "label": "Running",
-      "fps": 28
+      "fps": 30
     },
     "done": {
       "motion": "bounce",

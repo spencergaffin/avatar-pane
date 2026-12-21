@@ -48,14 +48,14 @@
     "idle": {
       "motion": "drift",
       "loop": 5,
-      "fps": 24,
+      "fps": 30,
       "color": "#bdf7c8",
       "label": "Idle"
     },
     "thinking": {
       "motion": "twist",
-      "loop": 4,
-      "fps": 24,
+      "loop": 2.2,
+      "fps": 30,
       "color": "#c9b3ff",
       "label": "Thinking"
     },
@@ -69,7 +69,7 @@
     "tool": {
       "motion": "spin",
       "loop": 5,
-      "fps": 28,
+      "fps": 30,
       "color": "#ffc48a",
       "label": "Running"
     },

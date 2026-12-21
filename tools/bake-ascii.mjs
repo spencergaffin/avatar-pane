@@ -82,9 +82,21 @@ try {
       // (same formulas for its motions) so we can add new ones. The camera framing still follows
       // Charlight's rules for a motion of the same kind.
       const TAU = Math.PI * 2
+      // the twist's height (0 the ring's bottom, 1 its top) at each ninth of a pass
+      const TWIST_PACE = [-0.550, -0.106, 0.063, 0.171, 0.243, 0.302, 0.353, 0.403, 0.452, 0.503, 0.558, 0.623, 0.700, 0.796, 0.918, 1.134, 1.550]
+      /** A smooth path through evenly spaced knots, never turning back (monotone cubic). */
+      const pace = (knots, t) => {
+        const n = knots.length - 1
+        const i = Math.min(n - 1, Math.floor(t * n))
+        const u = t * n - i
+        const d = j => knots[j + 1] - knots[j]
+        const m = j => (j <= 0 ? d(0) : j >= n ? d(n - 1) : d(j - 1) * d(j) <= 0 ? 0 : (2 * d(j - 1) * d(j)) / (d(j - 1) + d(j)))
+        const h00 = 2 * u ** 3 - 3 * u ** 2 + 1, h10 = u ** 3 - 2 * u ** 2 + u, h01 = -2 * u ** 3 + 3 * u ** 2, h11 = u ** 3 - u ** 2
+        return h00 * knots[i] + h10 * m(i) + h01 * knots[i + 1] + h11 * m(i + 1)
+      }
       const pose = (motion, phase, turns) => {
         const a = phase * turns * TAU
-        const p = { rx: 0, ry: 0, rz: 0, y: 0, s: 1, top: 0, bottom: 0 }
+        const p = { rx: 0, ry: 0, rz: 0, y: 0, s: 1, twist: null }
         switch (motion) {
           case 'spin': p.ry = a; break
           case 'tumble': p.rx = a * 2; p.rz = a; break
@@ -97,21 +109,24 @@ try {
           case 'pulse': p.ry = a; p.s = 1 + Math.sin(a * 2) * 0.08; break
           // end over end, with a small hop while it's edge-on
           case 'flip': p.rx = a; p.y = Math.abs(Math.sin(a)) * 0.12; break
-          // the top half turns over into a figure 8, then the bottom half keeps turning the same
-          // way until the whole ring has made half a turn: a ring again, never played backwards.
-          // A shape that looks the same turned half a turn (a donut) loops after one such twist;
-          // any other needs two, a whole turn. It rests a moment as a ring and as a full 8 (a
-          // frame held costs nothing to store, so the turning keeps its frame rate), and tips
-          // back a little to show the crossing.
+          // a twist that travels up through the ring, always turning the same way: it comes in
+          // at the bottom, where the ring meets the axis it turns about (a twist there shows
+          // nothing), rises through the middle as a figure 8 with its crossing where the twist
+          // is, and goes out at the top, leaving the ring turned half a turn: a ring again, so
+          // the next comes in from the bottom without a break. Every part of the ring keeps
+          // turning one way, pass after pass, and nothing is ever played backwards or held.
+          // A shape that looks the same turned half a turn (a donut) loops after one pass; any
+          // other needs two. Where the twist is at each moment (TWIST_PACE) was measured so
+          // that every frame changes the picture by about as much as the last: no stretch of
+          // the loop is slower than another. It tips back a little to show the crossing.
           case 'twist': {
             const cycles = turns * (symmetric ? 1 : 2)
-            const q = (phase * cycles) % 1
-            const done = Math.floor(phase * cycles) * Math.PI
-            const ease = x => (1 - Math.cos(Math.PI * Math.min(1, Math.max(0, x)))) / 2
-            const ring = 0.13, eight = 0.035, turning = 0.5 - ring - eight // shares of a cycle
-            p.top = done + Math.PI * ease((q - ring) / turning)
-            p.bottom = done + Math.PI * ease((q - 0.5 - eight) / turning)
-            p.rx = -0.25 * Math.sin(((p.top - p.bottom) / Math.PI) * (Math.PI / 2))
+            const k = Math.floor(phase * cycles)
+            const w = 1.1 // how much of the ring's height the twist spans
+            const c = pace(TWIST_PACE, (phase * cycles) % 1)
+            p.twist = { c, w, base: -(k + 1) * Math.PI }
+            const reach = 0.5 + w / 2 // from wholly below the ring to wholly above it
+            p.rx = -0.25 * Math.sin((Math.PI / 2) * Math.max(0, 1 - Math.abs(c - 0.5) / reach))
             break
           }
         }
@@ -128,12 +143,15 @@ try {
       const meshes = []
       subject.object.traverse(o => { if (o.isMesh && o.geometry?.attributes?.position) meshes.push(o) })
       const kept = meshes.map(m => ({ pos: m.geometry.attributes.position.array.slice(), nor: m.geometry.attributes.normal?.array.slice() }))
-      let twisted = '0 0'
-      const deform = (top, bottom) => {
-        const key = `${top} ${bottom}`
+      let twisted = 'none'
+      const deform = tw => {
+        const key = tw ? `${tw.c} ${tw.w} ${tw.base}` : 'none'
         if (key === twisted) return
         twisted = key
-        const turn = s => bottom + (top - bottom) * s
+        // the angle each height (0 the bottom, 1 the top) is turned by: half a turn more above
+        // the twist than below it, in a smooth step as wide as the twist
+        const step = x => (x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x))
+        const turn = tw ? s => tw.base + Math.PI * step((s - tw.c) / tw.w + 0.5) : () => 0
         meshes.forEach((m, k) => {
           const g = m.geometry
           const pos = g.attributes.position.array, nor = g.attributes.normal?.array
@@ -171,7 +189,7 @@ try {
               pos[i + 1] = src[i + 1]
               pos[i + 2] = -src[i] * Math.sin(al) + src[i + 2] * Math.cos(al)
             }
-            if (top === 0 && bottom === 0 && nor && kept[k].nor) nor.set(kept[k].nor)
+            if (!tw && nor && kept[k].nor) nor.set(kept[k].nor)
             else g.computeVertexNormals()
           }
           g.attributes.position.needsUpdate = true
@@ -187,7 +205,7 @@ try {
         r.spin.rotation.set(p.rx, p.ry, p.rz)
         r.spin.position.y = p.y
         r.spin.scale.setScalar(p.s)
-        deform(p.top, p.bottom)
+        deform(p.twist)
       }
       const anim = (s, motion) => ({
         ...DEFAULTS.anim, source: model ? 'file' : 'shape', aspect: '1:1', intro: 'none', color: 'one',

@@ -31,6 +31,39 @@ const CHAR_W = 6 // font-size 10, every font held to 0.6em per character (font-s
 const LINE_H = 12 // 1.2em: cells twice as tall as wide, as the frames are baked
 const fx = (n: number, d: number) => Number(n.toFixed(d)).toString()
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+const XHTML = 'http://www.w3.org/1999/xhtml'
+
+/**
+ * Every frame is a block of text (an HTML <pre> in the SVG's foreignObject),
+ * its rows as they are, so a frame costs its characters and little more, and the
+ * app lays out one block per frame rather than an element per row or run.
+ * font-size-adjust holds whatever font the app has to the grid's 0.6em per
+ * character, and a block is placed by its center column in `ch` (the font's own
+ * width), so a font wider or narrower than the grid only stretches the whole
+ * drawing evenly about its middle: no row sticks out past another.
+ */
+const textCss = (ink: string) => `pre{margin:0;font:10px/12px ui-monospace,Menlo,Consolas,"DejaVu Sans Mono",monospace;font-size-adjust:ch-width .6;white-space:pre;color:${ink}}.c{position:absolute;left:0;top:0;overflow:hidden}`
+
+/** A frame's rows as the text of its block, and how many blank rows and columns were left off its top and left. */
+function block(lines: string[]): { text: string; top: number; left: number } | null {
+  let top = 0
+  while (top < lines.length && !lines[top]!.trim()) top++
+  let bottom = lines.length
+  while (bottom > top && !lines[bottom - 1]!.trim()) bottom--
+  if (top >= bottom) return null
+  const rows = lines.slice(top, bottom).map(l => l.trimEnd())
+  const left = Math.min(...rows.filter(Boolean).map(l => l.search(/\S/)))
+  // never a newline first: an HTML parser drops one straight after <pre>
+  return { text: rows.map(l => esc(l.slice(left))).join('\n'), top, left }
+}
+
+/** Charlight's glow, a wide faint bloom under crisp characters: `std` its blur in the box's units, `slope` its strength. */
+function glowCss(std: number, slope: number, ink: string): string {
+  if (!(std > 0 && slope > 0)) return ''
+  const m = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})/i.exec(ink)
+  const color = m ? `rgba(${parseInt(m[1]!, 16)},${parseInt(m[2]!, 16)},${parseInt(m[3]!, 16)},${fx(Math.min(1, slope), 3)})` : ink
+  return `filter:drop-shadow(0 0 ${fx(std * 2, 2)}px ${color})`
+}
 
 /**
  * Twice the column every row of these frames is centered on: the average
@@ -51,18 +84,26 @@ function centerOf(frames: string[]): number {
 }
 
 /**
- * One line of a frame as SVG text, padded with spaces to be even about the
- * shared center column `c2 / 2`, which the viewBox puts at x = 0. Every row is placed by its middle at that one point (text-anchor), so
- * a row needs no x of its own, and a font wider or narrower than the grid
- * only stretches the whole drawing evenly: no row sticks out past another.
+ * A loop's frames as a film strip in one clipped box, `step` apart, in the
+ * loop's own units: the box is the drawing (w x h, its left edge at x0, so
+ * the center column `c2 / 2` is at x = 0), drawn at `fit` from (left, top) of
+ * the frame. `id` names the strip, for its animation.
  */
-function textLine(l: string, c2: number, y: number): string {
-  const s = l.search(/\S/)
-  if (s < 0) return ''
-  const e = l.trimEnd().length
-  const left = s - Math.min(s, c2 - e)
-  const right = Math.max(e, c2 - s) - e
-  return `<text y="${y}">${' '.repeat(left)}${esc(l.slice(s, e))}${' '.repeat(right)}</text>`
+function loopBox(frames: string[], id: string, place: { x0: number; w: number; h: number; c2: number; step: number; fit: number; left: number; top: number }, glow: string): string {
+  const pad = 6
+  let strip = ''
+  frames.forEach((f, j) => {
+    const b = block(f.split('\n'))
+    if (!b) return
+    // each block placed by the loop's center column, in the font's own widths
+    strip += `<pre style="top:${fx(j * place.step + pad + b.top * LINE_H, 3)}px;margin-left:${fx(b.left - place.c2 / 2, 1)}ch">${b.text}</pre>`
+  })
+  return (
+    `<div style="position:absolute;left:0;top:0;transform-origin:0 0;transform:matrix(${fx(place.fit, 8)},0,0,${fx(place.fit, 8)},${fx(place.left, 3)},${fx(place.top, 3)})">` +
+    `<div class="c" style="width:${fx(place.w, 3)}px;height:${fx(place.h, 3)}px;${glow}">` +
+    `<div id="${id}" style="position:absolute;left:${fx(-place.x0, 3)}px;top:0">${strip}</div>` +
+    `</div></div>`
+  )
 }
 
 /**
@@ -71,12 +112,12 @@ function textLine(l: string, c2: number, y: number): string {
  * A film strip: every frame stacked in one column, and one CSS animation that
  * slides the column up a frame at a time (`steps`). A single animation cannot
  * drift against itself, so no frame is ever skipped, doubled or left blank.
- * A frame that comes back (a swing or a symmetric spin repeats frames) is
- * written once, and the animation's keyframes visit the strip's frames in
- * order, going back to a frame as often as it comes back, so more detail
- * fits the cap. Nothing is drawn through <use>: each <use> is a second copy
- * the app builds as the drawing loads, and a drawing that loads slowly
- * starts its clock late, behind the drawing it takes over from.
+ * The column is HTML, so the browser can slide it on its own, off the page's
+ * main thread: when the app is busy (a long chat streaming in, a drawing
+ * loading), the loop keeps playing. A frame that comes back (a swing or a
+ * symmetric spin repeats frames) is written once, and the animation's keyframes
+ * visit the strip's frames in order, going back to a frame as often as it comes
+ * back, so more detail fits the cap.
  *
  * The drawing is scaled to fit whatever box the app gives it, centered, on
  * the background color; anything outside the current frame is clipped. The
@@ -95,29 +136,27 @@ export function buildSvg(frames: string[], ms: number, look: SvgLook, frame = FR
   const loop = (count * ms) / 1000
   // the drawing fitted into the frame, centered, as a flight places a loop's frame (placeLoop)
   const fit = Math.min(frame.width / w, frame.height / h)
-  const tx = (frame.width - w * fit) / 2 - x0 * fit
-  const ty = (frame.height - h * fit) / 2
+  const left = (frame.width - w * fit) / 2
+  const top = (frame.height - h * fit) / 2
   // frames stacked a whole number of pixels apart, so each lands on the same pixel grid
   const step = Math.ceil(h * fit - 1e-6) / fit
   // each distinct frame once, in the order they first come, and when each is shown
   const slot = new Map<string, number>()
   const shown: number[][] = []
-  let strip = ''
+  const distinct: string[] = []
   frames.forEach((f, i) => {
     let j = slot.get(f)
     if (j === undefined) {
       j = slot.size
       slot.set(f, j)
       shown.push([])
-      strip += `<g transform="translate(0 ${fx(j * step, 3)})">${f.split('\n').map((l, y) => textLine(l, c2, pad + (y + 1) * LINE_H - 3)).join('')}</g>`
+      distinct.push(f)
     }
     shown[j]!.push(i)
   })
   const repeats = slot.size < count
-  // Charlight's glow: a wide, faint bloom under crisp characters
-  const glow = look.glow > 0
-    ? `<filter id="g" x="-10%" y="-10%" width="120%" height="120%" color-interpolation-filters="sRGB"><feGaussianBlur in="SourceGraphic" stdDeviation="${(w / 40).toFixed(1)}" result="b"/><feComponentTransfer in="b" result="c"><feFuncA type="linear" slope="${(look.glow * 4).toFixed(2)}"/></feComponentTransfer><feMerge><feMergeNode in="c"/><feMergeNode in="SourceGraphic"/></feMerge></filter>`
-    : ''
+  const std = w / 40
+  const slope = look.glow * 4
   // one frame after another: a slide of the whole strip in even steps, or, where frames come
   // back, a keyframe for each distinct frame at every moment it is shown, each held until the next
   const roll = count < 2
@@ -127,22 +166,16 @@ export function buildSvg(frames: string[], ms: number, look: SvgLook, frame = FR
       : `#s{animation:r ${loop.toFixed(4)}s steps(${count}) infinite}@keyframes r{from{transform:translateY(0)}to{transform:translateY(-${fx(count * step, 3)}px)}}`
   const fade = look.fade ? `#f{animation:f ${look.fade}ms ease-out both}@keyframes f{from{opacity:0}to{opacity:1}}` : ''
   return (
-    // data-frame: where the drawing is inside the frame, for carryOver
-    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${frame.width} ${frame.height}" data-frame="${x0} ${w} ${h}" width="100%" height="100%" preserveAspectRatio="xMidYMid meet" style="display:block;overflow:hidden;background:${look.background}">` +
-    // font-size-adjust holds whatever font the app has to the grid's 0.6em per character;
-    // white-space keeps the spaces that center each row
-    `<style>text{font:10px ui-monospace,Menlo,Consolas,"DejaVu Sans Mono",monospace;font-size-adjust:ch-width .6;white-space:pre;text-anchor:middle;fill:${look.ink}}${roll}${fade}</style>` +
-    `<defs><clipPath id="c"><rect x="${x0}" width="${w}" height="${h}"/></clipPath>${glow}</defs>` +
-    `<g transform="matrix(${fx(fit, 8)} 0 0 ${fx(fit, 8)} ${fx(tx, 3)} ${fx(ty, 3)})">` +
-    `<g id="f">` +
-    // the background again, wide enough to fill the box around the drawing too, inside the
-    // fade: it covers what the page shows under the fade (see carryOver) as it comes in
-    `<rect x="${x0 - w * 2}" y="${-h * 2}" width="${w * 5}" height="${h * 5}" fill="${look.background}"/>` +
-    // the glow works on the clipped frame only, never the whole strip
-    `<g${glow ? ' filter="url(#g)"' : ''}><g clip-path="url(#c)"><g id="s">${strip}</g></g></g>` +
-    `</g>` +
-    `</g>` +
-    `</svg>`
+    // data-frame: where the drawing is inside the frame, and data-glow its glow, for carryOver
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${frame.width} ${frame.height}" data-frame="${x0} ${w} ${h}" data-glow="${fx(std, 2)} ${fx(look.glow > 0 ? slope : 0, 2)}" width="100%" height="100%" preserveAspectRatio="xMidYMid meet" style="display:block;overflow:hidden;background:${look.background}">` +
+    `<style>${textCss(look.ink)}#s{will-change:transform}#s pre{position:absolute;left:0}${roll}${fade}</style>` +
+    `<foreignObject width="${frame.width}" height="${frame.height}">` +
+    `<div xmlns="${XHTML}" style="position:relative;width:${frame.width}px;height:${frame.height}px;overflow:hidden">` +
+    // the loop on its own background, which covers whatever is laid under it (see carryOver)
+    // as it fades in
+    `<div id="f" style="position:absolute;left:0;top:0;width:100%;height:100%;background:${look.background}">` +
+    loopBox(distinct, 's', { x0, w, h, c2, step, fit, left, top }, glowCss(std, look.glow > 0 ? slope : 0, look.ink)) +
+    `</div></div></foreignObject></svg>`
   )
 }
 
@@ -182,36 +215,20 @@ const placeOf = (svg: string) => {
  * drew them. Null when there's no room for even one frame.
  */
 export function carryOver(into: string, from: string, frames: string[], ms: number, box: { width: number; height: number }): string | null {
-  const n = placeOf(into)
   const o = placeOf(from)
-  if (!n || !o || !frames.length || !into.includes('<g id="f">')) return null
-  // from's units to into's: each drawing is fitted into the frame, centered (see buildSvg)
-  const fitN = Math.min(box.width / n.w, box.height / n.h)
-  const fitO = Math.min(box.width / o.w, box.height / o.h)
-  const a = fitO / fitN
-  const tx = ((box.width - o.w * fitO) / 2 - o.x * fitO - ((box.width - n.w * fitN) / 2 - n.x * fitN)) / fitN
-  const ty = ((box.height - o.h * fitO) / 2 - (box.height - n.h * fitN) / 2) / fitN
+  if (!o || !frames.length || !into.includes('<div id="f"')) return null
   const pad = 6
   const c2 = (-o.x - pad) / (CHAR_W / 2)
-  const std = /stdDeviation="([\d.]+)"/.exec(from)?.[1]
-  const slope = /slope="([\d.]+)"/.exec(from)?.[1]
-  const glow = std && slope
-    ? `<filter id="gk" x="-10%" y="-10%" width="120%" height="120%" color-interpolation-filters="sRGB"><feGaussianBlur in="SourceGraphic" stdDeviation="${std}" result="b"/><feComponentTransfer in="b" result="c"><feFuncA type="linear" slope="${slope}"/></feComponentTransfer><feMerge><feMergeNode in="c"/><feMergeNode in="SourceGraphic"/></feMerge></filter>`
-    : ''
+  const fit = Math.min(box.width / o.w, box.height / o.h)
+  const [std, slope] = (/data-glow="([\d.]+) ([\d.]+)"/.exec(from)?.slice(1) ?? ['0', '0']).map(Number)
+  const ink = /pre\{[^}]*color:([^;}]+)/.exec(from)?.[1] ?? '#fff'
   const build = (k: number) => {
-    const strip = frames
-      .slice(0, k)
-      .map((f, i) => `<g transform="translate(0 ${i * o.h})">${f.split('\n').map((l, y) => textLine(l, c2, pad + (y + 1) * LINE_H - 3)).join('')}</g>`)
-      .join('')
-    const roll = k > 1 ? `#k{animation:k ${((k - 1) * ms).toFixed(1)}ms steps(${k - 1}) forwards}@keyframes k{to{transform:translateY(-${(k - 1) * o.h}px)}}` : ''
+    const roll = k > 1 ? `#k{will-change:transform;animation:k ${((k - 1) * ms).toFixed(1)}ms steps(${k - 1}) forwards}@keyframes k{to{transform:translateY(-${fx((k - 1) * o.h, 3)}px)}}#k pre{position:absolute;left:0}` : '#k pre{position:absolute;left:0}'
+    const carried = loopBox(frames.slice(0, k), 'k', { x0: o.x, w: o.w, h: o.h, c2, step: o.h, fit, left: (box.width - o.w * fit) / 2, top: (box.height - o.h * fit) / 2 }, glowCss(std!, slope!, ink))
     return into
       .replace('</style>', () => `${roll}</style>`)
-      .replace('</defs>', () => `<clipPath id="ck"><rect x="${o.x}" width="${o.w}" height="${o.h}"/></clipPath>${glow}</defs>`)
-      .replace(
-        '<g id="f">',
-        // a function, so the "$" characters of the frames are never read as replacement patterns
-        () => `<g transform="matrix(${a.toFixed(5)} 0 0 ${a.toFixed(5)} ${tx.toFixed(3)} ${ty.toFixed(3)})"><g${glow ? ' filter="url(#gk)"' : ''}><g clip-path="url(#ck)"><g id="k">${strip}</g></g></g></g><g id="f">`,
-      )
+      // a function, so the "$" characters of the frames are never read as replacement patterns
+      .replace('<div id="f"', () => `${carried}<div id="f"`)
   }
   for (let k = frames.length; k >= 1; k--) {
     const svg = build(k)
@@ -225,24 +242,20 @@ export function carryOver(into: string, from: string, frames: string[], ms: numb
 /** A frame on screen: its lines and where its cells are (see murmur.ts); `c2` marks a loop's frame, drawn as its loop draws it. */
 export type FlightFrame = { s: number; ox: number; oy: number; lines: string[]; c2?: number }
 
-/** One frame as an SVG group, `dy` down the strip. */
-function flightFrame(p: FlightFrame, dy: number): string {
-  let rows = ''
-  let x = p.ox
-  if (p.c2 !== undefined) {
-    // a loop's own frame: every row centered on the loop's center column, exactly as the loop draws it
-    x += ((p.c2 * CHAR_W) / 2) * p.s
-    p.lines.forEach((l, r) => (rows += textLine(l, p.c2!, r * LINE_H + 9)))
-  } else {
-    // a frame in the air: each run of characters placed by its middle
-    p.lines.forEach((l, r) => {
-      for (const m of l.matchAll(/\S+(?: {1,7}\S+)*/g)) {
-        const c = m.index ?? 0
-        rows += `<text x="${(c * 2 + m[0].length) * (CHAR_W / 2)}" y="${r * LINE_H + 9}">${esc(m[0])}</text>`
-      }
-    })
-  }
-  return `<g transform="matrix(${fx(p.s, 8)} 0 0 ${fx(p.s, 8)} ${fx(x, 3)} ${fx(p.oy + dy, 3)})">${rows}</g>`
+/**
+ * One frame as a block of text, `dy` down the strip, in a box `width` wide.
+ * A loop's own frame is placed by its loop's center column, exactly as the
+ * loop draws it; a frame in the air by the column at the middle of the box.
+ */
+function flightFrame(p: FlightFrame, dy: number, width: number): string {
+  const b = block(p.lines)
+  if (!b) return ''
+  const cw = CHAR_W * p.s
+  const center = p.c2 !== undefined ? p.c2 / 2 : Math.round((width / 2 - p.ox) / cw)
+  const x = p.ox + center * cw
+  const y = p.oy + b.top * LINE_H * p.s + dy
+  // the block's offset from its center column goes after the scale, in the font's own widths
+  return `<pre style="transform:matrix(${fx(p.s, 6)},0,0,${fx(p.s, 6)},${fx(x, 2)},${fx(y, 2)}) translateX(${fx(b.left - center, 1)}ch)">${b.text}</pre>`
 }
 
 /**
@@ -254,7 +267,8 @@ function flightFrame(p: FlightFrame, dy: number): string {
  * first paint) the one under it is still showing the same frames: the drawings
  * hand over without a pause or a skip. Drawn in the box's own CSS pixels, on the
  * background color from the first paint, with the loops' glow (`blur`: from the
- * first drawing's to the last's).
+ * first drawing's to the last's). Like a loop, the run is a strip of text
+ * blocks slid by one animation, which the browser plays off the page's main thread.
  */
 export function stripSvgs(items: { frame: FlightFrame; ms: number }[], overlap: number, look: { background: string; ink: string; glow: number; blur: [number, number] }, box: { width: number; height: number }, limit = SVG_LIMIT): { startMs: number; svg: string }[] {
   const W = box.width
@@ -265,23 +279,22 @@ export function stripSvgs(items: { frame: FlightFrame; ms: number }[], overlap: 
     starts.push(t)
     t += it.ms
   }
-  const sizes = items.map(it => flightFrame(it.frame, 0).length + 40)
+  const sizes = items.map(it => flightFrame(it.frame, 0, W).length + 30)
   const build = (from: number, to: number, blur: number) => {
     const span = starts[to]! - starts[from]!
     let keys = ''
     for (let i = from; i <= to; i++) keys += `${span ? (((starts[i]! - starts[from]!) / span) * 100).toFixed(4) : 0}%{transform:translateY(-${(i - from) * H}px)}`
     const roll = to > from ? `#s{animation:r ${span.toFixed(1)}ms step-end forwards}@keyframes r{${keys}}` : ''
-    const glow = look.glow > 0
-      ? `<filter id="g" x="-10%" y="-10%" width="120%" height="120%" color-interpolation-filters="sRGB"><feGaussianBlur in="SourceGraphic" stdDeviation="${blur.toFixed(1)}" result="b"/><feComponentTransfer in="b" result="c"><feFuncA type="linear" slope="${(look.glow * 4).toFixed(2)}"/></feComponentTransfer><feMerge><feMergeNode in="c"/><feMergeNode in="SourceGraphic"/></feMerge></filter>`
-      : ''
     let strip = ''
-    for (let i = from; i <= to; i++) strip += flightFrame(items[i]!.frame, (i - from) * H)
+    for (let i = from; i <= to; i++) strip += flightFrame(items[i]!.frame, (i - from) * H, W)
     return (
       `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="100%" height="100%" preserveAspectRatio="xMidYMid meet" style="display:block;overflow:hidden;background:${look.background}">` +
-      `<style>text{font:10px ui-monospace,Menlo,Consolas,"DejaVu Sans Mono",monospace;font-size-adjust:ch-width .6;white-space:pre;text-anchor:middle;fill:${look.ink}}${roll}</style>` +
-      `<defs><clipPath id="c"><rect width="${W}" height="${H}"/></clipPath>${glow}</defs>` +
-      `<g${glow ? ' filter="url(#g)"' : ''}><g clip-path="url(#c)"><g id="s">${strip}</g></g></g>` +
-      `</svg>`
+      `<style>${textCss(look.ink)}#s{will-change:transform}#s pre{position:absolute;left:0;top:0;transform-origin:0 0}${roll}</style>` +
+      `<foreignObject width="${W}" height="${H}">` +
+      `<div xmlns="${XHTML}" class="c" style="width:${W}px;height:${H}px;background:${look.background}">` +
+      `<div style="position:absolute;left:0;top:0;width:100%;height:100%;${glowCss(blur, look.glow * 4, look.ink)}">` +
+      `<div id="s" style="position:absolute;left:0;top:0">${strip}</div>` +
+      `</div></div></foreignObject></svg>`
     )
   }
   /** The last item a drawing that hands over at item `next` plays to: `overlap` ms on. */
