@@ -33,14 +33,15 @@ Pick a skin and a state (or "all states"), then change:
 - **Zoom, tilt (pitch), turn (yaw)** — the camera.
 - **Light angle, light height, contrast** — Charlight's lighting.
 - **Characters** — a ramp (`donut`, `fine`, `blocks`, `digits`, `binary`) or your own, faint to heavy; **edges** draws outlines.
-- **Colors and caption** — ink, shadow ink, background, the state's color and label.
-- **Avatar width** — how wide the avatar draws in the pane (the pane follows it).
+- **Caption** — the state's label.
+- **Colors (every skin)** — every avatar uses one color scheme, the monkey's to start with (`theme.json`): ink, background and each state's caption color. Changing it here changes it for all skins, including new ones.
+- **Avatar width** — how wide the avatar draws. Every skin draws in the same box (width × 0.825, so 560 × 462 by default), fitted to the box, so a tall shape and a wide one come out the same size.
 
 A preview of the selected state shows under the controls. **Apply** re-bakes the skin with Charlight (a few seconds); **Use this skin** makes it the avatar. **New skin from a shape** makes a skin from any Charlight shape (`sphere`, `cube`, `knot`, `gem`, `heart`, `star`, `helix`, `mug`, `rocket`, ...) and bakes it. Every setting is saved in `ascii/<skin>.json`.
 
 ## ASCII animation skins (from 3D models)
 
-Skins are baked with [Charlight](https://github.com/atomictime01-netizen/charlight) (MIT) using **its own renderer**: WebGL, 2x2 samples per character, the site's lighting and exposure, so frames match what charlight.vercel.app shows. Frames are baked in seven sizes (36 to 120 columns). On the desktop app, VS Code and the phones, each state's loop is sent once as a self-playing SVG (`hooks/svg.ts`): every frame stacked in a film strip, slid up one frame at a time by a single CSS animation. The app plays it locally, so nothing crosses the network per frame and no frame is skipped or doubled. One SVG is capped at 131,072 characters, so the mod picks the largest frame size whose whole loop fits. Slower states use fewer frames per second (the per-mode `fps`) so they can stay detailed. The frames are stored as text files in `ascii/<skin>/`, and the pane loads each one only when it's first needed.
+Skins are baked with [Charlight](https://github.com/atomictime01-netizen/charlight) (MIT) using **its own renderer**: WebGL, 2x2 samples per character, the site's lighting and exposure, so frames match what charlight.vercel.app shows. Frames are baked in seven sizes (36 to 120 columns). On the desktop app, VS Code and the phones, each state's loop is sent once as a self-playing SVG (`hooks/svg.ts`): every frame stacked in a film strip, slid up one frame at a time by a single CSS animation. The app plays it locally, so nothing crosses the network per frame and no frame is skipped or doubled. One SVG is capped at 131,072 characters, so the mod picks the largest frame size at which every state's whole loop fits (one size for the whole skin, so a change of state keeps the same grid). Each distinct frame is written once and reused, so a swing (which comes back through the same frames) or a spin of a symmetric shape costs half. Detail, frame rate and loop length trade against each other inside that cap: the per-mode `fps` and `loop` set the balance. Characters are drawn in one ink with Charlight's faint, wide glow. The frames are stored as text files in `ascii/<skin>/`, and the pane loads each one only when it's first needed.
 
 Included: `monkey` (Blender's Suzanne, from Charlight's test files) and `donut` (Charlight's built-in donut, the example in its README).
 
@@ -57,13 +58,14 @@ Charlight is cloned and installed once into `~/.cache/charlight` (or `$CHARLIGHT
 | `model` or `shape` | a model file beside the JSON, or a Charlight shape (`donut`, `sphere`, `cube`, `knot`, `gem`, `heart`, `star`, `helix`, `mug`, `rocket`, `robot`) |
 | `fps` | frames per second (default 30); also settable per mode |
 | `sizes` | `[columns, rows]` to bake; rows = columns / 2 keeps it square |
-| per mode: `motion` | `float`, `swing`, `spin`, `tumble`, `bounce`, `pulse` or `still` |
+| per mode: `motion` | `float`, `swing`, `spin`, `flip` (end over end), `twist` (a ring folds into a figure 8 and back out), `tumble`, `bounce`, `pulse` or `still` |
 | `loop` | seconds per loop (frames = loop x fps) |
 | `turns`, `yaw`, `pitch`, `zoom` | motion and camera |
 | `light`, `lightY`, `contrast` | lighting, as in Charlight |
 | `ramp` or `chars` | `donut`, `fine`, `blocks`, `digits`, `binary`, or your own characters faint to heavy |
 | `edges` | draw outlines with `/ - \\ |` |
 | `clip`, `clipSpeed` | which of the model's own animations to play, and how fast |
-| `color`, `label` | the mode's color and caption |
+| `label` | the mode's caption (colors come from `theme.json`, shared by every skin) |
+| `symmetric` | the shape looks the same turned half a turn (on for `donut` and `sphere`): spins and flips repeat halfway, so each frame is stored once and more detail fits |
 
 Limits (Charlight's): a `.blend` file's own animation and image textures don't come through, so export GLB from Blender to keep them. The model's own animation plays inside every mode.

@@ -24,9 +24,12 @@ const stage = atom({ plugin: 'avatar-pane', key: 'stage' } as const, { next: 1, 
 type Options = { skin?: string; speed?: number }
 
 const FADE_MS = 300 // cross-fade between states
-const GLOW = 0.35 // glow blur, in character widths
+const GLOW = 0.25 // glow strength, as Charlight's own default
+// Every skin draws in the same box, so a tall shape and a wide one come out the same size:
+// 560 x 462 at the default width, the monkey's own shape.
+const BOX = 0.825
 const SHAPES = ['donut', 'sphere', 'cube', 'knot', 'gem', 'heart', 'star', 'helix', 'mug', 'rocket', 'robot']
-const MOTIONS = ['float', 'swing', 'spin', 'tumble', 'bounce', 'pulse', 'still']
+const MOTIONS = ['float', 'swing', 'spin', 'flip', 'twist', 'tumble', 'bounce', 'pulse', 'still']
 const RAMPS = ['donut', 'fine', 'blocks', 'digits', 'binary', 'custom']
 
 // Module-level: reset on reload, which is fine (state lives in atoms).
@@ -168,8 +171,49 @@ function bakedSkins($: EngineInterface): Promise<Record<string, Skin>> {
   return bakedList
 }
 
+// ---- one color scheme for every skin: the monkey's, kept in theme.json ----
+
+type Theme = { background: string; ink: string; ink2: string; colors: Record<Mode, string> }
+
+const MONKEY_THEME: Theme = {
+  background: '#04110b',
+  ink: '#bdf7c8',
+  ink2: '#2c6a43',
+  colors: { idle: '#bdf7c8', thinking: '#c9b3ff', talking: '#9eecc8', tool: '#ffc48a', done: '#b5ef9a' },
+}
+
+let themeCache: Promise<Theme> | null = null
+
+function readTheme($: EngineInterface): Promise<Theme> {
+  themeCache ??= $.fs
+    .read(`${$.plugin.root}/theme.json`)
+    .then(text => {
+      const t = JSON.parse(text) as Partial<Theme>
+      return { ...MONKEY_THEME, ...t, colors: { ...MONKEY_THEME.colors, ...(t.colors ?? {}) } }
+    })
+    .catch(() => MONKEY_THEME)
+  return themeCache
+}
+
+async function editTheme($: EngineInterface, change: (t: Theme) => void) {
+  const t = structuredClone(await readTheme($))
+  change(t)
+  await $.fs.write(`${$.plugin.root}/theme.json`, JSON.stringify(t, null, 2) + '\n')
+  forget()
+  await update($, rev, n => n + 1)
+}
+
+/** Every skin, hand-drawn or baked, in the one color scheme. */
 async function allSkins($: EngineInterface): Promise<Record<string, Skin>> {
-  return { ...drawnSkins, ...(await bakedSkins($)) }
+  const theme = await readTheme($)
+  const all: Record<string, Skin> = { ...drawnSkins, ...(await bakedSkins($)) }
+  const themed: Record<string, Skin> = {}
+  for (const [name, skin] of Object.entries(all)) {
+    const modes = {} as Record<Mode, SkinMode>
+    for (const m of MODES) modes[m] = { ...skin.modes[m], color: theme.colors[m], ink: theme.ink, ink2: theme.ink2 }
+    themed[name] = { ...skin, background: theme.background, modes }
+  }
+  return themed
 }
 
 async function currentSkin($: EngineInterface): Promise<string> {
@@ -183,6 +227,7 @@ async function currentSkin($: EngineInterface): Promise<string> {
 /** Forget every cached frame, skin and SVG: after a bake. */
 function forget() {
   bakedList = null
+  themeCache = null
   loaded.clear()
   built.clear()
   widths.clear()
@@ -233,7 +278,7 @@ function lookOf(skin: Skin, mode: Mode): SvgLook {
   const ink = look.ink ?? look.color
   const faint = look.ink2 ?? look.color
   const mid = '#' + rgb(faint).map((v, i) => hex((v + (rgb(ink)[i] ?? v)) / 2)).join('')
-  return { background: skin.background, ink, mid, faint, ramp: look.ramp ?? null, glow: look.ramp ? GLOW : 0, fade: FADE_MS }
+  return { background: skin.background, ink, mid, faint, ramp: null, glow: look.ramp ? GLOW : 0, fade: FADE_MS }
 }
 
 /** The one frame size every state of a skin fits at, so a change of state keeps the same character grid. */
@@ -340,12 +385,6 @@ function bake($: EngineInterface, skin: string) {
 }
 
 // A shape named like a hand-drawn skin (robot) gets its own name so it doesn't hide that skin.
-/** The drawn height for a width, from the SVG's viewBox, so the frame is sized on both sides. */
-const heightAt = (svg: string, px: number) => {
-  const m = /viewBox="0 0 ([\d.]+) ([\d.]+)"/.exec(svg)
-  return m ? Math.round((px * Number(m[2])) / Number(m[1])) : px
-}
-
 const shapeSkin = (shape: string) => (shape in drawnSkins ? `${shape}-3d` : shape)
 
 const NEW_SKIN_TEMPLATE = (shape: string): SkinSettings => ({
@@ -485,7 +524,7 @@ export const register: Register = (on, options) => {
         if (art) {
           return (
             <Box flexDirection="column" alignItems="center" gap={1}>
-              <Svg source={art.svg} alt={`Avatar: ${caption}`} width={px} height={heightAt(art.svg, px)} isInteractive />
+              <Svg source={art.svg} alt={`Avatar: ${caption}`} width={px} height={Math.round(px * BOX)} isInteractive />
               {label}
             </Box>
           )
@@ -537,7 +576,7 @@ export const register: Register = (on, options) => {
               <Box position="relative">
                 {drawn.map(({ l, art }, i) => (
                   <Box key={`layer-${l.id}`} {...(i > 0 ? { position: 'absolute' as const, top: 0, left: 0 } : {})}>
-                    <Svg source={svgFrom(art!, l.start)} alt={`Avatar: ${caption}`} width={w} height={heightAt(art!.svg, w)} isInteractive />
+                    <Svg source={svgFrom(art!, l.start)} alt={`Avatar: ${caption}`} width={w} height={Math.round(w * BOX)} isInteractive />
                   </Box>
                 ))}
               </Box>
@@ -555,6 +594,7 @@ export const register: Register = (on, options) => {
     // ---- the tuner ----
     const { Button, Select, Input } = elements
     const t: Tune = await read($, tune)
+    const theme = await readTheme($)
     const tunable = Object.keys(await bakedSkins($)).sort()
     const tSkin = tunable.includes(t.skin) ? t.skin : tunable.includes(name) ? name : tunable[0] ?? ''
     const tMode = t.mode
@@ -592,11 +632,10 @@ export const register: Register = (on, options) => {
 
             <Text weight="semibold">This state ({tMode})</Text>
             {select('motion', 'Motion', MOTIONS, pick('motion', 'spin'), v => edit(x => setForMode(x, tMode, 'motion', v)))}
-            {select('loop', 'Loop (s)', [1.5, 2, 2.5, 3, 3.5, 4, 5, 6, 8], pick('loop', 4), v => edit(x => setForMode(x, tMode, 'loop', num(v))))}
-            {select('fps', 'Frames/sec', [12, 15, 20, 24, 25, 30], pick('fps', s?.fps ?? 30), v => edit(x => setForMode(x, tMode, 'fps', num(v))))}
+            {select('loop', 'Loop (s)', [1, 1.5, 2, 2.5, 3, 3.5, 4, 5, 6, 8, 10], pick('loop', 4), v => edit(x => setForMode(x, tMode, 'loop', num(v))))}
+            {select('fps', 'Frames/sec', [12, 15, 20, 24, 30, 36, 40, 48, 60], pick('fps', s?.fps ?? 30), v => edit(x => setForMode(x, tMode, 'fps', num(v))))}
             {select('turns', 'Turns/loop', [1, 2, 3], pick('turns', 1), v => edit(x => setForMode(x, tMode, 'turns', num(v))))}
             {row('Label', <Input key="label" value={pick('label', tMode)} submitLabel="Set" onSubmit={v => edit(x => setForMode(x, tMode, 'label', v))} />)}
-            {row('Caption color', <Input key="color" value={pick('color', '#e8ecf2')} placeholder="#rrggbb" submitLabel="Set" onSubmit={v => isHex(v) && edit(x => setForMode(x, tMode, 'color', v.trim()))} />)}
 
             <Text weight="semibold">Whole skin</Text>
             {select('zoom', 'Zoom', [0.6, 0.8, 0.9, 1, 1.1, 1.2, 1.35, 1.5, 1.75, 2], pick('zoom', 1), v => edit(x => setDefault(x, 'zoom', num(v))))}
@@ -614,8 +653,6 @@ export const register: Register = (on, options) => {
             }))}
             {row('Own characters', <Input key="chars" value={String(s?.defaults?.chars ?? '')} placeholder="faint to heavy, e.g. .:-=+*#%@" submitLabel="Set" onSubmit={v => v.trim() && edit(x => setDefault(x, 'chars', v))} />)}
             {select('edges', 'Outlines', ['off', 'on'], pick('edges', false) === 'true' ? 'on' : 'off', v => edit(x => setDefault(x, 'edges', v === 'on')))}
-            {row('Ink', <Input key="ink" value={pick('ink', '#e8ecf2')} placeholder="#rrggbb" submitLabel="Set" onSubmit={v => isHex(v) && edit(x => setDefault(x, 'ink', v.trim()))} />)}
-            {row('Background', <Input key="bg" value={String(s?.background ?? '#0d0f12')} placeholder="#rrggbb" submitLabel="Set" onSubmit={v => isHex(v) && edit(x => { x.background = v.trim() })} />)}
 
             <Box flexDirection="row" gap={1} alignItems="center">
               <Button key="apply" label={t.busy ? 'Baking…' : 'Apply (re-bake)'} variant="primary" onPress={() => { if (!t.busy) bake($, tSkin) }} />
@@ -632,6 +669,12 @@ export const register: Register = (on, options) => {
         ) : (
           <Text dimColor>No baked skins yet.</Text>
         )}
+
+        <Text weight="semibold">Colors (every skin)</Text>
+        <Text dimColor>One color scheme for every avatar, the monkey's to start with.</Text>
+        {row('Ink', <Input key="ink" value={theme.ink} placeholder="#rrggbb" submitLabel="Set" onSubmit={v => { if (isHex(v)) void editTheme($, x => { x.ink = v.trim() }) }} />)}
+        {row('Background', <Input key="bg" value={theme.background} placeholder="#rrggbb" submitLabel="Set" onSubmit={v => { if (isHex(v)) void editTheme($, x => { x.background = v.trim() }) }} />)}
+        {row(`${tMode} caption`, <Input key="color" value={theme.colors[tMode]} placeholder="#rrggbb" submitLabel="Set" onSubmit={v => { if (isHex(v)) void editTheme($, x => { x.colors[tMode] = v.trim() }) }} />)}
 
         <Text weight="semibold">Pane</Text>
         {select('width', 'Avatar width', [400, 480, 560, 640, 720, 800, 900, 1000, 1200], String(w), v => {

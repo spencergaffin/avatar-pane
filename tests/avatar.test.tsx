@@ -59,7 +59,9 @@ test('the avatar reacts to tools and switches skins, on every surface', async ($
   on('tool.call', async () => {
     for (const surface of SURFACES) {
       const ui = await $.ui.mount({ ...PANE, surface })
-      if (await ui.find({ type: 'Text', text: /Running Bash/ })) seen++
+      const running = await ui.find({ type: 'Text', text: /Running Bash/ })
+      // every skin takes the one color scheme: the monkey's "running a tool" orange
+      if (running && JSON.stringify(running).includes('#ffc48a')) seen++
       await ui.unmount()
     }
     return { result: {} }
@@ -94,7 +96,8 @@ test('remote surfaces get the loop as one self-playing SVG at the chosen width',
     expect(drawn).toContain('"isInteractive":true')
     // an explicit width keeps the pane from shrinking to nothing
     expect(drawn).toContain('"width":560')
-    expect(drawn).toMatch(/"height":\d+/)
+    // one box for every skin: 560 x 462
+    expect(drawn).toContain('"height":462')
     await ui.unmount()
   }
 })

@@ -1,47 +1,84 @@
 {
   "shape": "donut",
-  "background": "#0d0f12",
+  "background": "#04110b",
   "fps": 30,
+  "sizes": [
+    [
+      48,
+      24
+    ],
+    [
+      60,
+      30
+    ],
+    [
+      66,
+      33
+    ],
+    [
+      72,
+      36
+    ],
+    [
+      80,
+      40
+    ],
+    [
+      88,
+      44
+    ],
+    [
+      96,
+      48
+    ],
+    [
+      104,
+      52
+    ]
+  ],
   "defaults": {
     "ramp": "donut",
-    "ink": "#f4f6f8",
-    "ink2": "#3a414d"
+    "light": -25,
+    "lightY": 30,
+    "zoom": 1,
+    "ink": "#bdf7c8",
+    "ink2": "#2c6a43"
   },
   "modes": {
     "idle": {
       "motion": "float",
-      "loop": 4,
-      "color": "#e8ecf2",
-      "label": "Idle",
-      "fps": 20
+      "loop": 2.5,
+      "fps": 20,
+      "color": "#bdf7c8",
+      "label": "Idle"
     },
     "thinking": {
-      "motion": "tumble",
+      "motion": "twist",
       "loop": 4,
+      "fps": 24,
       "color": "#c9b3ff",
-      "label": "Thinking",
-      "fps": 20
+      "label": "Thinking"
     },
     "talking": {
       "motion": "swing",
       "loop": 3,
+      "fps": 24,
       "color": "#9eecc8",
-      "label": "Writing",
-      "fps": 25
+      "label": "Writing"
     },
     "tool": {
       "motion": "spin",
-      "loop": 2,
+      "loop": 5,
+      "fps": 24,
       "color": "#ffc48a",
-      "label": "Running",
-      "fps": 30
+      "label": "Running"
     },
     "done": {
-      "motion": "bounce",
-      "loop": 2.5,
+      "motion": "flip",
+      "loop": 2,
+      "fps": 30,
       "color": "#b5ef9a",
-      "label": "Done",
-      "fps": 30
+      "label": "Done"
     }
   }
 }

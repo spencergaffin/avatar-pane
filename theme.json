@@ -1,0 +1,12 @@
+{
+  "background": "#04110b",
+  "ink": "#bdf7c8",
+  "ink2": "#2c6a43",
+  "colors": {
+    "idle": "#bdf7c8",
+    "thinking": "#c9b3ff",
+    "talking": "#9eecc8",
+    "tool": "#ffc48a",
+    "done": "#b5ef9a"
+  }
+}

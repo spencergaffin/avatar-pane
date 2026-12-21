@@ -67,7 +67,7 @@ try {
     return { mode, s, rate, count: Math.max(1, Math.round((s.loop ?? 4) * rate)) }
   })
   result = await page.evaluate(
-    async ({ jobs, sizes, model, shape }) => {
+    async ({ jobs, sizes, model, shape, symmetric }) => {
       const { AsciiRenderer } = await import('/src/three/ascii.ts')
       const { loadFiles, makeShape } = await import('/src/three/objects.ts')
       const { DEFAULTS, RAMPS } = await import('/src/state.ts')
@@ -76,22 +76,128 @@ try {
         : makeShape(shape)
       const r = new AsciiRenderer()
       r.setSubject(subject)
+
+      // ---- motions: Charlight's own, plus "flip" and "twist", and any number of turns ----
+      // Charlight's renderer places the model with its own motion table; we place it ourselves
+      // (same formulas for its motions) so we can add new ones. The camera framing still follows
+      // Charlight's rules for a motion of the same kind.
+      const TAU = Math.PI * 2
+      const smooth = x => x * x * (3 - 2 * x)
+      const pose = (motion, phase, turns) => {
+        const a = phase * turns * TAU
+        const p = { rx: 0, ry: 0, rz: 0, y: 0, s: 1, twist: 0 }
+        switch (motion) {
+          case 'spin': p.ry = a; break
+          case 'tumble': p.rx = a * 2; p.rz = a; break
+          case 'swing': p.ry = Math.sin(a) * 0.8; break
+          case 'bounce': p.ry = a; p.y = Math.abs(Math.sin(a)) * 0.45 - 0.22; break
+          case 'float': p.ry = Math.sin(a) * 0.35; p.rx = Math.cos(a) * 0.18; p.y = Math.sin(a) * 0.08; break
+          case 'pulse': p.ry = a; p.s = 1 + Math.sin(a * 2) * 0.08; break
+          // end over end, with a small hop while it's edge-on
+          case 'flip': p.rx = a; p.y = Math.abs(Math.sin(a)) * 0.12; break
+          // twist into a figure 8 and back out to a ring, tipping back a little to show the crossing
+          case 'twist': {
+            const t = smooth((1 - Math.cos(a)) / 2)
+            p.twist = t; p.rx = -0.25 * t
+            break
+          }
+        }
+        return p
+      }
+      const FRAMING = { flip: 'tumble', twist: 'swing' }
+      const HALF_TURN = new Set(['spin', 'flip', 'tumble', 'bounce', 'pulse'])
+
+      // ---- the twist: a ring folds into a figure 8 (half of it turned over), and back ----
+      const meshes = []
+      subject.object.traverse(o => { if (o.isMesh && o.geometry?.attributes?.position) meshes.push(o) })
+      const kept = meshes.map(m => ({ pos: m.geometry.attributes.position.array.slice(), nor: m.geometry.attributes.normal?.array.slice() }))
+      let twisted = 0
+      const deform = T => {
+        if (T === twisted) return
+        twisted = T
+        meshes.forEach((m, k) => {
+          const g = m.geometry
+          const pos = g.attributes.position.array, nor = g.attributes.normal?.array
+          m.frustumCulled = false
+          const tp = g.type === 'TorusGeometry' ? g.parameters : null
+          if (tp) {
+            // A torus as a function of (u around the ring, v around the tube): flattened into a
+            // band as it twists, then the half above the middle is turned over about the
+            // vertical axis, a little more the higher it is, so the ring crosses itself: an 8.
+            const R = tp.radius, rr = tp.tube, NU = tp.tubularSegments, NV = tp.radialSegments, arc = tp.arc
+            const P = (u, v) => {
+              const q = R + rr * (1 + 0.25 * T) * Math.cos(v)
+              const x0 = q * Math.cos(u), y0 = q * Math.sin(u), z0 = rr * (1 - 0.5 * T) * Math.sin(v)
+              const al = T * Math.PI * (Math.sin(u) + 1) / 2
+              return [x0 * Math.cos(al) + z0 * Math.sin(al), y0, -x0 * Math.sin(al) + z0 * Math.cos(al)]
+            }
+            const e = 1e-4
+            for (let j = 0, idx = 0; j <= NV; j++) for (let i = 0; i <= NU; i++, idx++) {
+              const u = (i / NU) * arc, v = (j / NV) * TAU
+              const c = P(u, v), pu = P(u + e, v), pv = P(u, v + e)
+              const du = [pu[0] - c[0], pu[1] - c[1], pu[2] - c[2]], dv = [pv[0] - c[0], pv[1] - c[1], pv[2] - c[2]]
+              const n = [du[1] * dv[2] - du[2] * dv[1], du[2] * dv[0] - du[0] * dv[2], du[0] * dv[1] - du[1] * dv[0]]
+              const l = Math.hypot(n[0], n[1], n[2]) || 1
+              pos.set(c, idx * 3)
+              if (nor) nor.set([n[0] / l, n[1] / l, n[2] / l], idx * 3)
+            }
+          } else {
+            // any other model: turned about its vertical axis, more the higher it is
+            const src = kept[k].pos
+            let lo = Infinity, hi = -Infinity
+            for (let i = 1; i < src.length; i += 3) { lo = Math.min(lo, src[i]); hi = Math.max(hi, src[i]) }
+            for (let i = 0; i < src.length; i += 3) {
+              const al = T * Math.PI * (src[i + 1] - lo) / (hi - lo || 1)
+              pos[i] = src[i] * Math.cos(al) + src[i + 2] * Math.sin(al)
+              pos[i + 1] = src[i + 1]
+              pos[i + 2] = -src[i] * Math.sin(al) + src[i + 2] * Math.cos(al)
+            }
+            if (T === 0 && nor && kept[k].nor) nor.set(kept[k].nor)
+            else g.computeVertexNormals()
+          }
+          g.attributes.position.needsUpdate = true
+          if (g.attributes.normal) g.attributes.normal.needsUpdate = true
+        })
+      }
+
+      let current = { motion: 'spin', turns: 1 }
+      const place = r.place.bind(r)
+      r.place = (a, phase) => {
+        place({ ...a, motion: 'still' }, phase) // the camera rig, light and the model's own animation
+        const p = pose(current.motion, phase, current.turns)
+        r.spin.rotation.set(p.rx, p.ry, p.rz)
+        r.spin.position.y = p.y
+        r.spin.scale.setScalar(p.s)
+        deform(p.twist)
+      }
+      const anim = (s, motion) => ({
+        ...DEFAULTS.anim, source: model ? 'file' : 'shape', aspect: '1:1', intro: 'none', color: 'one',
+        motion: FRAMING[motion] ?? motion, turns: 1, duration: s.loop ?? 4,
+        yaw: s.yaw ?? 0, pitch: s.pitch ?? 0, zoom: s.zoom ?? 1,
+        light: s.light ?? -25, lightY: s.lightY ?? 30, contrast: s.contrast ?? 1,
+        ramp: s.chars ? 'custom' : (s.ramp ?? 'donut'), chars: s.chars ?? '', edges: !!s.edges,
+        clipIndex: s.clip ?? 0, clipSpeed: s.clipSpeed ?? 1,
+      })
+      // One exposure for the whole skin, measured over a full turn, so no state is brighter
+      // or darker than another and a change of state never flickers.
+      r.frame(anim(jobs[0].s, 'spin'), 0, '', [48, 24])
+      r.expose = () => {}
+
       const out = {}
       const ramps = {}
       for (const { mode, s, count } of jobs) {
-        const a = {
-          ...DEFAULTS.anim, source: model ? 'file' : 'shape', aspect: '1:1', intro: 'none', color: 'one',
-          motion: s.motion ?? 'spin', turns: s.turns ?? 1, duration: s.loop ?? 4,
-          yaw: s.yaw ?? 0, pitch: s.pitch ?? 0, zoom: s.zoom ?? 1,
-          light: s.light ?? -25, lightY: s.lightY ?? 30, contrast: s.contrast ?? 1,
-          ramp: s.chars ? 'custom' : (s.ramp ?? 'donut'), chars: s.chars ?? '', edges: !!s.edges,
-          clipIndex: s.clip ?? 0, clipSpeed: s.clipSpeed ?? 1,
-        }
+        current = { motion: s.motion ?? 'spin', turns: Math.max(1, Math.round(s.turns ?? 1)) }
+        const a = anim(s, current.motion)
         out[mode] = {}
         ramps[mode] = a.ramp === 'custom' ? a.chars : RAMPS[a.ramp]
         for (const [cols, rows] of sizes) {
           const frames = []
+          // A shape that looks the same after half a turn (a donut) repeats itself halfway
+          // through a spin, flip, tumble, bounce or pulse: draw the first half and reuse it, so
+          // the player can store each frame once and fit more detail.
+          const half = symmetric && HALF_TURN.has(current.motion) && current.turns === 1 && count % 2 === 0 ? count / 2 : count
           for (let f = 0; f < count; f++) {
+            if (f >= half) { frames.push(frames[f - half]); continue }
             const g = r.frame(a, (f / count) * a.duration, '', [cols, rows])
             const lines = []
             for (let y = 0; y < rows; y++) {
@@ -108,6 +214,8 @@ try {
     },
     {
       jobs, sizes, shape: config.shape ?? null,
+      // shapes that look the same turned half a turn about their up and side axes
+      symmetric: config.symmetric ?? ['donut', 'sphere'].includes(config.shape),
       model: modelPath ? { name: basename(modelPath), base64: readFileSync(modelPath).toString('base64') } : null,
     },
   )
