@@ -55,7 +55,7 @@
     "thinking": {
       "motion": "twist",
       "loop": 4,
-      "fps": 30,
+      "fps": 24,
       "color": "#c9b3ff",
       "label": "Thinking"
     },

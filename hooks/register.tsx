@@ -52,8 +52,9 @@ async function setMood($: EngineInterface, mode: Mode, tool: string | null = nul
 /**
  * Changes of state and of avatar fly, like a murmuration: the avatar, as a flock of its
  * own characters, flies from the pose it is in into the new loop (see murmur.ts). A
- * change of state drifts close and calm (STATE_FLIGHT_S); a change of avatar opens out,
- * turns and trails smoke (AVATAR_FLIGHT_S).
+ * change of state is a smaller murmuration that stays close (STATE_FLIGHT_S); a change of
+ * avatar opens out, turns and trails smoke (AVATAR_FLIGHT_S). The flock lifts out of the
+ * old loop as it plays and settles into the new one as it plays, so it never stops.
  *
  * Each flight is worked out here, a step at a time so Claude's own work goes on between
  * steps, from the pose the pane will be showing when it sets off (the time it takes to
@@ -67,12 +68,13 @@ async function setMood($: EngineInterface, mode: Mode, tool: string | null = nul
  * taken away while a flight is in the air; once a loop has been up DROP_MS, everything under
  * it goes at once (see addLayer).
  *
- * A change that comes while one is being worked out replaces it; one that comes mid-flight
- * sets off from where the flock is (after an avatar change, once it has landed). Where no
+ * A flight in the air is never cut short: a change that comes meanwhile is flown to next,
+ * setting off as the flock lands (see pump), so the avatar may run a little behind but its
+ * motion never breaks. Where no
  * flight can be drawn (the terminal, or no frames), the new loop cross-fades in over the
  * old one inside its own drawing (crossFade).
  */
-const STATE_FLIGHT_S = 1.2
+const STATE_FLIGHT_S = 2.0
 const AVATAR_FLIGHT_S = 2.6
 const FLIGHT_FPS = 30
 const DROP_MS = 1000
@@ -101,11 +103,19 @@ const flights = new Map<number, Flight>()
 let nextFlight = 1
 let showing: Showing | null = null
 let job = 0
-let landing: { cancel: () => void }[] = []
+/** The state the pane is heading for: the latest change. Flights go to it one after another (see pump). */
+let wanted: { skin: string; mode: Mode } | null = null
+let pumping = false
+/** The drawings of the flight in the air still to go up, and the loop it lands in. */
+let landing: { when: number; cancel: () => void }[] = []
 /** When the drawings of the flight in the air are due to go up: nothing is taken away near then. */
 let planned: number[] = []
-/** How long a flight takes to work out, in ms, learned as they are: a flight sets off this long after its change. */
-const estimate = { state: 300, avatar: 800 }
+/**
+ * How long a flight takes to work out, in ms, learned as they are: a flight sets off this long
+ * after its change. It starts high: a flight worked out late sets off late, and replays what
+ * was on screen; one that waits only runs a little behind.
+ */
+const estimate = { state: 1500, avatar: 2000 }
 /** Whether the pane has been drawn on a surface that plays SVGs (flights are drawn only there). */
 let playsSvg = false
 
@@ -115,21 +125,47 @@ async function advance($: EngineInterface, before: { skin: string; mode: Mode })
   const now = await $.clock.now()
   // Until a first change the pane shows layer 0, the state before it: keep that as a layer.
   await update($, stage, s => (s.layers.length ? s : { ...s, layers: [{ id: 0, ...before, start: 0, at: layer0At ?? now }] }))
-  const my = ++job // a change still being worked out gives way to this one
+  ++job
+  wanted = { skin, mode }
   if (!playsSvg) return crossFade($, skin, mode)
-  const end = destination(showing ?? (await shownByStage($)))
-  if (end.skin === skin && end.mode === mode) return
-  $.clock.after(0, async () => {
-    try {
-      await fly($, my, skin, mode)
-    } catch {
-      if (job === my) await crossFade($, skin, mode)
-    }
-  })
+  if (!pumping) $.clock.after(0, () => pump($))
 }
 
-/** Works out a flight into `skin`'s `mode` loop and sends it on its way, unless another change comes first. */
-async function fly($: EngineInterface, my: number, skin: string, mode: Mode) {
+/**
+ * Flies to the state wanted, one flight after another. A flight in the air is never cut
+ * short: the next is worked out while it flies and sets off as it lands, toward the latest
+ * change (any passed by in between are skipped), so the avatar may run a little behind,
+ * but its motion never breaks. Only a change of avatar overtakes one being worked out.
+ */
+async function pump($: EngineInterface) {
+  if (pumping) return
+  pumping = true
+  let seen = wanted
+  try {
+    for (let n = 0; n < 50; n++) {
+      const end = destination(showing ?? (await shownByStage($)))
+      const want = (seen = wanted)
+      if (!want || !playsSvg || (end.skin === want.skin && end.mode === want.mode)) return
+      try {
+        await fly($, want.skin, want.mode)
+      } catch {
+        if (wanted === want) {
+          await crossFade($, want.skin, want.mode)
+          return
+        }
+      }
+    }
+  } finally {
+    pumping = false
+    // a change that came as this was finishing
+    if (wanted !== seen) $.clock.after(0, () => pump($))
+  }
+}
+
+/** Works out a flight into `skin`'s `mode` loop and sends it on its way (see pump). */
+async function fly($: EngineInterface, skin: string, mode: Mode) {
+  // a newer change of avatar overtakes this one
+  const overtaken = () => wanted !== null && wanted.skin !== skin
   const started = await $.clock.now()
   const base = showing ?? (await shownByStage($))
   const all = await allSkins($)
@@ -141,8 +177,8 @@ async function fly($: EngineInterface, my: number, skin: string, mode: Mode) {
   if (!art || !fromArt) throw new Error('no frames to fly between')
   const avatar = was.skin !== skin
   const kind = avatar ? 'avatar' : 'state'
-  // it sets off once worked out, and never before an avatar change still in the air has landed
-  const air = base.kind === 'flight' && base.flight.avatar ? base.at + (base.flight.frames.length - 1) * base.flight.ms : 0
+  // it sets off once worked out, and never before the flight in the air has landed
+  const air = base.kind === 'flight' ? base.at + (base.flight.frames.length - 1) * base.flight.ms : 0
   const at = Math.max(started + estimate[kind] + LEAD_MS, air)
   const sendAt = at - LEAD_MS
   const pose = await poseAt($, base, at, box)
@@ -150,15 +186,20 @@ async function fly($: EngineInterface, my: number, skin: string, mode: Mode) {
   const place = placer(art, box)
   const start = closest(pose, art, place)
   const id = nextFlight++
-  const style = avatar ? { ...MURMURATION, turn: MURMURATION.turn * (id % 2 ? 1 : -1), seed: MURMURATION.seed + id } : DRIFT
-  // the new loop as it plays up to the landing, k frames of the flight before it: the flock
-  // settles into the loop in motion, not into a frame held still
+  const kindOf = avatar ? MURMURATION : DRIFT
+  const style = { ...kindOf, turn: kindOf.turn * (id % 2 ? 1 : -1), seed: kindOf.seed + id }
+  const count = Math.round((avatar ? AVATAR_FLIGHT_S : STATE_FLIGHT_S) * FLIGHT_FPS) + 1
+  // the new loop as it plays up to the landing, k frames of the flight before it, and the
+  // old one as it plays on from the takeoff: the flock settles into a loop in motion and
+  // lifts out of one, never from or into a frame held still
   const playing = (k: number) => place(art.frames[(((start + Math.floor((-k * 1000) / FLIGHT_FPS / art.ms + 1e-6)) % art.count) + art.count) % art.count]!)
-  const steps = flight(pose, place(art.frames[start]!), Math.round((avatar ? AVATAR_FLIGHT_S : STATE_FLIGHT_S) * FLIGHT_FPS) + 1, style, box, playing)
+  const onward: Placed[] = []
+  for (let k = 0; k <= Math.ceil((count - 1) * 0.2); k++) onward.push((await poseAt($, base, at + (k * 1000) / FLIGHT_FPS, box)) ?? pose)
+  const steps = flight(pose, place(art.frames[start]!), count, style, box, playing, k => onward[k] ?? pose)
   let step = steps.next()
   while (!step.done) {
     await $.clock.sleep(0) // let the session's other work run between steps
-    if (job !== my) return
+    if (overtaken()) return
     step = steps.next()
   }
   const frames = step.value
@@ -178,36 +219,38 @@ async function fly($: EngineInterface, my: number, skin: string, mode: Mode) {
   // learn how long this takes here: up at once, down slowly
   const took = (done - started) * 1.4 + 60
   estimate[kind] = Math.round(took > estimate[kind] ? took : estimate[kind] * 0.8 + took * 0.2)
-  if (job !== my) return
+  if (overtaken()) return
   if (done < sendAt) await $.clock.sleep(sendAt - done)
-  if (job !== my) return
+  if (overtaken()) return
   const late = Math.max(0, (await $.clock.now()) - sendAt) // worked out late: the whole flight shifts
   await launch($, { id, frames, ms, parts, to: { skin, mode, start }, avatar }, sendAt + late, at + late, base)
 }
 
 /** Sends a worked-out flight: its first drawing now, the rest as each one before it ends, then the loop it lands in. */
 async function launch($: EngineInterface, f: Flight, sendAt: number, at: number, base: Showing) {
-  for (const timer of landing) timer.cancel()
-  landing = []
+  // the flight before this one (if still in the air) shows until this one comes in: drop
+  // only what it would put up from then on (its landing, and any drawing this one covers)
+  for (const timer of landing) if (timer.when >= sendAt) timer.cancel()
+  landing = landing.filter(timer => timer.when < sendAt)
   flights.set(f.id, f)
   // what showed before is wanted only for times before `at`, and only one step back
   showing = { kind: 'flight', flight: f, at, before: base.kind === 'flight' ? { ...base, before: undefined } : base }
   const now = await $.clock.now()
   const { skin, mode, start } = f.to
   const end = at + (f.frames.length - 1) * f.ms
-  planned = [...f.parts.slice(1).map(p => sendAt + p.startMs), end]
+  planned = [...planned.filter(p => p < sendAt), ...f.parts.slice(1).map(p => sendAt + p.startMs), end]
   await addLayer($, { skin, mode, start, at: sendAt, flight: { id: f.id, part: 0 } })
   f.parts.forEach((p, part) => {
     if (part === 0) return
     const when = sendAt + p.startMs
-    landing.push($.clock.after(Math.max(0, when - now), () => void addLayer($, { skin, mode, start, at: when, flight: { id: f.id, part } })))
+    const timer = $.clock.after(Math.max(0, when - now), () => void addLayer($, { skin, mode, start, at: when, flight: { id: f.id, part } }))
+    landing.push({ when, cancel: () => timer.cancel() })
   })
-  landing.push(
-    $.clock.after(Math.max(0, end - now), async () => {
-      if (showing?.kind === 'flight' && showing.flight === f) showing = { kind: 'loop', skin, mode, start, at: end }
-      await addLayer($, { skin, mode, start, at: end, cut: true })
-    }),
-  )
+  const down = $.clock.after(Math.max(0, end - now), async () => {
+    if (showing?.kind === 'flight' && showing.flight === f) showing = { kind: 'loop', skin, mode, start, at: end }
+    await addLayer($, { skin, mode, start, at: end, cut: true })
+  })
+  landing.push({ when: end, cancel: () => down.cancel() })
 }
 
 /**

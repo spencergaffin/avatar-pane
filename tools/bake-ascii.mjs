@@ -82,10 +82,9 @@ try {
       // (same formulas for its motions) so we can add new ones. The camera framing still follows
       // Charlight's rules for a motion of the same kind.
       const TAU = Math.PI * 2
-      const smooth = x => x * x * (3 - 2 * x)
       const pose = (motion, phase, turns) => {
         const a = phase * turns * TAU
-        const p = { rx: 0, ry: 0, rz: 0, y: 0, s: 1, twist: 0 }
+        const p = { rx: 0, ry: 0, rz: 0, y: 0, s: 1, top: 0, bottom: 0 }
         switch (motion) {
           case 'spin': p.ry = a; break
           case 'tumble': p.rx = a * 2; p.rz = a; break
@@ -98,10 +97,21 @@ try {
           case 'pulse': p.ry = a; p.s = 1 + Math.sin(a * 2) * 0.08; break
           // end over end, with a small hop while it's edge-on
           case 'flip': p.rx = a; p.y = Math.abs(Math.sin(a)) * 0.12; break
-          // twist into a figure 8 and back out to a ring, tipping back a little to show the crossing
+          // the top half turns over into a figure 8, then the bottom half keeps turning the same
+          // way until the whole ring has made half a turn: a ring again, never played backwards.
+          // A shape that looks the same turned half a turn (a donut) loops after one such twist;
+          // any other needs two, a whole turn. It rests a moment as a ring and as a full 8 (a
+          // frame held costs nothing to store, so the turning keeps its frame rate), and tips
+          // back a little to show the crossing.
           case 'twist': {
-            const t = smooth((1 - Math.cos(a)) / 2)
-            p.twist = t; p.rx = -0.25 * t
+            const cycles = turns * (symmetric ? 1 : 2)
+            const q = (phase * cycles) % 1
+            const done = Math.floor(phase * cycles) * Math.PI
+            const ease = x => (1 - Math.cos(Math.PI * Math.min(1, Math.max(0, x)))) / 2
+            const ring = 0.13, eight = 0.035, turning = 0.5 - ring - eight // shares of a cycle
+            p.top = done + Math.PI * ease((q - ring) / turning)
+            p.bottom = done + Math.PI * ease((q - 0.5 - eight) / turning)
+            p.rx = -0.25 * Math.sin(((p.top - p.bottom) / Math.PI) * (Math.PI / 2))
             break
           }
         }
@@ -113,28 +123,31 @@ try {
       // is the pose a quarter turn before it): frame f is frame count/2 - f
       const RETRACE = new Set(['swing', 'drift'])
 
-      // ---- the twist: a ring folds into a figure 8 (half of it turned over), and back ----
+      // ---- the twist: each height of the shape turned about the vertical axis, by an angle
+      // going from the bottom's to the top's: half a turn apart, a ring crosses itself (an 8) ----
       const meshes = []
       subject.object.traverse(o => { if (o.isMesh && o.geometry?.attributes?.position) meshes.push(o) })
       const kept = meshes.map(m => ({ pos: m.geometry.attributes.position.array.slice(), nor: m.geometry.attributes.normal?.array.slice() }))
-      let twisted = 0
-      const deform = T => {
-        if (T === twisted) return
-        twisted = T
+      let twisted = '0 0'
+      const deform = (top, bottom) => {
+        const key = `${top} ${bottom}`
+        if (key === twisted) return
+        twisted = key
+        const turn = s => bottom + (top - bottom) * s
         meshes.forEach((m, k) => {
           const g = m.geometry
           const pos = g.attributes.position.array, nor = g.attributes.normal?.array
           m.frustumCulled = false
           const tp = g.type === 'TorusGeometry' ? g.parameters : null
           if (tp) {
-            // A torus as a function of (u around the ring, v around the tube): flattened into a
-            // band as it twists, then the half above the middle is turned over about the
-            // vertical axis, a little more the higher it is, so the ring crosses itself: an 8.
+            // A torus as a function of (u around the ring, v around the tube), its tube kept
+            // round, the donut's own: each point turned about the vertical axis by an angle
+            // that goes from the bottom's to the top's with height.
             const R = tp.radius, rr = tp.tube, NU = tp.tubularSegments, NV = tp.radialSegments, arc = tp.arc
             const P = (u, v) => {
-              const q = R + rr * (1 + 0.25 * T) * Math.cos(v)
-              const x0 = q * Math.cos(u), y0 = q * Math.sin(u), z0 = rr * (1 - 0.5 * T) * Math.sin(v)
-              const al = T * Math.PI * (Math.sin(u) + 1) / 2
+              const q = R + rr * Math.cos(v)
+              const x0 = q * Math.cos(u), y0 = q * Math.sin(u), z0 = rr * Math.sin(v)
+              const al = turn((Math.sin(u) + 1) / 2)
               return [x0 * Math.cos(al) + z0 * Math.sin(al), y0, -x0 * Math.sin(al) + z0 * Math.cos(al)]
             }
             const e = 1e-4
@@ -148,17 +161,17 @@ try {
               if (nor) nor.set([n[0] / l, n[1] / l, n[2] / l], idx * 3)
             }
           } else {
-            // any other model: turned about its vertical axis, more the higher it is
+            // any other model: each height turned about the vertical axis the same way
             const src = kept[k].pos
             let lo = Infinity, hi = -Infinity
             for (let i = 1; i < src.length; i += 3) { lo = Math.min(lo, src[i]); hi = Math.max(hi, src[i]) }
             for (let i = 0; i < src.length; i += 3) {
-              const al = T * Math.PI * (src[i + 1] - lo) / (hi - lo || 1)
+              const al = turn((src[i + 1] - lo) / (hi - lo || 1))
               pos[i] = src[i] * Math.cos(al) + src[i + 2] * Math.sin(al)
               pos[i + 1] = src[i + 1]
               pos[i + 2] = -src[i] * Math.sin(al) + src[i + 2] * Math.cos(al)
             }
-            if (T === 0 && nor && kept[k].nor) nor.set(kept[k].nor)
+            if (top === 0 && bottom === 0 && nor && kept[k].nor) nor.set(kept[k].nor)
             else g.computeVertexNormals()
           }
           g.attributes.position.needsUpdate = true
@@ -174,7 +187,7 @@ try {
         r.spin.rotation.set(p.rx, p.ry, p.rz)
         r.spin.position.y = p.y
         r.spin.scale.setScalar(p.s)
-        deform(p.twist)
+        deform(p.top, p.bottom)
       }
       const anim = (s, motion) => ({
         ...DEFAULTS.anim, source: model ? 'file' : 'shape', aspect: '1:1', intro: 'none', color: 'one',

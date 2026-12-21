@@ -49,17 +49,18 @@ A change never cuts from one loop to the next. The avatar's own characters fly, 
 
 | Change | Flight | How it moves |
 | --- | --- | --- |
-| State (thinking, writing, a tool, done, idle) | 1.2 s | a gentle drift: the shape eddies a little and settles into the new motion |
+| State (thinking, writing, a tool, done, idle) | 2.0 s | a small murmuration: the flock loosens, swirls and gathers into the new motion |
 | Avatar (`/avatar donut`, `/avatar monkey`, ...) | 2.6 s | a murmuration: the flock spreads wide, rolls in waves, trails smoke, and gathers into the new shape |
 
 How it works:
 
 - **Matching the birds.** The characters of both shapes are matched one to one by sliced optimal transport (each character becomes a bird, its shade its weight), so every bird has the shortest flight it can.
-- **The flight.** Birds follow a curl-noise current (swirling, never bunching) and a slow wave through the flock. Each frame is drawn back into characters with a soft blur (and, in a murmuration, smoke trails behind the birds). Over the last fifth of the flight the flock settles into the new loop as it plays, so it is already moving the way the loop moves when the loop takes over: no pause at the landing, and the landing is exact.
-- **Computed live in the mod.** The flight is computed when the change happens, in small steps so other hooks never wait. The mod learns how long that takes (hooks run without a JIT, so it's roughly 0.3 s for a state change and 1.2 s for an avatar change) and starts the flight from where the avatar will be by the time it's ready.
-- **Played by the app.** Like the loops, a flight is sent as self-playing SVG film strips at 30 frames a second. An avatar change doesn't fit in one SVG, so it's split into drawings put up one after another (two, about 125,000 and 100,000 characters). Every drawing starts with 0.3 s of exactly what is already on screen and runs 0.3 s into the next one. A drawing starts its clock a moment before the app first paints it, and the overlap hides that.
+- **The flight.** Birds follow a curl-noise current (swirling, never bunching) and a slow wave through the flock. Each frame is drawn back into characters with a soft blur, with smoke trailing behind the birds. Over the first fifth of the flight the flock lifts out of the old loop as it plays on, and over the last fifth it settles into the new loop as it plays, so it never starts from or stops on a frame held still: no pause at the takeoff or the landing, and the landing is exact.
+- **Computed live in the mod.** The flight is computed when the change happens, in small steps so other hooks never wait. Hooks run without a JIT, so this takes a second or two. The mod learns how long (it starts by allowing 1.5 s for a state change and 2 s for an avatar change, so even the first flight is never late) and starts the flight from where the avatar will be by the time it's ready.
+- **Played by the app.** Like the loops, a flight is sent as self-playing SVG film strips at 30 frames a second. A flight doesn't fit in one SVG, so it's split into drawings put up one after another (two, about 125,000 and 100,000 characters). Every drawing starts with 0.3 s of exactly what is already on screen and runs 0.3 s into the next one. A drawing starts its clock a moment before the app first paints it, and the overlap hides that.
 - **One clean-up per change.** Nothing is taken away while a flight is in the air (taking a drawing away costs the app a moment's work, which could hold up the frame on screen). A second after the new loop lands, everything under it goes at once.
-- A change that comes mid-flight sets off from wherever the flock is. A change of state during an avatar change waits for the avatar to land.
+- **Never cut short.** A change that comes mid-flight waits: the next flight is worked out while the flock is in the air and sets off from the flock as it lands, toward the latest state (any passed by in between are skipped). The avatar may run a little behind Claude, but its motion never breaks, however fast the states come (a tool, then thinking, then writing).
+- **One outline for every drawing.** Loops and flights all share the pane's 560 × 462 outline, so however the app sizes the pane, a flight and the loop it lands in are drawn at exactly the same size.
 
 Included: `monkey` (Blender's Suzanne, from Charlight's test files) and `donut` (Charlight's built-in donut, the example in its README).
 
@@ -76,7 +77,7 @@ Charlight is cloned and installed once into `~/.cache/charlight` (or `$CHARLIGHT
 | `model` or `shape` | a model file beside the JSON, or a Charlight shape (`donut`, `sphere`, `cube`, `knot`, `gem`, `heart`, `star`, `helix`, `mug`, `rocket`, `robot`) |
 | `fps` | frames per second (default 30); also settable per mode |
 | `sizes` | `[columns, rows]` to bake; rows = columns / 2 keeps it square |
-| per mode: `motion` | `float`, `drift` (float's turn, nod and bob rocked back and forth: half the frames, so a higher fps fits), `swing`, `spin`, `flip` (end over end), `twist` (a ring folds into a figure 8 and back out), `tumble`, `bounce`, `pulse` or `still` |
+| per mode: `motion` | `float`, `drift` (float's turn, nod and bob rocked back and forth: half the frames, so a higher fps fits), `swing`, `spin`, `flip` (end over end), `twist` (one half of the ring turns over into a figure 8, then the other half turns the same way and opens it back into the ring; the tube stays round), `tumble`, `bounce`, `pulse` or `still` |
 | `loop` | seconds per loop (frames = loop x fps) |
 | `turns`, `yaw`, `pitch`, `zoom` | motion and camera |
 | `light`, `lightY`, `contrast` | lighting, as in Charlight |

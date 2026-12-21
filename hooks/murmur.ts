@@ -94,8 +94,8 @@ export type FlightStyle = {
 
 /** Between two avatars: the flock opens wide and turns, smoky, with trails. */
 export const MURMURATION: FlightStyle = { wave: 0.35, waveAngle: 0.35, swirl: 110, eddy: 240, turn: 0.45, lift: -10, spread: 0.32, spreadY: 0.1, wall: 75, blot: 1.5, birds: 3, scatter: 0.7, pulse: 22, pulseLength: 150, trail: 3, trailGap: 0.018, seed: 3 }
-/** Between two states of one avatar: the shape drifts into the next, close and calm. */
-export const DRIFT: FlightStyle = { wave: 0.3, waveAngle: 0.35, swirl: 30, eddy: 180, turn: 0.04, lift: -4, spread: 0, spreadY: 0, wall: 30, blot: 1.2, birds: 2, scatter: 0, pulse: 0, pulseLength: 150, trail: 0, trailGap: 0.02, seed: 5 }
+/** Between two states of one avatar: a smaller murmuration. The flock loosens, swirls and trails a little smoke, and stays close. */
+export const DRIFT: FlightStyle = { wave: 0.3, waveAngle: 0.35, swirl: 65, eddy: 200, turn: 0.12, lift: -6, spread: 0.1, spreadY: 0.04, wall: 55, blot: 1.4, birds: 3, scatter: 0.35, pulse: 10, pulseLength: 150, trail: 2, trailGap: 0.018, seed: 5 }
 
 // ---- the birds ----
 
@@ -316,9 +316,12 @@ function shadesOn(p: Placed, gx0: number, gy0: number, s: number, c0: number, r0
  * the frame it shows `k` frames of the flight before the end (`b` at 0). The last
  * stretch settles into that moving loop rather than into `b` held still, so the
  * flock is already moving as the loop moves when the loop takes over, with no
- * pause between the flight and the loop.
+ * pause between the flight and the loop. `leaving`, likewise, is the loop `a`
+ * belongs to as it plays on from the takeoff: the frame it would show `k` frames
+ * in (`a` at 0). The first stretch lifts out of that moving loop, so the flight
+ * never starts from a standstill either.
  */
-export function* flight(a: Placed, b: Placed, count: number, style: FlightStyle, box: Box, playing?: (k: number) => Placed): Generator<void, Placed[], void> {
+export function* flight(a: Placed, b: Placed, count: number, style: FlightStyle, box: Box, playing?: (k: number) => Placed, leaving?: (k: number) => Placed): Generator<void, Placed[], void> {
   const ca = cells(a)
   const cb = cells(b)
   if (!ca.n || !cb.n || count < 3) return [a, b]
@@ -467,9 +470,12 @@ export function* flight(a: Placed, b: Placed, count: number, style: FlightStyle,
     // as tall as wide, so half as many rows as columns), a point on the ground
     const sigma = style.blot * body
     if (sigma > 0.05) acc = blur(acc, cols, rows, sigma, sigma / 2)
-    // the last stretch settles into b's own shading, as b's loop plays up to the landing
+    // the last stretch settles into b's own shading, as b's loop plays up to the landing,
+    // and the first lifts out of a's, as a's loop plays on
     const settle = smoother((t - 0.8) / 0.2)
     const land = settle > 0 ? shadesOn(playing ? playing(count - 1 - f) : b, gx0, gy0, s, c0, r0, cols, rows) : null
+    const stay = leaving ? 1 - smoother(t / 0.2) : 0
+    const rise = stay > 0 ? shadesOn(leaving!(f), gx0, gy0, s, c0, r0, cols, rows) : null
     const lines: string[] = []
     const codes = new Uint16Array(cols)
     for (let r = 0; r < rows; r++) {
@@ -477,6 +483,7 @@ export function* flight(a: Placed, b: Placed, count: number, style: FlightStyle,
       for (let c = 0; c < cols; c++) {
         let val = acc[r * cols + c]!
         if (land) val = val * (1 - settle) + land[r * cols + c]! * settle
+        if (rise) val = val * (1 - stay) + rise[r * cols + c]! * stay
         const d = val < 0.5 ? 0 : val >= 11.5 ? 12 : Math.round(val)
         codes[c] = CODES[d]!
         if (d) end = c + 1

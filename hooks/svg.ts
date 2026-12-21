@@ -19,8 +19,17 @@ export type SvgLook = {
   fade?: number
 }
 
+/**
+ * The box every drawing is laid out in, loops and flights alike (the pane's
+ * shape, 560 x 462 at the default width). All drawings share this one outline,
+ * so whatever size and shape the app gives the pane, it scales them all the same
+ * way and a flight lands on its loop at exactly the loop's size.
+ */
+export const FRAME = { width: 560, height: 462 }
+
 const CHAR_W = 6 // font-size 10, every font held to 0.6em per character (font-size-adjust below)
 const LINE_H = 12 // 1.2em: cells twice as tall as wide, as the frames are baked
+const fx = (n: number, d: number) => Number(n.toFixed(d)).toString()
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 
 /**
@@ -74,7 +83,7 @@ function textLine(l: string, c2: number, y: number): string {
  * page is that color from its first paint (the root's background), so a
  * loading drawing never shows the app's own white or gray.
  */
-export function buildSvg(frames: string[], ms: number, look: SvgLook): string {
+export function buildSvg(frames: string[], ms: number, look: SvgLook, frame = FRAME): string {
   const rows = frames.reduce((n, f) => Math.max(n, f.split('\n').length), 1)
   const cols = frames.reduce((n, f) => Math.max(n, ...f.split('\n').map(l => l.length)), 1)
   const pad = 6
@@ -82,19 +91,25 @@ export function buildSvg(frames: string[], ms: number, look: SvgLook): string {
   const h = rows * LINE_H + pad * 2
   const count = frames.length
   const c2 = centerOf(frames)
-  const x0 = -(pad + (c2 * CHAR_W) / 2) // the viewBox's left edge, so x = 0 is the center column
+  const x0 = -(pad + (c2 * CHAR_W) / 2) // the drawing's left edge, so x = 0 is the center column
   const loop = (count * ms) / 1000
+  // the drawing fitted into the frame, centered, as a flight places a loop's frame (placeLoop)
+  const fit = Math.min(frame.width / w, frame.height / h)
+  const tx = (frame.width - w * fit) / 2 - x0 * fit
+  const ty = (frame.height - h * fit) / 2
+  // frames stacked a whole number of pixels apart, so each lands on the same pixel grid
+  const step = Math.ceil(h * fit - 1e-6) / fit
   // each distinct frame once, in the order they first come, and when each is shown
   const slot = new Map<string, number>()
   const shown: number[][] = []
   let strip = ''
-  frames.forEach((frame, i) => {
-    let j = slot.get(frame)
+  frames.forEach((f, i) => {
+    let j = slot.get(f)
     if (j === undefined) {
       j = slot.size
-      slot.set(frame, j)
+      slot.set(f, j)
       shown.push([])
-      strip += `<g transform="translate(0 ${j * h})">${frame.split('\n').map((l, y) => textLine(l, c2, pad + (y + 1) * LINE_H - 3)).join('')}</g>`
+      strip += `<g transform="translate(0 ${fx(j * step, 3)})">${f.split('\n').map((l, y) => textLine(l, c2, pad + (y + 1) * LINE_H - 3)).join('')}</g>`
     }
     shown[j]!.push(i)
   })
@@ -108,21 +123,24 @@ export function buildSvg(frames: string[], ms: number, look: SvgLook): string {
   const roll = count < 2
     ? ''
     : repeats
-      ? `#s{animation:r ${loop.toFixed(4)}s step-end infinite}@keyframes r{${shown.map((at, j) => `${at.map(i => `${((i / count) * 100).toFixed(4)}%`).join(',')}{transform:translateY(-${j * h}px)}`).join('')}}`
-      : `#s{animation:r ${loop.toFixed(4)}s steps(${count}) infinite}@keyframes r{from{transform:translateY(0)}to{transform:translateY(-${count * h}px)}}`
+      ? `#s{animation:r ${loop.toFixed(4)}s step-end infinite}@keyframes r{${shown.map((at, j) => `${at.map(i => `${((i / count) * 100).toFixed(4)}%`).join(',')}{transform:translateY(-${fx(j * step, 3)}px)}`).join('')}}`
+      : `#s{animation:r ${loop.toFixed(4)}s steps(${count}) infinite}@keyframes r{from{transform:translateY(0)}to{transform:translateY(-${fx(count * step, 3)}px)}}`
   const fade = look.fade ? `#f{animation:f ${look.fade}ms ease-out both}@keyframes f{from{opacity:0}to{opacity:1}}` : ''
   return (
-    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${x0} 0 ${w} ${h}" width="100%" height="100%" preserveAspectRatio="xMidYMid meet" style="display:block;overflow:hidden;background:${look.background}">` +
+    // data-frame: where the drawing is inside the frame, for carryOver
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${frame.width} ${frame.height}" data-frame="${x0} ${w} ${h}" width="100%" height="100%" preserveAspectRatio="xMidYMid meet" style="display:block;overflow:hidden;background:${look.background}">` +
     // font-size-adjust holds whatever font the app has to the grid's 0.6em per character;
     // white-space keeps the spaces that center each row
     `<style>text{font:10px ui-monospace,Menlo,Consolas,"DejaVu Sans Mono",monospace;font-size-adjust:ch-width .6;white-space:pre;text-anchor:middle;fill:${look.ink}}${roll}${fade}</style>` +
     `<defs><clipPath id="c"><rect x="${x0}" width="${w}" height="${h}"/></clipPath>${glow}</defs>` +
+    `<g transform="matrix(${fx(fit, 8)} 0 0 ${fx(fit, 8)} ${fx(tx, 3)} ${fx(ty, 3)})">` +
     `<g id="f">` +
     // the background again, wide enough to fill the box around the drawing too, inside the
     // fade: it covers what the page shows under the fade (see carryOver) as it comes in
     `<rect x="${x0 - w * 2}" y="${-h * 2}" width="${w * 5}" height="${h * 5}" fill="${look.background}"/>` +
     // the glow works on the clipped frame only, never the whole strip
     `<g${glow ? ' filter="url(#g)"' : ''}><g clip-path="url(#c)"><g id="s">${strip}</g></g></g>` +
+    `</g>` +
     `</g>` +
     `</svg>`
   )
@@ -147,8 +165,9 @@ export function bestSvg(bySize: { width: number; frames: string[] }[], ms: numbe
   return null
 }
 
-const viewBox = (svg: string) => {
-  const m = /viewBox="([-\d.]+) 0 ([\d.]+) ([\d.]+)"/.exec(svg)
+/** Where a loop's drawing is inside the frame: its left edge and size, in its own units. */
+const placeOf = (svg: string) => {
+  const m = /data-frame="([-\d.]+) ([\d.]+) ([\d.]+)"/.exec(svg)
   return m ? { x: Number(m[1]), w: Number(m[2]), h: Number(m[3]) } : null
 }
 
@@ -163,13 +182,15 @@ const viewBox = (svg: string) => {
  * drew them. Null when there's no room for even one frame.
  */
 export function carryOver(into: string, from: string, frames: string[], ms: number, box: { width: number; height: number }): string | null {
-  const n = viewBox(into)
-  const o = viewBox(from)
+  const n = placeOf(into)
+  const o = placeOf(from)
   if (!n || !o || !frames.length || !into.includes('<g id="f">')) return null
-  // from's user space to into's: both are fitted to the box, centered (xMidYMid meet)
-  const a = Math.min(box.width / o.w, box.height / o.h) / Math.min(box.width / n.w, box.height / n.h)
-  const tx = n.x - a * o.x + (n.w - o.w * a) / 2
-  const ty = (n.h - o.h * a) / 2
+  // from's units to into's: each drawing is fitted into the frame, centered (see buildSvg)
+  const fitN = Math.min(box.width / n.w, box.height / n.h)
+  const fitO = Math.min(box.width / o.w, box.height / o.h)
+  const a = fitO / fitN
+  const tx = ((box.width - o.w * fitO) / 2 - o.x * fitO - ((box.width - n.w * fitN) / 2 - n.x * fitN)) / fitN
+  const ty = ((box.height - o.h * fitO) / 2 - (box.height - n.h * fitN) / 2) / fitN
   const pad = 6
   const c2 = (-o.x - pad) / (CHAR_W / 2)
   const std = /stdDeviation="([\d.]+)"/.exec(from)?.[1]
@@ -203,8 +224,6 @@ export function carryOver(into: string, from: string, frames: string[], ms: numb
 
 /** A frame on screen: its lines and where its cells are (see murmur.ts); `c2` marks a loop's frame, drawn as its loop draws it. */
 export type FlightFrame = { s: number; ox: number; oy: number; lines: string[]; c2?: number }
-
-const fx = (n: number, d: number) => Number(n.toFixed(d)).toString()
 
 /** One frame as an SVG group, `dy` down the strip. */
 function flightFrame(p: FlightFrame, dy: number): string {
