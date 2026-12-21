@@ -82,12 +82,15 @@ export function buildSvg(frames: string[], ms: number, look: SvgLook): string {
     ? `#s{animation:r ${loop.toFixed(4)}s steps(${count}) infinite}@keyframes r{from{transform:translateY(0)}to{transform:translateY(-${count * h}px)}}`
     : ''
   return (
-    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="100%" height="100%" preserveAspectRatio="xMidYMid meet">` +
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="100%" height="100%" preserveAspectRatio="xMidYMin meet" style="display:block;overflow:hidden">` +
     `<style>text{font:10px ui-monospace,Menlo,Consolas,"DejaVu Sans Mono",monospace;white-space:pre;fill:${look.ink}}` +
     `.a{fill:${look.faint}}.b{fill:${look.mid}}${roll}</style>` +
     glow +
-    `<rect width="100%" height="100%" fill="${look.background}"/>` +
-    `<g${glow ? ' filter="url(#g)"' : ''}><g id="s"><g transform="translate(${pad} 0)">${body}</g></g></g>` +
+    // Only the current frame shows: the rest of the film strip is clipped to the viewBox,
+    // so it can't spill out where the app's frame is taller than the drawing.
+    `<clipPath id="c"><rect width="${w}" height="${h}"/></clipPath>` +
+    `<rect width="${w}" height="${h}" fill="${look.background}"/>` +
+    `<g clip-path="url(#c)"><g${glow ? ' filter="url(#g)"' : ''}><g id="s"><g transform="translate(${pad} 0)">${body}</g></g></g></g>` +
     `</svg>`
   )
 }

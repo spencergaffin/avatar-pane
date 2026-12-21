@@ -17,7 +17,7 @@ const skinName = atom({ plugin: 'avatar-pane', key: 'skin' } as const, '')
 const view = atom({ plugin: 'avatar-pane', key: 'view' } as const, 'avatar')
 const tune = atom({ plugin: 'avatar-pane', key: 'tune' } as const, { skin: '', mode: 'done', status: '', busy: false }, { shape: 'tune-1' })
 const rev = atom({ plugin: 'avatar-pane', key: 'rev' } as const, 0)
-const width = atom({ plugin: 'avatar-pane', key: 'width' } as const, 720)
+const width = atom({ plugin: 'avatar-pane', key: 'width' } as const, 560)
 
 type Options = { skin?: string; speed?: number }
 
