@@ -102,13 +102,9 @@ test('remote surfaces get the loop as one self-playing SVG at the chosen width',
     // nothing is drawn through <use>: each copy slows the drawing's loading, and its clock
     expect(source).not.toContain('<use')
     expect(drawn).toContain('"isInteractive":true')
-    // any font lays out on the grid: held to 0.6em, each frame placed by its center column in
-    // the font's own widths, so a wider or narrower font only stretches it evenly
+    // any font lays out on the grid: held to 0.6em, each run placed by its middle
     expect(source).toContain('font-size-adjust:ch-width .6')
-    expect(source).toMatch(/<pre style=\\"top:[\d.]+px;margin-left:-20ch\\">/)
-    // each frame one block of text, slid by an animation the browser can play on its own
-    expect(source).toContain('#s{will-change:transform}')
-    expect([...source.matchAll(/<pre /g)].length).toBe(11)
+    expect(source).toContain('text-anchor:middle')
     // an explicit width keeps the pane from shrinking to nothing
     expect(drawn).toContain('"width":560')
     // one box for every skin: 560 x 462
@@ -206,11 +202,7 @@ test('a change of state flies from the pose on screen into the new loop, and not
   // its first frame is the idle loop's frame on screen as it comes in (frame 45 at 1.5 s; these
   // frames repeat every 11, so frame 1), drawn as the loop draws it, on a page in the
   // background color from the first paint
-  expect(/<div id="s"[^>]*><pre style="[^"]*">([^\n<]*)/.exec(fl)?.[1]).toBe(FRAMES[1]!.split('\n')[0])
-  // each frame is one block of text, slid by an animation the browser can play on its own
-  expect(fl).toContain('<foreignObject')
-  expect(fl).toContain('#s{will-change:transform}')
-  expect(fl).not.toContain('<text')
+  expect(/<g id="s"><g transform="matrix\([^)]*\)"><text y="9">([^<]*)<\/text>/.exec(fl)?.[1]).toBe(FRAMES[1]!.split('\n')[0])
   expect(fl).toContain('overflow:hidden;background:#04110b')
   expect(fl).not.toContain('opacity:0')
 
