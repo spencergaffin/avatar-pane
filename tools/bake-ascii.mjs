@@ -92,6 +92,9 @@ try {
           case 'swing': p.ry = Math.sin(a) * 0.8; break
           case 'bounce': p.ry = a; p.y = Math.abs(Math.sin(a)) * 0.45 - 0.22; break
           case 'float': p.ry = Math.sin(a) * 0.35; p.rx = Math.cos(a) * 0.18; p.y = Math.sin(a) * 0.08; break
+          // float's turn, nod and bob, rocked back and forth along one path: the way back
+          // retraces the way out, so half the frames are reused and it can play at a higher fps
+          case 'drift': p.ry = Math.sin(a) * 0.35; p.rx = Math.cos(a * 2) * 0.15; p.y = Math.sin(a) * 0.08; break
           case 'pulse': p.ry = a; p.s = 1 + Math.sin(a * 2) * 0.08; break
           // end over end, with a small hop while it's edge-on
           case 'flip': p.rx = a; p.y = Math.abs(Math.sin(a)) * 0.12; break
@@ -104,8 +107,11 @@ try {
         }
         return p
       }
-      const FRAMING = { flip: 'tumble', twist: 'swing' }
+      const FRAMING = { flip: 'tumble', twist: 'swing', drift: 'float' }
       const HALF_TURN = new Set(['spin', 'flip', 'tumble', 'bounce', 'pulse'])
+      // motions that come back the way they went (a pose at a quarter turn past the middle
+      // is the pose a quarter turn before it): frame f is frame count/2 - f
+      const RETRACE = new Set(['swing', 'drift'])
 
       // ---- the twist: a ring folds into a figure 8 (half of it turned over), and back ----
       const meshes = []
@@ -196,8 +202,11 @@ try {
           // through a spin, flip, tumble, bounce or pulse: draw the first half and reuse it, so
           // the player can store each frame once and fit more detail.
           const half = symmetric && HALF_TURN.has(current.motion) && current.turns === 1 && count % 2 === 0 ? count / 2 : count
+          const retrace = RETRACE.has(current.motion) && current.turns === 1 && count % 2 === 0
           for (let f = 0; f < count; f++) {
             if (f >= half) { frames.push(frames[f - half]); continue }
+            const back = (count * 3 / 2 - f) % count
+            if (retrace && back < f) { frames.push(frames[back]); continue }
             const g = r.frame(a, (f / count) * a.duration, '', [cols, rows])
             const lines = []
             for (let y = 0; y < rows; y++) {

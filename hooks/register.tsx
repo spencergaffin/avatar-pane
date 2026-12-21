@@ -29,7 +29,7 @@ const GLOW = 0.25 // glow strength, as Charlight's own default
 // 560 x 462 at the default width, the monkey's own shape.
 const BOX = 0.825
 const SHAPES = ['donut', 'sphere', 'cube', 'knot', 'gem', 'heart', 'star', 'helix', 'mug', 'rocket', 'robot']
-const MOTIONS = ['float', 'swing', 'spin', 'flip', 'twist', 'tumble', 'bounce', 'pulse', 'still']
+const MOTIONS = ['float', 'drift', 'swing', 'spin', 'flip', 'twist', 'tumble', 'bounce', 'pulse', 'still']
 const RAMPS = ['donut', 'fine', 'blocks', 'digits', 'binary', 'custom']
 
 // Module-level: reset on reload, which is fine (state lives in atoms).

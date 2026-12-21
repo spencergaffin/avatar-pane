@@ -46,37 +46,37 @@
   },
   "modes": {
     "idle": {
-      "motion": "float",
+      "motion": "drift",
       "loop": 5,
-      "fps": 12,
+      "fps": 24,
       "color": "#bdf7c8",
       "label": "Idle"
     },
     "thinking": {
       "motion": "twist",
       "loop": 4,
-      "fps": 24,
+      "fps": 30,
       "color": "#c9b3ff",
       "label": "Thinking"
     },
     "talking": {
       "motion": "swing",
       "loop": 3,
-      "fps": 24,
+      "fps": 30,
       "color": "#9eecc8",
       "label": "Writing"
     },
     "tool": {
       "motion": "spin",
       "loop": 5,
-      "fps": 24,
+      "fps": 28,
       "color": "#ffc48a",
       "label": "Running"
     },
     "done": {
       "motion": "flip",
       "loop": 4,
-      "fps": 30,
+      "fps": 40,
       "color": "#b5ef9a",
       "label": "Done"
     }

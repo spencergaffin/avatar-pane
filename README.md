@@ -58,7 +58,7 @@ Charlight is cloned and installed once into `~/.cache/charlight` (or `$CHARLIGHT
 | `model` or `shape` | a model file beside the JSON, or a Charlight shape (`donut`, `sphere`, `cube`, `knot`, `gem`, `heart`, `star`, `helix`, `mug`, `rocket`, `robot`) |
 | `fps` | frames per second (default 30); also settable per mode |
 | `sizes` | `[columns, rows]` to bake; rows = columns / 2 keeps it square |
-| per mode: `motion` | `float`, `swing`, `spin`, `flip` (end over end), `twist` (a ring folds into a figure 8 and back out), `tumble`, `bounce`, `pulse` or `still` |
+| per mode: `motion` | `float`, `drift` (float's turn, nod and bob rocked back and forth: half the frames, so a higher fps fits), `swing`, `spin`, `flip` (end over end), `twist` (a ring folds into a figure 8 and back out), `tumble`, `bounce`, `pulse` or `still` |
 | `loop` | seconds per loop (frames = loop x fps) |
 | `turns`, `yaw`, `pitch`, `zoom` | motion and camera |
 | `light`, `lightY`, `contrast` | lighting, as in Charlight |
