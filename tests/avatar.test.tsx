@@ -17,16 +17,24 @@ const PANE = {
 const SURFACES = ['terminal', 'desktop', 'vscode', 'mobile'] as const
 const REMOTE = ['desktop', 'vscode', 'mobile'] as const
 
-// A baked "monkey" skin on disk: its skin.json, 75 frames per state, and its settings file.
-const FRAMES = Array.from({ length: 75 }, (_, i) =>
-  Array.from({ length: 20 }, (_, y) => `${'$#*!=;:~-,.'[(i + y) % 11]!.repeat(40)}`).join('\n'))
-const LOOK = (label: string) => ({
-  color: '#bdf7c8', label, ramp: '.,-~:;=!*#$@', ink: '#bdf7c8', ink2: '#2c6a43',
-  msPerFrame: 1000 / 30, frames: [FRAMES[0]], stream: { dir: 'ascii/monkey', sizes: [[48, 40]], count: 75 },
+// A baked "monkey" skin on disk: its skin.json, a turntable of 120 drawings, and its settings.
+const FRAMES = Array.from({ length: 120 }, (_, i) =>
+  Array.from({ length: 20 }, (_, y) => `${'$#*!=;:~-,.'[(i + y) % 11]!.repeat(30 + (i % 7))}`).join('\n'))
+const SKIN = { background: '#04110b', turntable: { file: 'ascii/monkey/turntable.txt', count: 120 }, ramp: '.,-~:;=!*#$@', first: FRAMES[0] }
+const SETTINGS = JSON.stringify({
+  model: 'monkey.blend',
+  defaults: { zoom: 1, ink: '#bdf7c8', ink2: '#2c6a43' },
+  modes: {
+    idle: { motion: 'float', label: 'Idle' },
+    thinking: { motion: 'look', label: 'Thinking' },
+    talking: { motion: 'talk', label: 'Writing' },
+    tool: { motion: 'spin', label: 'Running' },
+    done: { motion: 'hop', label: 'Done' },
+  },
 })
-const SKIN = { background: '#04110b', modes: { idle: LOOK('Idle'), thinking: LOOK('Thinking'), talking: LOOK('Writing'), tool: LOOK('Running'), done: LOOK('Done') } }
 
 function disk(on: Parameters<Parameters<typeof test>[1]>[1], files: Record<string, string>) {
+  files['monkey.json'] ??= SETTINGS
   on('fs.list', () => ({ value: [{ name: 'monkey', kind: 'dir', size: 0, mtimeMs: 0, isLink: false }] }))
   on('fs.read', (_, e) => {
     const path = String(e.path)
@@ -89,8 +97,9 @@ test('remote surfaces get the loop as one self-playing SVG at the chosen width',
     const source = /"source":"((?:[^"\\]|\\.)*)"/.exec(drawn)?.[1] ?? ''
     expect(source.length).toBeGreaterThan(1000)
     expect(source.length).toBeLessThanOrEqual(131072)
-    // a film strip of all 75 frames, slid one frame at a time by one CSS animation
-    expect(source).toContain('steps(75)')
+    // one loop of the idle motion (6 s at 30 fps), each frame a placed drawing of the turntable
+    expect(source).toContain('steps(180)')
+    expect(source).toContain('<use href=\\"#t')
     expect(drawn).toContain('"isInteractive":true')
     // an explicit width keeps the pane from shrinking to nothing
     expect(drawn).toContain('"width":560')
@@ -101,7 +110,7 @@ test('remote surfaces get the loop as one self-playing SVG at the chosen width',
 
 test('the tuner edits a skin\'s settings and re-bakes it', async ($, on) => {
   const files: Record<string, string> = {
-    'monkey.json': JSON.stringify({ model: 'monkey.blend', defaults: { zoom: 1 }, modes: { done: { motion: 'bounce', loop: 2.5 } } }),
+    'monkey.json': JSON.stringify({ model: 'monkey.blend', defaults: { zoom: 1 }, modes: { done: { motion: 'hop' } } }),
   }
   disk(on, files)
   const clock = mock.clock(on)
@@ -142,8 +151,11 @@ test('a change of state fades the new loop in over the old one, which is never r
   let during: string[] = []
   let ui: Awaited<ReturnType<typeof $.ui.mount>>
   const layers = async () => [...JSON.stringify(await ui.drawn()).matchAll(/"key":"layer-(\d+)"/g)].map(x => x[1]!)
+  let leadIn = false
   on('tool.call', async () => {
     during = await layers()
+    // the new layer eases out of the old motion (0.9 s, played once) before its own loop
+    leadIn = JSON.stringify(await ui.drawn()).includes('steps(27) forwards')
     return { result: {} }
   })
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
@@ -154,6 +166,7 @@ test('a change of state fades the new loop in over the old one, which is never r
   // idle -> tool: the idle layer stays under the new one while it fades in
   await $.tool.call({ tool: 'Bash', command: 'ls' })
   expect(during.length).toBe(2)
+  expect(leadIn).toBe(true)
   const [under, over] = during
   // tool -> thinking straight after, mid-fade: still at most two layers, the oldest dropped
   const after = await layers()

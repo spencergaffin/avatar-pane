@@ -118,3 +118,86 @@ export function bestSvg(bySize: { width: number; frames: string[] }[], ms: numbe
   }
   return null
 }
+
+// ---- the turntable: one skin, every state a motion through it ----
+
+/** One placed frame of the turntable: which drawing, and its 2D bob, tilt and squash. */
+export type Placed = { index: number; dy: number; tilt: number; sx: number; sy: number }
+
+/**
+ * The SVG for a stretch of motion: `lead` frames played once over `leadSeconds` (the
+ * blend out of the previous state), then `loop` frames repeated every `loopSeconds`.
+ * Each turntable drawing used is written once, in <defs>, and every frame is a <use>
+ * of it, placed: so a long, slow motion costs little more than the drawings it shows.
+ * Returns null when it can't fit even at the coarsest step through the turntable.
+ */
+export function buildTurntable(
+  table: string[],
+  lead: Placed[],
+  leadSeconds: number,
+  loop: Placed[],
+  loopSeconds: number,
+  look: SvgLook,
+): string | null {
+  const rows = table.reduce((n, f) => Math.max(n, f.split('\n').length), 1)
+  const cols = table.reduce((n, f) => Math.max(n, ...f.split('\n').map(l => l.length)), 1)
+  const W0 = cols * CHAR_W
+  const H0 = rows * LINE_H
+  // room around the drawing for hops, bobs, tilts and squash
+  const padX = Math.round(W0 * 0.06) + 6
+  const top = Math.round(H0 * 0.16) + 6
+  const bottom = Math.round(H0 * 0.06) + 6
+  const w = W0 + padX * 2
+  const h = H0 + top + bottom
+  const n = table.length
+  for (const step of [1, 2, 3, 4, 6]) {
+    for (const shaded of look.ramp ? [true, false] : [false]) {
+      const ramp = shaded ? look.ramp : null
+      const snap = (i: number) => (((Math.round(i / step) * step) % n) + n) % n
+      const frames = [...lead, ...loop].map(p => ({ ...p, index: snap(p.index) }))
+      const used = [...new Set(frames.map(f => f.index))].sort((a, b) => a - b)
+      const defs = used
+        .map(i => {
+          const body = (table[i] ?? '')
+            .split('\n')
+            .map((l, y) => (l.trim() ? `<text y="${(y + 1) * LINE_H - 3}">${line(l, ramp)}</text>` : ''))
+            .join('')
+          return `<g id="t${i}">${body}</g>`
+        })
+        .join('')
+      const uses = frames
+        .map((f, k) => {
+          // pivot at the bottom middle of the drawing, so a squash keeps its feet down
+          const x = (w / 2).toFixed(1)
+          const y = (k * h + top + H0 + f.dy * H0).toFixed(1)
+          const t = Math.abs(f.tilt) > 0.05 ? ` rotate(${f.tilt.toFixed(2)})` : ''
+          const s = Math.abs(f.sx - 1) > 0.001 || Math.abs(f.sy - 1) > 0.001 ? ` scale(${f.sx.toFixed(3)} ${f.sy.toFixed(3)})` : ''
+          return `<use href="#t${f.index}" transform="translate(${x} ${y})${t}${s} translate(${-W0 / 2} ${-H0})"/>`
+        })
+        .join('')
+      const nL = lead.length
+      const nP = loop.length
+      const anim =
+        nL > 0
+          ? `#s{animation:a ${leadSeconds.toFixed(4)}s steps(${nL}) forwards,b ${loopSeconds.toFixed(4)}s steps(${nP}) ${leadSeconds.toFixed(4)}s infinite}` +
+            `@keyframes a{from{transform:translateY(0)}to{transform:translateY(-${nL * h}px)}}` +
+            `@keyframes b{from{transform:translateY(-${nL * h}px)}to{transform:translateY(-${(nL + nP) * h}px)}}`
+          : `#s{animation:b ${loopSeconds.toFixed(4)}s steps(${nP}) infinite}@keyframes b{from{transform:translateY(0)}to{transform:translateY(-${nP * h}px)}}`
+      const fade = look.fade ? `#f{animation:f ${look.fade}ms ease-out both}@keyframes f{from{opacity:0}to{opacity:1}}` : ''
+      const glow =
+        look.glow > 0
+          ? `<filter id="g" x="-5%" y="-5%" width="110%" height="110%"><feGaussianBlur stdDeviation="${(look.glow * CHAR_W).toFixed(1)}" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>`
+          : ''
+      const svg =
+        `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="100%" height="100%" preserveAspectRatio="xMidYMin meet" style="display:block;overflow:hidden">` +
+        `<style>text{font:10px ui-monospace,Menlo,Consolas,"DejaVu Sans Mono",monospace;white-space:pre;fill:${look.ink}}` +
+        `.a{fill:${look.faint}}.b{fill:${look.mid}}${anim}${fade}</style>` +
+        `<defs>${glow}${defs}<clipPath id="c"><rect width="${w}" height="${h}"/></clipPath></defs>` +
+        `<g id="f"><rect width="${w}" height="${h}" fill="${look.background}"/>` +
+        `<g clip-path="url(#c)"><g${glow ? ' filter="url(#g)"' : ''}><g id="s">${uses}</g></g></g></g>` +
+        `</svg>`
+      if (svg.length <= SVG_LIMIT) return svg
+    }
+  }
+  return null
+}
