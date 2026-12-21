@@ -3,6 +3,7 @@ import type { EngineInterface, Register, RenderChildren } from 'claude-code'
 
 import type { Layer, Mode, Mood, Stage, Tune } from '../types'
 import { bestSvg } from './svg'
+import type { SvgLook } from './svg'
 import { defaultSkin, skins as drawnSkins } from './skins'
 import type { Skin, SkinMode } from './skins'
 
@@ -18,11 +19,11 @@ const view = atom({ plugin: 'avatar-pane', key: 'view' } as const, 'avatar')
 const tune = atom({ plugin: 'avatar-pane', key: 'tune' } as const, { skin: '', mode: 'done', status: '', busy: false }, { shape: 'tune-1' })
 const rev = atom({ plugin: 'avatar-pane', key: 'rev' } as const, 0)
 const width = atom({ plugin: 'avatar-pane', key: 'width' } as const, 560)
-const stage = atom({ plugin: 'avatar-pane', key: 'stage' } as const, { next: 1, layers: [] }, { shape: 'stage-1' })
+const stage = atom({ plugin: 'avatar-pane', key: 'stage' } as const, { next: 1, layers: [] }, { shape: 'stage-2' })
 
 type Options = { skin?: string; speed?: number }
 
-const FADE_MS = 400 // cross-fade between states
+const FADE_MS = 300 // cross-fade between states
 const GLOW = 0.35 // glow blur, in character widths
 const SHAPES = ['donut', 'sphere', 'cube', 'knot', 'gem', 'heart', 'star', 'helix', 'mug', 'rocket', 'robot']
 const MOTIONS = ['float', 'swing', 'spin', 'tumble', 'bounce', 'pulse', 'still']
@@ -44,22 +45,32 @@ async function setMood($: EngineInterface, mode: Mode, tool: string | null = nul
 }
 
 /**
- * Smooth changes of state: the new state's SVG is mounted on top of the old one, which
- * stays mounted (so it never reloads or blanks), and fades in over FADE_MS. Once the fade
- * is done the old layer is dropped. Never more than two layers.
+ * Smooth changes of state. The new state's loop is mounted on top of the old one, which
+ * stays mounted (so it never reloads or blanks), and fades in over FADE_MS; then the old
+ * layer is dropped. Never more than two layers.
+ *
+ * To make the fade all but invisible, the new loop starts on its frame closest to the pose
+ * the old loop is showing at that moment, and every state of a skin is drawn at the same
+ * character size, so the two layers nearly coincide while they blend.
  */
 async function advance($: EngineInterface, before: { skin: string; mode: Mode }) {
   const skin = await currentSkin($)
   const { mode } = await read($, mood)
+  const now = await $.clock.now()
+  const s0: Stage = await read($, stage)
+  const top0 = s0.layers[s0.layers.length - 1]
+  if (top0 && top0.skin === skin && top0.mode === mode) return
+  // No layer yet (the first change since a load): the pane is showing layer 0, the state
+  // before this change, so keep that one under the new layer.
+  const under: Layer = top0 ?? { id: 0, ...before, start: 0, at: layer0At ?? now }
+  const start = await matchStart($, under, skin, mode, now).catch(() => 0)
   let added = 0
   await update($, stage, s => {
     const top = s.layers[s.layers.length - 1]
     if (top && top.skin === skin && top.mode === mode) return s
     added = s.next
-    // No layer yet (the first change since a load): the pane is showing layer 0, the state
-    // before this change, so keep that one under the new layer.
-    const under = top ?? { id: 0, ...before }
-    return { next: s.next + 1, layers: [under, { id: s.next, skin, mode }] }
+    const below = top && top.id !== under.id ? top : under
+    return { next: s.next + 1, layers: [below, { id: s.next, skin, mode, start: top && top.id !== under.id ? 0 : start, at: now }] }
   })
   if (!added) return
   const id = added
@@ -69,6 +80,67 @@ async function advance($: EngineInterface, before: { skin: string; mode: Mode })
       return top && top.id === id && s.layers.length > 1 ? { ...s, layers: [top] } : s
     })
   })
+}
+
+/** When layer 0 (the one drawn before any change) first went up; module-level, so a reload forgets it. */
+let layer0At: number | undefined
+
+/** Which frame a layer's loop is on at a time. */
+function frameAt(l: Layer, art: Art, t: number) {
+  return (((l.start + Math.floor(Math.max(0, t - l.at) / art.ms)) % art.count) + art.count) % art.count
+}
+
+/** The new state's frame closest to what the old layer is showing now. */
+async function matchStart($: EngineInterface, old: Layer, skin: string, mode: Mode, t: number) {
+  const all = await allSkins($)
+  if (old.skin !== skin || !all[skin] || !all[old.skin]) return 0
+  const [from, to] = await Promise.all([svgFor($, old.skin, all[old.skin]!, old.mode), svgFor($, skin, all[skin]!, mode)])
+  if (!from || !to) return 0
+  const target = grid(from)[frameAt(old, from, t)]
+  if (!target) return 0
+  let best = 0
+  let bestScore = Infinity
+  grid(to).forEach((g, j) => {
+    let score = 0
+    for (let k = 0; k < g.length && score < bestScore; k++) score += Math.abs(g[k]! - (target[k] ?? 0))
+    score += Math.abs(g.length - target.length) * 12
+    if (score < bestScore) {
+      bestScore = score
+      best = j
+    }
+  })
+  return best
+}
+
+const DENSITY = ' .,-~:;=!*#$@'
+const grids = new WeakMap<Art, Uint8Array[]>()
+
+/** Each frame as one brightness per character cell, for comparing poses. */
+function grid(art: Art): Uint8Array[] {
+  let g = grids.get(art)
+  if (!g) {
+    const cols = art.frames.reduce((n, f) => Math.max(n, ...f.split('\n').map(l => l.length)), 1)
+    g = art.frames.map(f => {
+      const lines = f.split('\n')
+      const cells = new Uint8Array(lines.length * cols)
+      lines.forEach((line, y) => {
+        for (let x = 0; x < line.length; x++) {
+          const d = DENSITY.indexOf(line[x]!)
+          cells[y * cols + x] = d < 0 ? 6 : d
+        }
+      })
+      return cells
+    })
+    grids.set(art, g)
+  }
+  return g
+}
+
+/** The SVG for a layer, its loop started on the layer's own frame. */
+function svgFrom(art: Art, start: number) {
+  if (!start) return art.svg
+  const delay = ((start * art.ms + art.ms / 2) / 1000).toFixed(4)
+  return art.svg.replace(/(#s\{animation:r [\d.]+s steps\(\d+\)) infinite\}/, `$1 -${delay}s infinite}`)
 }
 
 // ---- skins: hand-drawn ones, plus baked ones found in ascii/<name>/skin.json ----
@@ -113,6 +185,7 @@ function forget() {
   bakedList = null
   loaded.clear()
   built.clear()
+  widths.clear()
 }
 
 // ---- frames and SVGs ----
@@ -150,30 +223,51 @@ async function allSizes($: EngineInterface, mode: Mode, look: SkinMode): Promise
   return out
 }
 
-const built = new Map<string, Promise<{ svg: string } | null>>()
+type Art = { svg: string; frames: string[]; ms: number; count: number }
 
-function svgFor($: EngineInterface, name: string, skin: Skin, mode: Mode) {
-  const key = `${name}/${mode}`
-  let svg = built.get(key)
-  if (!svg) {
-    const look = skin.modes[mode]
-    svg = allSizes($, mode, look).then(sizes => {
-      const ink = look.ink ?? look.color
-      const faint = look.ink2 ?? look.color
-      const mid = '#' + rgb(faint).map((v, i) => hex((v + (rgb(ink)[i] ?? v)) / 2)).join('')
-      return bestSvg(sizes, look.msPerFrame ?? speed, {
-        background: skin.background,
-        ink,
-        mid,
-        faint,
-        ramp: look.ramp ?? null,
-        glow: look.ramp ? GLOW : 0,
-        fade: FADE_MS,
-      })
-    })
-    built.set(key, svg)
+const built = new Map<string, Promise<Art | null>>()
+const widths = new Map<string, Promise<number>>()
+
+function lookOf(skin: Skin, mode: Mode): SvgLook {
+  const look = skin.modes[mode]
+  const ink = look.ink ?? look.color
+  const faint = look.ink2 ?? look.color
+  const mid = '#' + rgb(faint).map((v, i) => hex((v + (rgb(ink)[i] ?? v)) / 2)).join('')
+  return { background: skin.background, ink, mid, faint, ramp: look.ramp ?? null, glow: look.ramp ? GLOW : 0, fade: FADE_MS }
+}
+
+/** The one frame size every state of a skin fits at, so a change of state keeps the same character grid. */
+function skinWidth($: EngineInterface, name: string, skin: Skin): Promise<number> {
+  let w = widths.get(name)
+  if (!w) {
+    w = Promise.all(
+      MODES.map(async mode => {
+        const best = bestSvg(await allSizes($, mode, skin.modes[mode]), skin.modes[mode].msPerFrame ?? speed, lookOf(skin, mode))
+        return best ? best.width : Infinity
+      }),
+    ).then(ws => Math.min(...ws))
+    widths.set(name, w)
   }
-  return svg
+  return w
+}
+
+function svgFor($: EngineInterface, name: string, skin: Skin, mode: Mode): Promise<Art | null> {
+  const key = `${name}/${mode}`
+  let art = built.get(key)
+  if (!art) {
+    const look = skin.modes[mode]
+    const ms = look.msPerFrame ?? speed
+    art = Promise.all([allSizes($, mode, look), skinWidth($, name, skin)]).then(([sizes, cap]) => {
+      const fitting = sizes.filter(s => s.width <= cap)
+      const pool = fitting.length > 0 ? fitting : sizes
+      const best = bestSvg(pool, ms, lookOf(skin, mode))
+      if (!best) return null
+      const frames = (pool.find(s => s.width === best.width)?.frames ?? []).filter((_, i) => i % best.every === 0)
+      return { svg: best.svg, frames, ms: ms * best.every, count: Math.max(1, frames.length) }
+    })
+    built.set(key, art)
+  }
+  return art
 }
 
 const hex = (n: number) => Math.round(Math.min(255, Math.max(0, n))).toString(16).padStart(2, '0')
@@ -425,7 +519,11 @@ export const register: Register = (on, options) => {
         const { Svg } = elements
         const st: Stage = await read($, stage)
         const top = st.layers[st.layers.length - 1]
-        const layers: Layer[] = top && top.skin === name && top.mode === m.mode ? st.layers : [{ id: 0, skin: name, mode: m.mode }]
+        let layers: Layer[] = st.layers
+        if (!(top && top.skin === name && top.mode === m.mode)) {
+          layer0At ??= await $.clock.now()
+          layers = [{ id: 0, skin: name, mode: m.mode, start: 0, at: layer0At }]
+        }
         const drawn = await Promise.all(
           layers.map(async l => {
             const ls: Skin = all[l.skin] ?? skin
@@ -439,7 +537,7 @@ export const register: Register = (on, options) => {
               <Box position="relative">
                 {drawn.map(({ l, art }, i) => (
                   <Box key={`layer-${l.id}`} {...(i > 0 ? { position: 'absolute' as const, top: 0, left: 0 } : {})}>
-                    <Svg source={art!.svg} alt={`Avatar: ${caption}`} width={w} height={heightAt(art!.svg, w)} isInteractive />
+                    <Svg source={svgFrom(art!, l.start)} alt={`Avatar: ${caption}`} width={w} height={heightAt(art!.svg, w)} isInteractive />
                   </Box>
                 ))}
               </Box>

@@ -44,6 +44,7 @@ function disk(on: Parameters<Parameters<typeof test>[1]>[1], files: Record<strin
 }
 
 test('the avatar reacts to tools and switches skins, on every surface', async ($, on) => {
+  mock.clock(on)
   on('command.register', () => ({ value: { command: 'avatar' } }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
@@ -80,6 +81,7 @@ test('the avatar reacts to tools and switches skins, on every surface', async ($
 })
 
 test('remote surfaces get the loop as one self-playing SVG at the chosen width', async ($, on) => {
+  mock.clock(on)
   disk(on, {})
   for (const surface of REMOTE) {
     const ui = await $.ui.mount({ ...PANE, surface })

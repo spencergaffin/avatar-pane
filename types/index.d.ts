@@ -2,7 +2,15 @@ export type Mode = 'idle' | 'thinking' | 'talking' | 'tool' | 'done'
 export type Mood = { mode: Mode; tool: string | null }
 /** What the tuner shows: which skin and state, and how the last bake went. */
 /** One drawn copy of the avatar; while the state changes, the new one fades in over the old. */
-export type Layer = { id: number; skin: string; mode: Mode }
+export type Layer = {
+  id: number
+  skin: string
+  mode: Mode
+  /** The frame its loop starts on: the one closest to the pose showing when it came in. */
+  start: number
+  /** When it was drawn, in `$.clock.now()` ms, to know which frame it is on later. */
+  at: number
+}
 export type Stage = { next: number; layers: Layer[] }
 export type Tune = { skin: string; mode: Mode; status: string; busy: boolean }
 
