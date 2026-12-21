@@ -24,22 +24,36 @@ const LINE_H = 12 // 1.2em: cells twice as tall as wide, as the frames are baked
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 
 /**
- * One line of a frame as SVG text, without its leading spaces. Each run of
- * characters is placed by its middle (text-anchor), so a font that is wider or
- * narrower than the grid still draws every row centered where it belongs:
- * the shape stays even on both sides, and no row sticks out past its
- * neighbours. A gap goes in as spaces; only one longer than a tspan's own
- * markup becomes a tspan.
+ * Twice the column every row of these frames is centered on: the average
+ * middle of their rows, so that little padding is needed to center them.
  */
-function textLine(l: string, x0: number, y: number): string {
-  const parts = [...l.matchAll(/\S+(?: {1,24}\S+)*/g)]
-  if (parts.length === 0) return ''
-  const mid = (m: RegExpMatchArray) => x0 + ((m.index ?? 0) * 2 + m[0].length) * (CHAR_W / 2)
-  return (
-    `<text x="${mid(parts[0]!)}" y="${y}">` +
-    parts.map((m, k) => (k === 0 ? esc(m[0]) : `<tspan x="${mid(m)}">${esc(m[0])}</tspan>`)).join('') +
-    `</text>`
-  )
+function centerOf(frames: string[]): number {
+  let sum = 0
+  let n = 0
+  for (const f of frames) {
+    for (const l of f.split('\n')) {
+      const s = l.search(/\S/)
+      if (s < 0) continue
+      sum += s + l.trimEnd().length
+      n++
+    }
+  }
+  return n ? Math.round(sum / n) : 0
+}
+
+/**
+ * One line of a frame as SVG text, padded with spaces to be even about the
+ * shared center column `c2 / 2`, which the viewBox puts at x = 0. Every row is placed by its middle at that one point (text-anchor), so
+ * a row needs no x of its own, and a font wider or narrower than the grid
+ * only stretches the whole drawing evenly: no row sticks out past another.
+ */
+function textLine(l: string, c2: number, y: number): string {
+  const s = l.search(/\S/)
+  if (s < 0) return ''
+  const e = l.trimEnd().length
+  const left = s - Math.min(s, c2 - e)
+  const right = Math.max(e, c2 - s) - e
+  return `<text y="${y}">${' '.repeat(left)}${esc(l.slice(s, e))}${' '.repeat(right)}</text>`
 }
 
 /**
@@ -61,6 +75,8 @@ export function buildSvg(frames: string[], ms: number, look: SvgLook): string {
   const w = cols * CHAR_W + pad * 2
   const h = rows * LINE_H + pad * 2
   const count = frames.length
+  const c2 = centerOf(frames)
+  const x0 = -(pad + (c2 * CHAR_W) / 2) // the viewBox's left edge, so x = 0 is the center column
   const loop = (count * ms) / 1000
   const ids = new Map<string, number>()
   let defs = ''
@@ -70,7 +86,7 @@ export function buildSvg(frames: string[], ms: number, look: SvgLook): string {
       if (id === undefined) {
         id = ids.size
         ids.set(frame, id)
-        defs += `<g id="f${id}">${frame.split('\n').map((l, y) => textLine(l, pad, pad + (y + 1) * LINE_H - 3)).join('')}</g>`
+        defs += `<g id="f${id}">${frame.split('\n').map((l, y) => textLine(l, c2, pad + (y + 1) * LINE_H - 3)).join('')}</g>`
       }
       return `<use href="#f${id}" y="${i * h}"/>`
     })
@@ -84,12 +100,13 @@ export function buildSvg(frames: string[], ms: number, look: SvgLook): string {
     : ''
   const fade = look.fade ? `#f{animation:f ${look.fade}ms ease-out both}@keyframes f{from{opacity:0}to{opacity:1}}` : ''
   return (
-    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="100%" height="100%" preserveAspectRatio="xMidYMid meet" style="display:block;overflow:hidden;background:${look.background}">` +
-    // font-size-adjust holds whatever font the app has to the grid's 0.6em per character
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${x0} 0 ${w} ${h}" width="100%" height="100%" preserveAspectRatio="xMidYMid meet" style="display:block;overflow:hidden;background:${look.background}">` +
+    // font-size-adjust holds whatever font the app has to the grid's 0.6em per character;
+    // white-space keeps the spaces that center each row
     `<style>text{font:10px ui-monospace,Menlo,Consolas,"DejaVu Sans Mono",monospace;font-size-adjust:ch-width .6;white-space:pre;text-anchor:middle;fill:${look.ink}}${roll}${fade}</style>` +
-    `<defs>${defs}<clipPath id="c"><rect width="${w}" height="${h}"/></clipPath>${glow}</defs>` +
+    `<defs>${defs}<clipPath id="c"><rect x="${x0}" width="${w}" height="${h}"/></clipPath>${glow}</defs>` +
     `<g id="f">` +
-    `<rect width="${w}" height="${h}" fill="${look.background}"/>` +
+    `<rect x="${x0}" width="${w}" height="${h}" fill="${look.background}"/>` +
     // the glow works on the clipped frame only, never the whole strip
     `<g${glow ? ' filter="url(#g)"' : ''}><g clip-path="url(#c)"><g id="s">${uses}</g></g></g>` +
     `</g>` +

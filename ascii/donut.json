@@ -47,8 +47,8 @@
   "modes": {
     "idle": {
       "motion": "float",
-      "loop": 2.5,
-      "fps": 20,
+      "loop": 5,
+      "fps": 12,
       "color": "#bdf7c8",
       "label": "Idle"
     },
@@ -75,7 +75,7 @@
     },
     "done": {
       "motion": "flip",
-      "loop": 2,
+      "loop": 4,
       "fps": 30,
       "color": "#b5ef9a",
       "label": "Done"
