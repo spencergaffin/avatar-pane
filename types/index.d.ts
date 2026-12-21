@@ -10,6 +10,8 @@ export type Layer = {
   start: number
   /** When it was drawn, in `$.clock.now()` ms, to know which frame it is on later. */
   at: number
+  /** What the layer under it was showing when it came in (that loop's skin, state and frame): drawn under its fade. */
+  carry?: { skin: string; mode: Mode; frame: number }
 }
 export type Stage = { next: number; layers: Layer[] }
 export type Tune = { skin: string; mode: Mode; status: string; busy: boolean }

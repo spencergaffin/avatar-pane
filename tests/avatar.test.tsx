@@ -88,7 +88,10 @@ test('remote surfaces get the loop as one self-playing SVG at the chosen width',
   for (const surface of REMOTE) {
     const ui = await $.ui.mount({ ...PANE, surface })
     const drawn = JSON.stringify(await ui.drawn())
-    const source = /"source":"((?:[^"\\]|\\.)*)"/.exec(drawn)?.[1] ?? ''
+    // the loop's SVG (the other one is the plain background sheet under it)
+    const sources = [...drawn.matchAll(/"source":"((?:[^"\\]|\\.)*)"/g)].map(x => x[1]!)
+    const source = sources.reduce((a, b) => (b.length > a.length ? b : a), '')
+    expect(sources.some(x => x.includes('fill=\\"#04110b\\"') && x.length < 400)).toBe(true)
     expect(source.length).toBeGreaterThan(1000)
     expect(source.length).toBeLessThanOrEqual(131072)
     // a film strip of all 75 frames, slid one frame at a time by one CSS animation
@@ -161,11 +164,18 @@ test('a change of state fades the new loop in over the old one, which is never r
   await $.tool.call({ tool: 'Bash', command: 'ls' })
   expect(during.length).toBe(2)
   const [under, over] = during
-  // tool -> thinking straight after, mid-fade: still at most two layers, the oldest dropped
+  // tool -> thinking straight after, mid-fade: nothing is pulled out from under a fade,
+  // the new layer goes on top of both, and no layer is remounted or reordered
   const after = await layers()
-  expect(after.length).toBe(2)
-  expect(after).not.toContain(under)
-  expect(after[0]).toBe(over)
+  expect(after.length).toBe(3)
+  expect(after.slice(0, 2)).toEqual([under!, over!])
+  // the background sheet stays under them all
+  const drawn = JSON.stringify(await ui.drawn())
+  expect(drawn).toContain('"key":"sheet"')
+  // a new layer carries the pose it came in over and fades in over that, inside its own
+  // drawing, on a page that is the skin's background color from the first paint
+  expect(drawn).toContain('<g id=\\"k\\">')
+  expect(drawn).toContain('overflow:hidden;background:#04110b')
 
   await clock.advance(1000)
   await clock.settle()

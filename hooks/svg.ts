@@ -66,7 +66,9 @@ function textLine(l: string, c2: number, y: number): string {
  * frames) and placed in the strip with <use>, so more detail fits the cap.
  *
  * The drawing is scaled to fit whatever box the app gives it, centered, on
- * the background color; anything outside the current frame is clipped.
+ * the background color; anything outside the current frame is clipped. The
+ * page is that color from its first paint (the root's background), so a
+ * loading drawing never shows the app's own white or gray.
  */
 export function buildSvg(frames: string[], ms: number, look: SvgLook): string {
   const rows = frames.reduce((n, f) => Math.max(n, f.split('\n').length), 1)
@@ -106,7 +108,9 @@ export function buildSvg(frames: string[], ms: number, look: SvgLook): string {
     `<style>text{font:10px ui-monospace,Menlo,Consolas,"DejaVu Sans Mono",monospace;font-size-adjust:ch-width .6;white-space:pre;text-anchor:middle;fill:${look.ink}}${roll}${fade}</style>` +
     `<defs>${defs}<clipPath id="c"><rect x="${x0}" width="${w}" height="${h}"/></clipPath>${glow}</defs>` +
     `<g id="f">` +
-    `<rect x="${x0}" width="${w}" height="${h}" fill="${look.background}"/>` +
+    // the background again, wide enough to fill the box around the drawing too, inside the
+    // fade: it covers what the page shows under the fade (see carryOver) as it comes in
+    `<rect x="${x0 - w * 2}" y="${-h * 2}" width="${w * 5}" height="${h * 5}" fill="${look.background}"/>` +
     // the glow works on the clipped frame only, never the whole strip
     `<g${glow ? ' filter="url(#g)"' : ''}><g clip-path="url(#c)"><g id="s">${uses}</g></g></g>` +
     `</g>` +
@@ -129,6 +133,58 @@ export function bestSvg(bySize: { width: number; frames: string[] }[], ms: numbe
         if (svg.length <= SVG_LIMIT) return { svg, width: size.width, shaded, every }
       }
     }
+  }
+  return null
+}
+
+const viewBox = (svg: string) => {
+  const m = /viewBox="([-\d.]+) 0 ([\d.]+) ([\d.]+)"/.exec(svg)
+  return m ? { x: Number(m[1]), w: Number(m[2]), h: Number(m[3]) } : null
+}
+
+/**
+ * `into` (a drawing from buildSvg) with what another drawing, `from`, was
+ * showing laid under its fade: `frames` of `from`'s loop, played once from
+ * the frame it was on, each `ms`, holding the last. The page is opaque from
+ * its first paint, so this, not the frame under it, is what the new drawing
+ * fades in over: the change of state is a cross-fade inside one drawing,
+ * whatever the app paints under a loading frame. Both drawings are fitted
+ * to the same `box` (CSS pixels), so the frames land exactly where `from`
+ * drew them. Null when there's no room for even one frame.
+ */
+export function carryOver(into: string, from: string, frames: string[], ms: number, box: { width: number; height: number }): string | null {
+  const n = viewBox(into)
+  const o = viewBox(from)
+  if (!n || !o || !frames.length || !into.includes('<g id="f">')) return null
+  // from's user space to into's: both are fitted to the box, centered (xMidYMid meet)
+  const a = Math.min(box.width / o.w, box.height / o.h) / Math.min(box.width / n.w, box.height / n.h)
+  const tx = n.x - a * o.x + (n.w - o.w * a) / 2
+  const ty = (n.h - o.h * a) / 2
+  const pad = 6
+  const c2 = (-o.x - pad) / (CHAR_W / 2)
+  const std = /stdDeviation="([\d.]+)"/.exec(from)?.[1]
+  const slope = /slope="([\d.]+)"/.exec(from)?.[1]
+  const glow = std && slope
+    ? `<filter id="gk" x="-10%" y="-10%" width="120%" height="120%" color-interpolation-filters="sRGB"><feGaussianBlur in="SourceGraphic" stdDeviation="${std}" result="b"/><feComponentTransfer in="b" result="c"><feFuncA type="linear" slope="${slope}"/></feComponentTransfer><feMerge><feMergeNode in="c"/><feMergeNode in="SourceGraphic"/></feMerge></filter>`
+    : ''
+  const build = (k: number) => {
+    const strip = frames
+      .slice(0, k)
+      .map((f, i) => `<g transform="translate(0 ${i * o.h})">${f.split('\n').map((l, y) => textLine(l, c2, pad + (y + 1) * LINE_H - 3)).join('')}</g>`)
+      .join('')
+    const roll = k > 1 ? `#k{animation:k ${((k - 1) * ms).toFixed(1)}ms steps(${k - 1}) forwards}@keyframes k{to{transform:translateY(-${(k - 1) * o.h}px)}}` : ''
+    return into
+      .replace('</style>', () => `${roll}</style>`)
+      .replace('</defs>', () => `<clipPath id="ck"><rect x="${o.x}" width="${o.w}" height="${o.h}"/></clipPath>${glow}</defs>`)
+      .replace(
+        '<g id="f">',
+        // a function, so the "$" characters of the frames are never read as replacement patterns
+        () => `<g transform="matrix(${a.toFixed(5)} 0 0 ${a.toFixed(5)} ${tx.toFixed(3)} ${ty.toFixed(3)})"><g${glow ? ' filter="url(#gk)"' : ''}><g clip-path="url(#ck)"><g id="k">${strip}</g></g></g></g><g id="f">`,
+      )
+  }
+  for (let k = frames.length; k >= 1; k--) {
+    const svg = build(k)
+    if (svg.length <= 131_072) return svg
   }
   return null
 }

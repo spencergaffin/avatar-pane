@@ -2,7 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, RenderChildren } from 'claude-code'
 
 import type { Layer, Mode, Mood, Stage, Tune } from '../types'
-import { bestSvg } from './svg'
+import { bestSvg, carryOver } from './svg'
 import type { SvgLook } from './svg'
 import { defaultSkin, skins as drawnSkins } from './skins'
 import type { Skin, SkinMode } from './skins'
@@ -49,8 +49,13 @@ async function setMood($: EngineInterface, mode: Mode, tool: string | null = nul
 
 /**
  * Smooth changes of state. The new state's loop is mounted on top of the old one, which
- * stays mounted (so it never reloads or blanks), and fades in over FADE_MS; then the old
- * layer is dropped. Never more than two layers.
+ * stays mounted (so it never reloads or blanks), and fades in over FADE_MS. The new
+ * drawing is opaque in the skin's background color from its first paint, and carries
+ * the old loop's frames from the pose it was on, to fade in over (see layerSvg): the
+ * change is a cross-fade inside one drawing, whatever the app paints under a frame
+ * while it loads, and the background never changes color. A layer is dropped
+ * only once the layer above it has finished fading in: a change that comes mid-fade adds
+ * a layer rather than pulling one out from under a fade. Never more than four layers.
  *
  * To make the fade all but invisible, the new loop starts on its frame closest to the pose
  * the old loop is showing at that moment, and every state of a skin is drawn at the same
@@ -67,20 +72,24 @@ async function advance($: EngineInterface, before: { skin: string; mode: Mode })
   // before this change, so keep that one under the new layer.
   const under: Layer = top0 ?? { id: 0, ...before, start: 0, at: layer0At ?? now }
   const start = await matchStart($, under, skin, mode, now).catch(() => 0)
+  const carry = await poseOf($, under, now).catch(() => null)
   let added = 0
   await update($, stage, s => {
     const top = s.layers[s.layers.length - 1]
     if (top && top.skin === skin && top.mode === mode) return s
     added = s.next
-    const below = top && top.id !== under.id ? top : under
-    return { next: s.next + 1, layers: [below, { id: s.next, skin, mode, start: top && top.id !== under.id ? 0 : start, at: now }] }
+    const below = s.layers.length ? s.layers.slice(-3) : [under]
+    const fresh = !top || top.id === under.id
+    const layer: Layer = { id: s.next, skin, mode, start: fresh ? start : 0, at: now, ...(fresh && carry ? { carry } : {}) }
+    return { next: s.next + 1, layers: [...below, layer] }
   })
   if (!added) return
   const id = added
   $.clock.after(FADE_MS + 250, async () => {
     await update($, stage, s => {
-      const top = s.layers[s.layers.length - 1]
-      return top && top.id === id && s.layers.length > 1 ? { ...s, layers: [top] } : s
+      // this layer is whole now: what is under it can't be seen
+      const i = s.layers.findIndex(l => l.id === id)
+      return i > 0 ? { ...s, layers: s.layers.slice(i) } : s
     })
   })
 }
@@ -91,6 +100,31 @@ let layer0At: number | undefined
 /** Which frame a layer's loop is on at a time. */
 function frameAt(l: Layer, art: Art, t: number) {
   return (((l.start + Math.floor(Math.max(0, t - l.at) / art.ms)) % art.count) + art.count) % art.count
+}
+
+/** Which frame of which loop a layer is showing at a time. */
+async function poseOf($: EngineInterface, l: Layer, t: number): Promise<Layer['carry'] | null> {
+  const all = await allSkins($)
+  const ls = all[l.skin]
+  const art = ls ? await svgFor($, l.skin, ls, l.mode) : null
+  return art ? { skin: l.skin, mode: l.mode, frame: frameAt(l, art, t) } : null
+}
+
+/**
+ * A layer's SVG: its loop, started on its own frame, and over a carry, what the layer
+ * under it was showing when it came in, for it to fade in over (see carryOver).
+ */
+async function layerSvg($: EngineInterface, l: Layer, art: Art, box: { width: number; height: number }): Promise<string> {
+  const own = svgFrom(art, l.start)
+  if (!l.carry) return own
+  const all = await allSkins($)
+  const fs = all[l.carry.skin]
+  const from = fs ? await svgFor($, l.carry.skin, fs, l.carry.mode).catch(() => null) : null
+  if (!from) return own
+  // the old loop runs on for the length of the fade, then holds
+  const k = Math.min(from.count, Math.ceil(FADE_MS / from.ms) + 1)
+  const frames = Array.from({ length: k }, (_, i) => from.frames[(l.carry!.frame + i) % from.count]!)
+  return carryOver(own, from.svg, frames, from.ms, box) ?? own
 }
 
 /** The new state's frame closest to what the old layer is showing now. */
@@ -137,6 +171,11 @@ function grid(art: Art): Uint8Array[] {
     grids.set(art, g)
   }
   return g
+}
+
+/** A plain sheet of one color: the still backing under every layer. */
+function sheet(color: string) {
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1" width="100%" height="100%" preserveAspectRatio="none"><rect width="1" height="1" fill="${color}"/></svg>`
 }
 
 /** The SVG for a layer, its loop started on the layer's own frame. */
@@ -553,8 +592,10 @@ export const register: Register = (on, options) => {
       const caption = m.mode === 'tool' && m.tool ? `${skin.modes[m.mode].label} ${m.tool}` : skin.modes[m.mode].label
       const busy = m.mode === 'thinking' || m.mode === 'talking' || m.mode === 'tool'
       if (remote && 'Svg' in elements) {
-        // Every layer keeps its key, so the layer underneath is never remounted: only the
-        // new state's SVG loads, and it fades in on top. The bottom layer sets the size.
+        // Every layer keeps its key and its place, so a layer is never remounted: only the
+        // new state's SVG loads, and it fades in on top. Under them all, a plain sheet of the
+        // background color sets the size and is never replaced, so the box is that color
+        // at every moment, even while a layer is loading.
         const { Svg } = elements
         const st: Stage = await read($, stage)
         const top = st.layers[st.layers.length - 1]
@@ -566,17 +607,21 @@ export const register: Register = (on, options) => {
         const drawn = await Promise.all(
           layers.map(async l => {
             const ls: Skin = all[l.skin] ?? skin
-            return { l, art: await svgFor($, l.skin, ls, l.mode).catch(() => null) }
+            const art = await svgFor($, l.skin, ls, l.mode).catch(() => null)
+            return { l, art, svg: art ? await layerSvg($, l, art, { width: w, height: Math.round(w * BOX) }) : '' }
           }),
         )
         if (drawn.every(d => d.art)) {
           const look = skin.modes[m.mode]
           return (
             <Box paddingY={1} flexDirection="column" alignItems="center" gap={1}>
-              <Box position="relative">
-                {drawn.map(({ l, art }, i) => (
-                  <Box key={`layer-${l.id}`} {...(i > 0 ? { position: 'absolute' as const, top: 0, left: 0 } : {})}>
-                    <Svg source={svgFrom(art!, l.start)} alt={`Avatar: ${caption}`} width={w} height={Math.round(w * BOX)} isInteractive />
+              <Box position="relative" backgroundColor={skin.background}>
+                <Box key="sheet">
+                  <Svg source={sheet(skin.background)} alt="Avatar background" width={w} height={Math.round(w * BOX)} />
+                </Box>
+                {drawn.map(({ l, svg }) => (
+                  <Box key={`layer-${l.id}`} position="absolute" top={0} left={0}>
+                    <Svg source={svg} alt={`Avatar: ${caption}`} width={w} height={Math.round(w * BOX)} isInteractive />
                   </Box>
                 ))}
               </Box>
