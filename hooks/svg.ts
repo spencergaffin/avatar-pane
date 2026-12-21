@@ -15,6 +15,8 @@ export type SvgLook = {
   ramp: string | null
   /** Glow strength (blur radius in character widths); 0 for none. */
   glow: number
+  /** Fade in over this many ms when the drawing loads (0 or absent: no fade). */
+  fade?: number
 }
 
 const CHAR_W = 6 // font-size 10: a monospace character is about 0.6em wide
@@ -81,16 +83,19 @@ export function buildSvg(frames: string[], ms: number, look: SvgLook): string {
   const roll = count > 1
     ? `#s{animation:r ${loop.toFixed(4)}s steps(${count}) infinite}@keyframes r{from{transform:translateY(0)}to{transform:translateY(-${count * h}px)}}`
     : ''
+  const fade = look.fade ? `#f{animation:f ${look.fade}ms ease-out both}@keyframes f{from{opacity:0}to{opacity:1}}` : ''
   return (
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="100%" height="100%" preserveAspectRatio="xMidYMin meet" style="display:block;overflow:hidden">` +
     `<style>text{font:10px ui-monospace,Menlo,Consolas,"DejaVu Sans Mono",monospace;white-space:pre;fill:${look.ink}}` +
-    `.a{fill:${look.faint}}.b{fill:${look.mid}}${roll}</style>` +
+    `.a{fill:${look.faint}}.b{fill:${look.mid}}${roll}${fade}</style>` +
     glow +
     // Only the current frame shows: the rest of the film strip is clipped to the viewBox,
     // so it can't spill out where the app's frame is taller than the drawing.
+    `<g id="f">` +
     `<clipPath id="c"><rect width="${w}" height="${h}"/></clipPath>` +
     `<rect width="${w}" height="${h}" fill="${look.background}"/>` +
     `<g clip-path="url(#c)"><g${glow ? ' filter="url(#g)"' : ''}><g id="s"><g transform="translate(${pad} 0)">${body}</g></g></g></g>` +
+    `</g>` +
     `</svg>`
   )
 }

@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, RenderChildren } from 'claude-code'
 
-import type { Mode, Mood, Tune } from '../types'
+import type { Layer, Mode, Mood, Stage, Tune } from '../types'
 import { bestSvg } from './svg'
 import { defaultSkin, skins as drawnSkins } from './skins'
 import type { Skin, SkinMode } from './skins'
@@ -18,9 +18,11 @@ const view = atom({ plugin: 'avatar-pane', key: 'view' } as const, 'avatar')
 const tune = atom({ plugin: 'avatar-pane', key: 'tune' } as const, { skin: '', mode: 'done', status: '', busy: false }, { shape: 'tune-1' })
 const rev = atom({ plugin: 'avatar-pane', key: 'rev' } as const, 0)
 const width = atom({ plugin: 'avatar-pane', key: 'width' } as const, 560)
+const stage = atom({ plugin: 'avatar-pane', key: 'stage' } as const, { next: 1, layers: [] }, { shape: 'stage-1' })
 
 type Options = { skin?: string; speed?: number }
 
+const FADE_MS = 400 // cross-fade between states
 const GLOW = 0.35 // glow blur, in character widths
 const SHAPES = ['donut', 'sphere', 'cube', 'knot', 'gem', 'heart', 'star', 'helix', 'mug', 'rocket', 'robot']
 const MOTIONS = ['float', 'swing', 'spin', 'tumble', 'bounce', 'pulse', 'still']
@@ -36,7 +38,37 @@ async function setMood($: EngineInterface, mode: Mode, tool: string | null = nul
   doneTimer = undefined
   const now: Mood = await read($, mood)
   if (now.mode === mode && now.tool === tool) return
+  const before = { skin: await currentSkin($), mode: now.mode }
   await update($, mood, () => ({ mode, tool }))
+  await advance($, before)
+}
+
+/**
+ * Smooth changes of state: the new state's SVG is mounted on top of the old one, which
+ * stays mounted (so it never reloads or blanks), and fades in over FADE_MS. Once the fade
+ * is done the old layer is dropped. Never more than two layers.
+ */
+async function advance($: EngineInterface, before: { skin: string; mode: Mode }) {
+  const skin = await currentSkin($)
+  const { mode } = await read($, mood)
+  let added = 0
+  await update($, stage, s => {
+    const top = s.layers[s.layers.length - 1]
+    if (top && top.skin === skin && top.mode === mode) return s
+    added = s.next
+    // No layer yet (the first change since a load): the pane is showing layer 0, the state
+    // before this change, so keep that one under the new layer.
+    const under = top ?? { id: 0, ...before }
+    return { next: s.next + 1, layers: [under, { id: s.next, skin, mode }] }
+  })
+  if (!added) return
+  const id = added
+  $.clock.after(FADE_MS + 250, async () => {
+    await update($, stage, s => {
+      const top = s.layers[s.layers.length - 1]
+      return top && top.id === id && s.layers.length > 1 ? { ...s, layers: [top] } : s
+    })
+  })
 }
 
 // ---- skins: hand-drawn ones, plus baked ones found in ascii/<name>/skin.json ----
@@ -136,6 +168,7 @@ function svgFor($: EngineInterface, name: string, skin: Skin, mode: Mode) {
         faint,
         ramp: look.ramp ?? null,
         glow: look.ramp ? GLOW : 0,
+        fade: FADE_MS,
       })
     })
     built.set(key, svg)
@@ -273,7 +306,9 @@ export const register: Register = (on, options) => {
     if (!all[want]) {
       return { text: `No skin called "${want}". Try one of: ${Object.keys(all).join(', ')}.` }
     }
+    const before = { skin: await currentSkin($), mode: (await read($, mood)).mode }
     await update($, skinName, () => want)
+    await advance($, before)
     await $.store.set(STORE_SKIN, want)
 
     return { text: `Avatar is now "${want}".` }
@@ -384,6 +419,38 @@ export const register: Register = (on, options) => {
       const skin = all[name] ?? drawnSkins.robot!
       const caption = m.mode === 'tool' && m.tool ? `${skin.modes[m.mode].label} ${m.tool}` : skin.modes[m.mode].label
       const busy = m.mode === 'thinking' || m.mode === 'talking' || m.mode === 'tool'
+      if (remote && 'Svg' in elements) {
+        // Every layer keeps its key, so the layer underneath is never remounted: only the
+        // new state's SVG loads, and it fades in on top. The bottom layer sets the size.
+        const { Svg } = elements
+        const st: Stage = await read($, stage)
+        const top = st.layers[st.layers.length - 1]
+        const layers: Layer[] = top && top.skin === name && top.mode === m.mode ? st.layers : [{ id: 0, skin: name, mode: m.mode }]
+        const drawn = await Promise.all(
+          layers.map(async l => {
+            const ls: Skin = all[l.skin] ?? skin
+            return { l, art: await svgFor($, l.skin, ls, l.mode).catch(() => null) }
+          }),
+        )
+        if (drawn.every(d => d.art)) {
+          const look = skin.modes[m.mode]
+          return (
+            <Box paddingY={1} flexDirection="column" alignItems="center" gap={1}>
+              <Box position="relative">
+                {drawn.map(({ l, art }, i) => (
+                  <Box key={`layer-${l.id}`} {...(i > 0 ? { position: 'absolute' as const, top: 0, left: 0 } : {})}>
+                    <Svg source={art!.svg} alt={`Avatar: ${caption}`} width={w} height={heightAt(art!.svg, w)} isInteractive />
+                  </Box>
+                ))}
+              </Box>
+              <Text color={look.color} weight="semibold" wrap="truncate-end">
+                {caption}
+                {busy ? '…' : ''}
+              </Text>
+            </Box>
+          )
+        }
+      }
       return <Box paddingY={1}>{await avatar(name, m.mode, w, caption, busy)}</Box>
     }
 
@@ -455,7 +522,9 @@ export const register: Register = (on, options) => {
             <Box flexDirection="row" gap={1} alignItems="center">
               <Button key="apply" label={t.busy ? 'Baking…' : 'Apply (re-bake)'} variant="primary" onPress={() => { if (!t.busy) bake($, tSkin) }} />
               <Button key="use" label="Use this skin" onPress={async () => {
+                const before = { skin: await currentSkin($), mode: (await read($, mood)).mode }
                 await update($, skinName, () => tSkin)
+                await advance($, before)
                 await $.store.set(STORE_SKIN, tSkin)
               }} />
             </Box>

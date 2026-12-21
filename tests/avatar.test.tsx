@@ -128,3 +128,39 @@ test('the tuner edits a skin\'s settings and re-bakes it', async ($, on) => {
   expect((await ui.find({ type: 'Text', text: /Baked monkey/ }))?.text).toMatch(/^Baked monkey in/)
   await ui.unmount()
 })
+
+test('a change of state fades the new loop in over the old one, which is never remounted', async ($, on) => {
+  disk(on, {})
+  const clock = mock.clock(on)
+  on('command.register', () => ({ value: { command: 'avatar' } }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('store.get', () => ({ value: undefined }))
+  on('store.set', () => ({ value: undefined }))
+  let during: string[] = []
+  let ui: Awaited<ReturnType<typeof $.ui.mount>>
+  const layers = async () => [...JSON.stringify(await ui.drawn()).matchAll(/"key":"layer-(\d+)"/g)].map(x => x[1]!)
+  on('tool.call', async () => {
+    during = await layers()
+    return { result: {} }
+  })
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await layers()).toEqual(['0'])
+  expect(JSON.stringify(await ui.drawn())).toContain('@keyframes f{from{opacity:0}')
+
+  // idle -> tool: the idle layer stays under the new one while it fades in
+  await $.tool.call({ tool: 'Bash', command: 'ls' })
+  expect(during.length).toBe(2)
+  const [under, over] = during
+  // tool -> thinking straight after, mid-fade: still at most two layers, the oldest dropped
+  const after = await layers()
+  expect(after.length).toBe(2)
+  expect(after).not.toContain(under)
+  expect(after[0]).toBe(over)
+
+  await clock.advance(1000)
+  await clock.settle()
+  expect((await layers()).length).toBe(1)
+  await ui.unmount()
+})
