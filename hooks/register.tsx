@@ -2,8 +2,10 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, RenderChildren } from 'claude-code'
 
 import type { Layer, Mode, Mood, Stage, Tune } from '../types'
-import { bestSvg, carryOver } from './svg'
+import { bestSvg, carryOver, stripSvgs, withoutFade } from './svg'
 import type { SvgLook } from './svg'
+import { DENSITY, DRIFT, MURMURATION, flight, placeLoop } from './murmur'
+import type { Placed } from './murmur'
 import { defaultSkin, skins as drawnSkins } from './skins'
 import type { Skin, SkinMode } from './skins'
 
@@ -48,62 +50,284 @@ async function setMood($: EngineInterface, mode: Mode, tool: string | null = nul
 }
 
 /**
- * Smooth changes of state. The new state's loop is mounted on top of the old one, which
- * stays mounted (so it never reloads or blanks), and fades in over FADE_MS. The new
- * drawing is opaque in the skin's background color from its first paint, and carries
- * the old loop's frames from the pose it was on, to fade in over (see layerSvg): the
- * change is a cross-fade inside one drawing, whatever the app paints under a frame
- * while it loads, and the background never changes color. A layer is dropped
- * only once the layer above it has finished fading in: a change that comes mid-fade adds
- * a layer rather than pulling one out from under a fade. Never more than four layers.
+ * Changes of state and of avatar fly, like a murmuration: the avatar, as a flock of its
+ * own characters, flies from the pose it is in into the new loop (see murmur.ts). A
+ * change of state drifts close and calm (STATE_FLIGHT_S); a change of avatar opens out,
+ * turns and trails smoke (AVATAR_FLIGHT_S).
  *
- * To make the fade all but invisible, the new loop starts on its frame closest to the pose
- * the old loop is showing at that moment, and every state of a skin is drawn at the same
- * character size, so the two layers nearly coincide while they blend.
+ * Each flight is worked out here, a step at a time so Claude's own work goes on between
+ * steps, from the pose the pane will be showing when it sets off (the time it takes to
+ * work out is learned and allowed for), and sent as one or more self-playing drawings
+ * laid over what is showing: the first starts with what is on screen (LEAD_MS of it),
+ * each plays once and holds its last frame, the next drawing goes on top as it ends (each
+ * runs LEAD_MS into the next), and at the end the new state's loop goes on top, on the
+ * frame the flight landed on, which the last drawing has run LEAD_MS into. Every drawing is
+ * opaque in the skin's background color from its first paint, so the background never
+ * changes. Layers are never remounted or reordered: a drawing goes on top, and nothing is
+ * taken away while a flight is in the air; once a loop has been up DROP_MS, everything under
+ * it goes at once (see addLayer).
+ *
+ * A change that comes while one is being worked out replaces it; one that comes mid-flight
+ * sets off from where the flock is (after an avatar change, once it has landed). Where no
+ * flight can be drawn (the terminal, or no frames), the new loop cross-fades in over the
+ * old one inside its own drawing (crossFade).
  */
+const STATE_FLIGHT_S = 1.2
+const AVATAR_FLIGHT_S = 2.6
+const FLIGHT_FPS = 30
+const DROP_MS = 1000
+// A new drawing's clock starts a little before its first paint: each drawing starts with this
+// long of what is already on screen and ends with this long of what comes next, so a drawing
+// that is late to paint comes in over the very frames it shows, with no pause and no skip.
+const LEAD_MS = 300
+
+type Flight = {
+  id: number
+  frames: Placed[]
+  ms: number
+  /** The drawings, each sent `startMs` after the first. */
+  parts: { startMs: number; svg: string }[]
+  to: { skin: string; mode: Mode; start: number }
+  avatar: boolean
+}
+
+/** What the pane shows over time since the last change: a loop, or a flight from what showed before into a loop. */
+type Showing =
+  | { kind: 'loop'; skin: string; mode: Mode; start: number; at: number }
+  | { kind: 'flight'; flight: Flight; at: number; before?: Showing }
+
+// Module-level: a reload forgets the flights, and the pane carries on from the layers.
+const flights = new Map<number, Flight>()
+let nextFlight = 1
+let showing: Showing | null = null
+let job = 0
+let landing: { cancel: () => void }[] = []
+/** When the drawings of the flight in the air are due to go up: nothing is taken away near then. */
+let planned: number[] = []
+/** How long a flight takes to work out, in ms, learned as they are: a flight sets off this long after its change. */
+const estimate = { state: 300, avatar: 800 }
+/** Whether the pane has been drawn on a surface that plays SVGs (flights are drawn only there). */
+let playsSvg = false
+
 async function advance($: EngineInterface, before: { skin: string; mode: Mode }) {
   const skin = await currentSkin($)
   const { mode } = await read($, mood)
   const now = await $.clock.now()
-  const s0: Stage = await read($, stage)
-  const top0 = s0.layers[s0.layers.length - 1]
-  if (top0 && top0.skin === skin && top0.mode === mode) return
-  // No layer yet (the first change since a load): the pane is showing layer 0, the state
-  // before this change, so keep that one under the new layer.
-  const under: Layer = top0 ?? { id: 0, ...before, start: 0, at: layer0At ?? now }
-  const start = await matchStart($, under, skin, mode, now).catch(() => 0)
-  const carry = await poseOf($, under, now).catch(() => null)
-  let added = 0
-  await update($, stage, s => {
-    const top = s.layers[s.layers.length - 1]
-    if (top && top.skin === skin && top.mode === mode) return s
-    added = s.next
-    const below = s.layers.length ? s.layers.slice(-3) : [under]
-    const fresh = !top || top.id === under.id
-    const layer: Layer = { id: s.next, skin, mode, start: fresh ? start : 0, at: now, ...(fresh && carry ? { carry } : {}) }
-    return { next: s.next + 1, layers: [...below, layer] }
+  // Until a first change the pane shows layer 0, the state before it: keep that as a layer.
+  await update($, stage, s => (s.layers.length ? s : { ...s, layers: [{ id: 0, ...before, start: 0, at: layer0At ?? now }] }))
+  const my = ++job // a change still being worked out gives way to this one
+  if (!playsSvg) return crossFade($, skin, mode)
+  const end = destination(showing ?? (await shownByStage($)))
+  if (end.skin === skin && end.mode === mode) return
+  $.clock.after(0, async () => {
+    try {
+      await fly($, my, skin, mode)
+    } catch {
+      if (job === my) await crossFade($, skin, mode)
+    }
   })
-  if (!added) return
-  const id = added
-  $.clock.after(FADE_MS + 250, async () => {
+}
+
+/** Works out a flight into `skin`'s `mode` loop and sends it on its way, unless another change comes first. */
+async function fly($: EngineInterface, my: number, skin: string, mode: Mode) {
+  const started = await $.clock.now()
+  const base = showing ?? (await shownByStage($))
+  const all = await allSkins($)
+  const w = await read($, width)
+  const box = { width: w, height: Math.round(w * BOX) }
+  const art = all[skin] ? await svgFor($, skin, all[skin]!, mode) : null
+  const was = destination(base)
+  const fromArt = all[was.skin] ? await svgFor($, was.skin, all[was.skin]!, was.mode).catch(() => null) : null
+  if (!art || !fromArt) throw new Error('no frames to fly between')
+  const avatar = was.skin !== skin
+  const kind = avatar ? 'avatar' : 'state'
+  // it sets off once worked out, and never before an avatar change still in the air has landed
+  const air = base.kind === 'flight' && base.flight.avatar ? base.at + (base.flight.frames.length - 1) * base.flight.ms : 0
+  const at = Math.max(started + estimate[kind] + LEAD_MS, air)
+  const sendAt = at - LEAD_MS
+  const pose = await poseAt($, base, at, box)
+  if (!pose) throw new Error('no pose to fly from')
+  const place = placer(art, box)
+  const start = closest(pose, art, place)
+  const id = nextFlight++
+  const style = avatar ? { ...MURMURATION, turn: MURMURATION.turn * (id % 2 ? 1 : -1), seed: MURMURATION.seed + id } : DRIFT
+  const steps = flight(pose, place(art.frames[start]!), Math.round((avatar ? AVATAR_FLIGHT_S : STATE_FLIGHT_S) * FLIGHT_FPS) + 1, style, box)
+  let step = steps.next()
+  while (!step.done) {
+    await $.clock.sleep(0) // let the session's other work run between steps
+    if (job !== my) return
+    step = steps.next()
+  }
+  const frames = step.value
+  const ms = 1000 / FLIGHT_FPS
+  const end = at + (frames.length - 1) * ms
+  // the run of frames: what is on screen as the first drawing comes in, the flight, and the
+  // new loop from the frame it lands on, for as long as its own drawing may take to come in
+  const items = [
+    ...(await segment($, base, sendAt, at, box)),
+    ...frames.slice(0, -1).map(frame => ({ frame, ms })),
+    ...(await segment($, { kind: 'loop', skin, mode, start, at: end }, end, end + LEAD_MS, box)),
+  ]
+  const look = lookOf(all[skin]!, mode)
+  const parts = stripSvgs(items, LEAD_MS, { background: look.background, ink: look.ink, glow: look.glow, blur: [placer(fromArt, box).blur, place.blur] }, box)
+  if (!parts.length) throw new Error('flight too large to draw')
+  const done = await $.clock.now()
+  // learn how long this takes here: up at once, down slowly
+  const took = (done - started) * 1.4 + 60
+  estimate[kind] = Math.round(took > estimate[kind] ? took : estimate[kind] * 0.8 + took * 0.2)
+  if (job !== my) return
+  if (done < sendAt) await $.clock.sleep(sendAt - done)
+  if (job !== my) return
+  const late = Math.max(0, (await $.clock.now()) - sendAt) // worked out late: the whole flight shifts
+  await launch($, { id, frames, ms, parts, to: { skin, mode, start }, avatar }, sendAt + late, at + late, base)
+}
+
+/** Sends a worked-out flight: its first drawing now, the rest as each one before it ends, then the loop it lands in. */
+async function launch($: EngineInterface, f: Flight, sendAt: number, at: number, base: Showing) {
+  for (const timer of landing) timer.cancel()
+  landing = []
+  flights.set(f.id, f)
+  // what showed before is wanted only for times before `at`, and only one step back
+  showing = { kind: 'flight', flight: f, at, before: base.kind === 'flight' ? { ...base, before: undefined } : base }
+  const now = await $.clock.now()
+  const { skin, mode, start } = f.to
+  const end = at + (f.frames.length - 1) * f.ms
+  planned = [...f.parts.slice(1).map(p => sendAt + p.startMs), end]
+  await addLayer($, { skin, mode, start, at: sendAt, flight: { id: f.id, part: 0 } })
+  f.parts.forEach((p, part) => {
+    if (part === 0) return
+    const when = sendAt + p.startMs
+    landing.push($.clock.after(Math.max(0, when - now), () => void addLayer($, { skin, mode, start, at: when, flight: { id: f.id, part } })))
+  })
+  landing.push(
+    $.clock.after(Math.max(0, end - now), async () => {
+      if (showing?.kind === 'flight' && showing.flight === f) showing = { kind: 'loop', skin, mode, start, at: end }
+      await addLayer($, { skin, mode, start, at: end, cut: true })
+    }),
+  )
+}
+
+/**
+ * Puts a drawing on top. Taking a drawing away costs the app a moment's work, which can
+ * hold up the drawing on screen, so it is done as seldom as possible: nothing is taken
+ * away while a flight is in the air, and once a loop is up, everything under it goes at
+ * once, after it has had time to load, and never just as another drawing is due to go up.
+ */
+async function addLayer($: EngineInterface, layer: Omit<Layer, 'id'>) {
+  let id = 0
+  await update($, stage, s => {
+    id = s.next
+    return { next: s.next + 1, layers: [...s.layers.slice(-5), { ...layer, id }] }
+  })
+  if (!layer.flight) dropUnder($, id, DROP_MS)
+}
+
+function dropUnder($: EngineInterface, id: number, wait: number) {
+  $.clock.after(wait, async () => {
+    const now = await $.clock.now()
+    const due = planned.find(p => Math.abs(p - now) < 400)
+    if (due !== undefined) return dropUnder($, id, due + 500 - now)
     await update($, stage, s => {
-      // this layer is whole now: what is under it can't be seen
       const i = s.layers.findIndex(l => l.id === id)
       return i > 0 ? { ...s, layers: s.layers.slice(i) } : s
     })
+    const kept = new Set((await read($, stage)).layers.map(l => l.flight?.id))
+    for (const k of flights.keys()) if (!kept.has(k) && !(showing?.kind === 'flight' && showing.flight.id === k)) flights.delete(k)
   })
+}
+
+/**
+ * The change without a flight: the new loop is mounted on top of the old one, which
+ * stays mounted, and fades in from the pose the old one was showing, carried inside its
+ * own drawing (see layerSvg), starting on its frame closest to that pose.
+ */
+async function crossFade($: EngineInterface, skin: string, mode: Mode) {
+  const now = await $.clock.now()
+  const s0: Stage = await read($, stage)
+  const under = s0.layers[s0.layers.length - 1]
+  if (!under || (under.skin === skin && under.mode === mode && !under.flight)) return
+  for (const timer of landing) timer.cancel()
+  landing = []
+  planned = []
+  const all = await allSkins($)
+  const art = all[skin] ? await svgFor($, skin, all[skin]!, mode).catch(() => null) : null
+  const w = await read($, width)
+  const box = { width: w, height: Math.round(w * BOX) }
+  const base = showing ?? (await shownByStage($))
+  const pose = art ? await poseAt($, base, now, box).catch(() => null) : null
+  const start = art && pose ? closest(pose, art, placer(art, box)) : 0
+  const carry = base.kind === 'loop' ? await poseOf($, base, now).catch(() => null) : null
+  showing = { kind: 'loop', skin, mode, start, at: now }
+  await addLayer($, { skin, mode, start, at: now, ...(carry ? { carry } : {}) })
+}
+
+/** What the layers on the stage show, when the flights behind them are not known (a reload). */
+async function shownByStage($: EngineInterface): Promise<Showing> {
+  const s: Stage = await read($, stage)
+  const top = s.layers[s.layers.length - 1]
+  if (top) return { kind: 'loop', skin: top.skin, mode: top.mode, start: top.start, at: top.at }
+  return { kind: 'loop', skin: await currentSkin($), mode: (await read($, mood)).mode, start: 0, at: layer0At ?? (await $.clock.now()) }
+}
+
+/** Where what is showing ends up. */
+const destination = (sh: Showing) => (sh.kind === 'loop' ? { skin: sh.skin, mode: sh.mode } : { skin: sh.flight.to.skin, mode: sh.flight.to.mode })
+
+/** The frame on screen at time t, placed in the box. */
+async function poseAt($: EngineInterface, sh: Showing, t: number, box: { width: number; height: number }): Promise<Placed | null> {
+  if (sh.kind === 'flight') {
+    const f = sh.flight
+    if (t < sh.at) return sh.before ? poseAt($, sh.before, t, box) : f.frames[0]!
+    const i = Math.floor((t - sh.at) / f.ms + 1e-6)
+    if (i < f.frames.length - 1) return f.frames[i]!
+    return poseAt($, { kind: 'loop', ...f.to, at: sh.at + (f.frames.length - 1) * f.ms }, t, box)
+  }
+  const all = await allSkins($)
+  const art = all[sh.skin] ? await svgFor($, sh.skin, all[sh.skin]!, sh.mode) : null
+  return art ? placer(art, box)(art.frames[frameAt(sh, art, t)]!) : null
+}
+
+/** The frame on screen at time t, placed in the box, and when the next one comes. */
+async function frameUntil($: EngineInterface, sh: Showing, t: number, box: { width: number; height: number }): Promise<{ frame: Placed; until: number } | null> {
+  if (sh.kind === 'flight') {
+    const f = sh.flight
+    if (t < sh.at) {
+      const was = sh.before ? await frameUntil($, sh.before, t, box) : { frame: f.frames[0]!, until: sh.at }
+      return was && { frame: was.frame, until: Math.min(was.until, sh.at) }
+    }
+    const i = Math.floor((t - sh.at) / f.ms + 1e-6)
+    if (i < f.frames.length - 1) return { frame: f.frames[i]!, until: sh.at + (i + 1) * f.ms }
+    return frameUntil($, { kind: 'loop', ...f.to, at: sh.at + (f.frames.length - 1) * f.ms }, t, box)
+  }
+  const all = await allSkins($)
+  const art = all[sh.skin] ? await svgFor($, sh.skin, all[sh.skin]!, sh.mode) : null
+  if (!art) return null
+  const k = Math.floor(Math.max(0, t - sh.at) / art.ms + 1e-6)
+  return { frame: placer(art, box)(art.frames[frameAt(sh, art, t)]!), until: sh.at + (k + 1) * art.ms }
+}
+
+/** What a timeline shows from t0 to t1: each frame, and how long it shows. */
+async function segment($: EngineInterface, sh: Showing, t0: number, t1: number, box: { width: number; height: number }) {
+  const out: { frame: Placed; ms: number }[] = []
+  for (let t = t0; t < t1 - 0.5; ) {
+    const f = await frameUntil($, sh, t, box)
+    if (!f) throw new Error('no frame to show')
+    const until = Math.min(Math.max(f.until, t + 1), t1)
+    out.push({ frame: f.frame, ms: until - t })
+    t = until
+  }
+  return out
 }
 
 /** When layer 0 (the one drawn before any change) first went up; module-level, so a reload forgets it. */
 let layer0At: number | undefined
 
-/** Which frame a layer's loop is on at a time. */
-function frameAt(l: Layer, art: Art, t: number) {
-  return (((l.start + Math.floor(Math.max(0, t - l.at) / art.ms)) % art.count) + art.count) % art.count
+/** Which frame a loop that started on `start` at `at` is on at a time. */
+function frameAt(l: { start: number; at: number }, art: Art, t: number) {
+  return (((l.start + Math.floor(Math.max(0, t - l.at) / art.ms + 1e-6)) % art.count) + art.count) % art.count
 }
 
-/** Which frame of which loop a layer is showing at a time. */
-async function poseOf($: EngineInterface, l: Layer, t: number): Promise<Layer['carry'] | null> {
+/** Which frame of which loop a loop is showing at a time. */
+async function poseOf($: EngineInterface, l: { skin: string; mode: Mode; start: number; at: number }, t: number): Promise<Layer['carry'] | null> {
   const all = await allSkins($)
   const ls = all[l.skin]
   const art = ls ? await svgFor($, l.skin, ls, l.mode) : null
@@ -111,11 +335,19 @@ async function poseOf($: EngineInterface, l: Layer, t: number): Promise<Layer['c
 }
 
 /**
- * A layer's SVG: its loop, started on its own frame, and over a carry, what the layer
- * under it was showing when it came in, for it to fade in over (see carryOver).
+ * A layer's SVG: a flight's drawing, or its loop, started on its own frame, and over a
+ * carry, what the layer under it was showing when it came in, for it to fade in over
+ * (see carryOver). A loop a flight landed in comes in at once: the flight under it is
+ * already showing its first frame.
  */
 async function layerSvg($: EngineInterface, l: Layer, art: Art, box: { width: number; height: number }): Promise<string> {
+  if (l.flight) {
+    const part = flights.get(l.flight.id)?.parts[l.flight.part]
+    // a flight forgotten in a reload: its loop, from where it was to land
+    return part ? part.svg : withoutFade(svgFrom(art, l.start))
+  }
   const own = svgFrom(art, l.start)
+  if (l.cut) return withoutFade(own)
   if (!l.carry) return own
   const all = await allSkins($)
   const fs = all[l.carry.skin]
@@ -127,20 +359,44 @@ async function layerSvg($: EngineInterface, l: Layer, art: Art, box: { width: nu
   return carryOver(own, from.svg, frames, from.ms, box) ?? own
 }
 
-/** The new state's frame closest to what the old layer is showing now. */
-async function matchStart($: EngineInterface, old: Layer, skin: string, mode: Mode, t: number) {
-  const all = await allSkins($)
-  if (old.skin !== skin || !all[skin] || !all[old.skin]) return 0
-  const [from, to] = await Promise.all([svgFor($, old.skin, all[old.skin]!, old.mode), svgFor($, skin, all[skin]!, mode)])
-  if (!from || !to) return 0
-  const target = grid(from)[frameAt(old, from, t)]
-  if (!target) return 0
+const placers = new WeakMap<Art, { key: string; place: ReturnType<typeof placeLoop> }>()
+
+/** Where a loop's frames are drawn in the box. */
+function placer(art: Art, box: { width: number; height: number }) {
+  const key = `${box.width}x${box.height}`
+  let p = placers.get(art)
+  if (!p || p.key !== key) {
+    p = { key, place: placeLoop(art.frames, box) }
+    placers.set(art, p)
+  }
+  return p.place
+}
+
+/** The frame of a loop closest to a pose on the same character grid (frame 0 for any other pose). */
+function closest(pose: Placed, art: Art, place: (frame: string) => Placed): number {
+  const p0 = place(art.frames[0] ?? '')
+  const dc = (pose.ox - p0.ox) / (6 * p0.s)
+  const dr = (pose.oy - p0.oy) / (12 * p0.s)
+  if (Math.abs(pose.s - p0.s) > 1e-6 || Math.abs(dc - Math.round(dc)) > 0.01 || Math.abs(dr - Math.round(dr)) > 0.01) return 0
+  const g = grid(art)
+  const cols = colsOf(art)
+  const rows = Math.max(...g.map(f => f.length / cols))
+  const target = new Uint8Array(rows * cols)
+  pose.lines.forEach((line, r) => {
+    const y = r + Math.round(dr)
+    if (y < 0 || y >= rows) return
+    for (let c = 0; c < line.length; c++) {
+      const x = c + Math.round(dc)
+      if (x < 0 || x >= cols || line[c] === ' ') continue
+      const d = DENSITY.indexOf(line[c]!)
+      target[y * cols + x] = d < 0 ? 6 : d
+    }
+  })
   let best = 0
   let bestScore = Infinity
-  grid(to).forEach((g, j) => {
+  g.forEach((f, j) => {
     let score = 0
-    for (let k = 0; k < g.length && score < bestScore; k++) score += Math.abs(g[k]! - (target[k] ?? 0))
-    score += Math.abs(g.length - target.length) * 12
+    for (let k = 0; k < target.length && score < bestScore; k++) score += Math.abs((f[k] ?? 0) - target[k]!)
     if (score < bestScore) {
       bestScore = score
       best = j
@@ -149,14 +405,14 @@ async function matchStart($: EngineInterface, old: Layer, skin: string, mode: Mo
   return best
 }
 
-const DENSITY = ' .,-~:;=!*#$@'
 const grids = new WeakMap<Art, Uint8Array[]>()
+const colsOf = (art: Art) => art.frames.reduce((n, f) => Math.max(n, ...f.split('\n').map(l => l.length)), 1)
 
 /** Each frame as one brightness per character cell, for comparing poses. */
 function grid(art: Art): Uint8Array[] {
   let g = grids.get(art)
   if (!g) {
-    const cols = art.frames.reduce((n, f) => Math.max(n, ...f.split('\n').map(l => l.length)), 1)
+    const cols = colsOf(art)
     g = art.frames.map(f => {
       const lines = f.split('\n')
       const cells = new Uint8Array(lines.length * cols)
@@ -593,14 +849,15 @@ export const register: Register = (on, options) => {
       const busy = m.mode === 'thinking' || m.mode === 'talking' || m.mode === 'tool'
       if (remote && 'Svg' in elements) {
         // Every layer keeps its key and its place, so a layer is never remounted: only the
-        // new state's SVG loads, and it fades in on top. Under them all, a plain sheet of the
+        // new drawing loads, on top. Under them all, a plain sheet of the
         // background color sets the size and is never replaced, so the box is that color
         // at every moment, even while a layer is loading.
         const { Svg } = elements
+        playsSvg = true
         const st: Stage = await read($, stage)
-        const top = st.layers[st.layers.length - 1]
         let layers: Layer[] = st.layers
-        if (!(top && top.skin === name && top.mode === m.mode)) {
+        // before the first change, layer 0: the state as it is
+        if (!layers.length) {
           layer0At ??= await $.clock.now()
           layers = [{ id: 0, skin: name, mode: m.mode, start: 0, at: layer0At }]
         }

@@ -62,8 +62,10 @@ function textLine(l: string, c2: number, y: number): string {
  * A film strip: every frame stacked in one column, and one CSS animation that
  * slides the column up a frame at a time (`steps`). A single animation cannot
  * drift against itself, so no frame is ever skipped, doubled or left blank.
- * Each distinct frame is written once (a swing or a symmetric spin repeats
- * frames) and placed in the strip with <use>, so more detail fits the cap.
+ * A frame that comes back (a swing or a symmetric spin repeats frames) is
+ * written once and placed with <use>, so more detail fits the cap; a frame
+ * shown once is written in place, which is shorter and quicker for the app
+ * to lay out (each <use> is a second copy it builds as the drawing loads).
  *
  * The drawing is scaled to fit whatever box the app gives it, centered, on
  * the background color; anything outside the current frame is clipped. The
@@ -80,10 +82,13 @@ export function buildSvg(frames: string[], ms: number, look: SvgLook): string {
   const c2 = centerOf(frames)
   const x0 = -(pad + (c2 * CHAR_W) / 2) // the viewBox's left edge, so x = 0 is the center column
   const loop = (count * ms) / 1000
+  const times = new Map<string, number>()
+  for (const frame of frames) times.set(frame, (times.get(frame) ?? 0) + 1)
   const ids = new Map<string, number>()
   let defs = ''
   const uses = frames
     .map((frame, i) => {
+      if (times.get(frame) === 1) return `<g transform="translate(0 ${i * h})">${frame.split('\n').map((l, y) => textLine(l, c2, pad + (y + 1) * LINE_H - 3)).join('')}</g>`
       let id = ids.get(frame)
       if (id === undefined) {
         id = ids.size
@@ -188,3 +193,97 @@ export function carryOver(into: string, from: string, frames: string[], ms: numb
   }
   return null
 }
+
+// ---- flights: a run of frames, each on its own grid, played once ----
+
+/** A frame on screen: its lines and where its cells are (see murmur.ts); `c2` marks a loop's frame, drawn as its loop draws it. */
+export type FlightFrame = { s: number; ox: number; oy: number; lines: string[]; c2?: number }
+
+const fx = (n: number, d: number) => Number(n.toFixed(d)).toString()
+
+/** One frame as an SVG group, `dy` down the strip. */
+function flightFrame(p: FlightFrame, dy: number): string {
+  let rows = ''
+  let x = p.ox
+  if (p.c2 !== undefined) {
+    // a loop's own frame: every row centered on the loop's center column, exactly as the loop draws it
+    x += ((p.c2 * CHAR_W) / 2) * p.s
+    p.lines.forEach((l, r) => (rows += textLine(l, p.c2!, r * LINE_H + 9)))
+  } else {
+    // a frame in the air: each run of characters placed by its middle
+    p.lines.forEach((l, r) => {
+      for (const m of l.matchAll(/\S+(?: {1,7}\S+)*/g)) {
+        const c = m.index ?? 0
+        rows += `<text x="${(c * 2 + m[0].length) * (CHAR_W / 2)}" y="${r * LINE_H + 9}">${esc(m[0])}</text>`
+      }
+    })
+  }
+  return `<g transform="matrix(${fx(p.s, 5)} 0 0 ${fx(p.s, 5)} ${fx(x, 2)} ${fx(p.oy + dy, 2)})">${rows}</g>`
+}
+
+/**
+ * A run of frames, each shown for its own time, as self-playing SVGs: one
+ * drawing, or as many as it takes to keep each under the cap, cut where their
+ * sizes even out. Each plays once and holds its last frame. A drawing starts
+ * `startMs` into the run, and runs on `overlap` ms past where the next one
+ * starts, so that while the next one loads (and its clock runs ahead of its
+ * first paint) the one under it is still showing the same frames: the drawings
+ * hand over without a pause or a skip. Drawn in the box's own CSS pixels, on the
+ * background color from the first paint, with the loops' glow (`blur`: from the
+ * first drawing's to the last's).
+ */
+export function stripSvgs(items: { frame: FlightFrame; ms: number }[], overlap: number, look: { background: string; ink: string; glow: number; blur: [number, number] }, box: { width: number; height: number }, limit = SVG_LIMIT): { startMs: number; svg: string }[] {
+  const W = box.width
+  const H = box.height
+  const starts: number[] = []
+  let t = 0
+  for (const it of items) {
+    starts.push(t)
+    t += it.ms
+  }
+  const sizes = items.map(it => flightFrame(it.frame, 0).length + 40)
+  const build = (from: number, to: number, blur: number) => {
+    const span = starts[to]! - starts[from]!
+    let keys = ''
+    for (let i = from; i <= to; i++) keys += `${span ? (((starts[i]! - starts[from]!) / span) * 100).toFixed(4) : 0}%{transform:translateY(-${(i - from) * H}px)}`
+    const roll = to > from ? `#s{animation:r ${span.toFixed(1)}ms step-end forwards}@keyframes r{${keys}}` : ''
+    const glow = look.glow > 0
+      ? `<filter id="g" x="-10%" y="-10%" width="120%" height="120%" color-interpolation-filters="sRGB"><feGaussianBlur in="SourceGraphic" stdDeviation="${blur.toFixed(1)}" result="b"/><feComponentTransfer in="b" result="c"><feFuncA type="linear" slope="${(look.glow * 4).toFixed(2)}"/></feComponentTransfer><feMerge><feMergeNode in="c"/><feMergeNode in="SourceGraphic"/></feMerge></filter>`
+      : ''
+    let strip = ''
+    for (let i = from; i <= to; i++) strip += flightFrame(items[i]!.frame, (i - from) * H)
+    return (
+      `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="100%" height="100%" preserveAspectRatio="xMidYMid meet" style="display:block;overflow:hidden;background:${look.background}">` +
+      `<style>text{font:10px ui-monospace,Menlo,Consolas,"DejaVu Sans Mono",monospace;font-size-adjust:ch-width .6;white-space:pre;text-anchor:middle;fill:${look.ink}}${roll}</style>` +
+      `<defs><clipPath id="c"><rect width="${W}" height="${H}"/></clipPath>${glow}</defs>` +
+      `<g${glow ? ' filter="url(#g)"' : ''}><g clip-path="url(#c)"><g id="s">${strip}</g></g></g>` +
+      `</svg>`
+    )
+  }
+  /** The last item a drawing that hands over at item `next` plays to: `overlap` ms on. */
+  const through = (next: number) => {
+    let i = next
+    while (i < items.length - 1 && starts[i + 1]! <= starts[next]! + overlap) i++
+    return i
+  }
+  const total = sizes.reduce((a, b) => a + b, 0)
+  for (let n = 1; n <= items.length; n++) {
+    // cut where the running size passes each n-th of the whole
+    const cuts = [0]
+    let run = 0
+    for (let i = 0; i < items.length - 1 && cuts.length < n; i++) {
+      run += sizes[i]!
+      if (run >= (total * cuts.length) / n && i > cuts[cuts.length - 1]!) cuts.push(i)
+    }
+    const parts = cuts.map((from, p) => {
+      const to = p + 1 < cuts.length ? through(cuts[p + 1]!) : items.length - 1
+      const share = cuts.length > 1 ? p / (cuts.length - 1) : 0
+      return { startMs: starts[from]!, svg: build(from, to, look.blur[0] + (look.blur[1] - look.blur[0]) * share) }
+    })
+    if (parts.every(p => p.svg.length <= limit)) return parts
+  }
+  return []
+}
+
+/** A loop's SVG that comes in at once, for when what is under it already shows its first frame. */
+export const withoutFade = (svg: string) => svg.replace(/#f\{animation:f [^}]*\}/, '')

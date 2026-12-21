@@ -12,6 +12,10 @@ export type Layer = {
   at: number
   /** What the layer under it was showing when it came in (that loop's skin, state and frame): drawn under its fade. */
   carry?: { skin: string; mode: Mode; frame: number }
+  /** A drawing of a flight into this loop (which flight, and which of its drawings) rather than the loop itself. */
+  flight?: { id: number; part: number }
+  /** Comes in at once, with no fade: the flight under it already shows its first frame. */
+  cut?: boolean
 }
 export type Stage = { next: number; layers: Layer[] }
 export type Tune = { skin: string; mode: Mode; status: string; busy: boolean }

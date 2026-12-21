@@ -140,7 +140,7 @@ test('the tuner edits a skin\'s settings and re-bakes it', async ($, on) => {
   await ui.unmount()
 })
 
-test('a change of state fades the new loop in over the old one, which is never remounted', async ($, on) => {
+function pane($: Parameters<Parameters<typeof test>[1]>[0], on: Parameters<Parameters<typeof test>[1]>[1]) {
   disk(on, {})
   const clock = mock.clock(on)
   on('command.register', () => ({ value: { command: 'avatar' } }))
@@ -148,37 +148,103 @@ test('a change of state fades the new loop in over the old one, which is never r
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('store.get', () => ({ value: undefined }))
   on('store.set', () => ({ value: undefined }))
-  let during: string[] = []
-  let ui: Awaited<ReturnType<typeof $.ui.mount>>
-  const layers = async () => [...JSON.stringify(await ui.drawn()).matchAll(/"key":"layer-(\d+)"/g)].map(x => x[1]!)
-  on('tool.call', async () => {
-    during = await layers()
-    return { result: {} }
-  })
-  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
-  ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  expect(await layers()).toEqual(['0'])
-  expect(JSON.stringify(await ui.drawn())).toContain('@keyframes f{from{opacity:0}')
+  return clock
+}
 
-  // idle -> tool: the idle layer stays under the new one while it fades in
+/** Each layer drawn, bottom to top: its key and its drawing. */
+async function layersOf(ui: { drawn: () => Promise<unknown> }) {
+  const drawn = JSON.stringify(await ui.drawn())
+  return [...drawn.matchAll(/"key":"layer-(\d+)"[^]*?"source":"((?:[^"\\]|\\.)*)"/g)].map(x => ({ id: x[1]!, svg: JSON.parse(`"${x[2]!}"`) as string }))
+}
+
+test('a change of state flies from the pose on screen into the new loop, and nothing is remounted', async ($, on) => {
+  const clock = pane($, on)
+  on('tool.call', () => ({ result: {} }))
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const first = await layersOf(ui)
+  expect(first.map(l => l.id)).toEqual(['0'])
+  expect(first[0]!.svg).toContain('@keyframes f{from{opacity:0}')
+
+  // idle -> tool -> thinking at once: the flight to "tool" gives way to the one to "thinking"
   await $.tool.call({ tool: 'Bash', command: 'ls' })
-  expect(during.length).toBe(2)
-  const [under, over] = during
-  // tool -> thinking straight after, mid-fade: nothing is pulled out from under a fade,
-  // the new layer goes on top of both, and no layer is remounted or reordered
-  const after = await layers()
-  expect(after.length).toBe(3)
-  expect(after.slice(0, 2)).toEqual([under!, over!])
-  // the background sheet stays under them all
+  await clock.settle()
+  expect((await layersOf(ui)).map(l => l.id)).toEqual(['0'])
+  // it is sent once worked out (as long as it is expected to take, here 300 ms)
+  await clock.advance(300)
+  await clock.settle()
+  const off = await layersOf(ui)
+  expect(off.map(l => l.id)).toEqual(['0', '1'])
+  const fl = off[1]!.svg
+  expect(fl.length).toBeLessThanOrEqual(131072)
+  // played once, each frame for its own time, holding its last frame
+  expect(fl).toContain('step-end forwards')
+  // 300 ms of what is on screen (9 frames), the 1.2 s flight at 30 frames a second (36),
+  // and 300 ms of the loop it lands in (9)
+  expect([...fl.matchAll(/%\{transform:translateY/g)].length).toBe(54)
+  // its first frame is the idle loop's frame on screen as it comes in (frame 9 at 300 ms),
+  // drawn as the loop draws it, on a page in the background color from the first paint
+  expect(fl).toContain(`<text y="9">${FRAMES[9]!.split('\n')[0]}</text>`)
+  expect(fl).toContain('overflow:hidden;background:#04110b')
+  expect(fl).not.toContain('opacity:0')
+
+  // it lands (at 1.8 s): the new loop goes on top at once (no fade), on the frame it landed on,
+  // the first one closest to where it set off from (frame 18, at 600 ms; these frames repeat
+  // every 11, so frame 7)
+  await clock.advance(1600)
+  await clock.settle()
+  // nothing was taken away while it flew: the idle loop is still under the flight
+  const landed = await layersOf(ui)
+  expect(landed.map(l => l.id)).toEqual(['0', '1', '2'])
+  expect(landed[2]!.svg).toContain('steps(75)')
+  expect(landed[2]!.svg).not.toContain('animation:f ')
+  expect(landed[2]!.svg).toContain('steps(75) -0.2500s infinite')
   const drawn = JSON.stringify(await ui.drawn())
   expect(drawn).toContain('"key":"sheet"')
-  // a new layer carries the pose it came in over and fades in over that, inside its own
-  // drawing, on a page that is the skin's background color from the first paint
-  expect(drawn).toContain('<g id=\\"k\\">')
-  expect(drawn).toContain('overflow:hidden;background:#04110b')
 
-  await clock.advance(1000)
+  // everything under the loop goes at once, a second after it went up (at 1.8 s)
+  await clock.advance(800)
   await clock.settle()
-  expect((await layers()).length).toBe(1)
+  expect((await layersOf(ui)).map(l => l.id)).toEqual(['0', '1', '2'])
+  await clock.advance(3000)
+  await clock.settle()
+  expect((await layersOf(ui)).map(l => l.id)).toEqual(['2'])
+  await ui.unmount()
+})
+
+test('a change of avatar flies as a flock, in drawings played one after another', async ($, on) => {
+  const clock = pane($, on)
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await $.command.run({ command: 'avatar', args: 'cat', origin: { kind: 'composer' }, presentation: { isFullscreen: true, columns: 120 } })
+  await clock.settle()
+  const seen = new Map<string, string>()
+  const order: string[][] = []
+  for (let t = 0; t < 7000; t += 50) {
+    await clock.advance(50)
+    await clock.settle()
+    const now = await layersOf(ui)
+    order.push(now.map(l => l.id))
+    for (const l of now) seen.set(l.id, l.svg)
+  }
+  // the flight: drawings that each fit, each played once
+  const parts = [...seen.entries()].filter(([, svg]) => svg.includes('step-end forwards'))
+  expect(parts.length).toBeGreaterThan(0)
+  for (const [, svg] of parts) expect(svg.length).toBeLessThanOrEqual(131072)
+  // together they play 300 ms of the robot as it was, the 2.6 s flight (78 frames) and 300 ms of
+  // the cat's loop, and each runs 300 ms into the next
+  const keys = parts.map(([, svg]) => [...svg.matchAll(/%\{transform:translateY/g)].length)
+  expect(keys.reduce((a, b) => a + b, 0)).toBeGreaterThanOrEqual(78 + 2 + 2 * (parts.length - 1))
+  // then the cat's loop, on top of the last drawing
+  const last = [...seen.keys()].at(-1)!
+  expect(seen.get(last)).toContain('infinite')
+  expect(order.at(-1)).toEqual([last])
+  // layers only ever go on top or come off the bottom
+  for (let i = 1; i < order.length; i++) {
+    const before = order[i - 1]!
+    const now = order[i]!
+    const kept = before.filter(id => now.includes(id))
+    expect(now.slice(0, kept.length)).toEqual(kept)
+  }
   await ui.unmount()
 })
