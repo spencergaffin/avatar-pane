@@ -151,7 +151,10 @@ async function fly($: EngineInterface, my: number, skin: string, mode: Mode) {
   const start = closest(pose, art, place)
   const id = nextFlight++
   const style = avatar ? { ...MURMURATION, turn: MURMURATION.turn * (id % 2 ? 1 : -1), seed: MURMURATION.seed + id } : DRIFT
-  const steps = flight(pose, place(art.frames[start]!), Math.round((avatar ? AVATAR_FLIGHT_S : STATE_FLIGHT_S) * FLIGHT_FPS) + 1, style, box)
+  // the new loop as it plays up to the landing, k frames of the flight before it: the flock
+  // settles into the loop in motion, not into a frame held still
+  const playing = (k: number) => place(art.frames[(((start + Math.floor((-k * 1000) / FLIGHT_FPS / art.ms + 1e-6)) % art.count) + art.count) % art.count]!)
+  const steps = flight(pose, place(art.frames[start]!), Math.round((avatar ? AVATAR_FLIGHT_S : STATE_FLIGHT_S) * FLIGHT_FPS) + 1, style, box, playing)
   let step = steps.next()
   while (!step.done) {
     await $.clock.sleep(0) // let the session's other work run between steps
@@ -438,7 +441,7 @@ function sheet(color: string) {
 function svgFrom(art: Art, start: number) {
   if (!start) return art.svg
   const delay = ((start * art.ms + art.ms / 2) / 1000).toFixed(4)
-  return art.svg.replace(/(#s\{animation:r [\d.]+s steps\(\d+\)) infinite\}/, `$1 -${delay}s infinite}`)
+  return art.svg.replace(/(#s\{animation:r [\d.]+s (?:steps\(\d+\)|step-end)) infinite\}/, `$1 -${delay}s infinite}`)
 }
 
 // ---- skins: hand-drawn ones, plus baked ones found in ascii/<name>/skin.json ----

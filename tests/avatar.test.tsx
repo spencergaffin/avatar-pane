@@ -94,8 +94,13 @@ test('remote surfaces get the loop as one self-playing SVG at the chosen width',
     expect(sources.some(x => x.includes('fill=\\"#04110b\\"') && x.length < 400)).toBe(true)
     expect(source.length).toBeGreaterThan(1000)
     expect(source.length).toBeLessThanOrEqual(131072)
-    // a film strip of all 75 frames, slid one frame at a time by one CSS animation
-    expect(source).toContain('steps(75)')
+    // a film strip played by one CSS animation: these 75 frames repeat every 11, so each of
+    // the 11 is written once, and a keyframe for each of the 75 moves the strip to its frame
+    expect(source).toContain('step-end infinite')
+    expect([...source.matchAll(/\{transform:translateY/g)].length).toBe(11)
+    expect([...source.matchAll(/\d%[,{]/g)].length).toBe(75)
+    // nothing is drawn through <use>: each copy slows the drawing's loading, and its clock
+    expect(source).not.toContain('<use')
     expect(drawn).toContain('"isInteractive":true')
     // any font lays out on the grid: held to 0.6em, each run placed by its middle
     expect(source).toContain('font-size-adjust:ch-width .6')
@@ -196,9 +201,8 @@ test('a change of state flies from the pose on screen into the new loop, and not
   // nothing was taken away while it flew: the idle loop is still under the flight
   const landed = await layersOf(ui)
   expect(landed.map(l => l.id)).toEqual(['0', '1', '2'])
-  expect(landed[2]!.svg).toContain('steps(75)')
+  expect(landed[2]!.svg).toContain('step-end -0.2500s infinite')
   expect(landed[2]!.svg).not.toContain('animation:f ')
-  expect(landed[2]!.svg).toContain('steps(75) -0.2500s infinite')
   const drawn = JSON.stringify(await ui.drawn())
   expect(drawn).toContain('"key":"sheet"')
 

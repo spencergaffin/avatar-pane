@@ -311,8 +311,14 @@ function shadesOn(p: Placed, gx0: number, gy0: number, s: number, c0: number, r0
  * as a wave, one side first. In the air each bird is a soft blot of shade rather
  * than a point, so the flock reads as smoke, thinning where it spreads. It lands
  * where transport puts it, and the last stretch settles into `b` exactly.
+ *
+ * `playing`, if given, is the loop `b` belongs to as it plays up to the landing:
+ * the frame it shows `k` frames of the flight before the end (`b` at 0). The last
+ * stretch settles into that moving loop rather than into `b` held still, so the
+ * flock is already moving as the loop moves when the loop takes over, with no
+ * pause between the flight and the loop.
  */
-export function* flight(a: Placed, b: Placed, count: number, style: FlightStyle, box: Box): Generator<void, Placed[], void> {
+export function* flight(a: Placed, b: Placed, count: number, style: FlightStyle, box: Box, playing?: (k: number) => Placed): Generator<void, Placed[], void> {
   const ca = cells(a)
   const cb = cells(b)
   if (!ca.n || !cb.n || count < 3) return [a, b]
@@ -461,9 +467,9 @@ export function* flight(a: Placed, b: Placed, count: number, style: FlightStyle,
     // as tall as wide, so half as many rows as columns), a point on the ground
     const sigma = style.blot * body
     if (sigma > 0.05) acc = blur(acc, cols, rows, sigma, sigma / 2)
-    // the last stretch settles into b's own shading
+    // the last stretch settles into b's own shading, as b's loop plays up to the landing
     const settle = smoother((t - 0.8) / 0.2)
-    const land = settle > 0 ? shadesOn(b, gx0, gy0, s, c0, r0, cols, rows) : null
+    const land = settle > 0 ? shadesOn(playing ? playing(count - 1 - f) : b, gx0, gy0, s, c0, r0, cols, rows) : null
     const lines: string[] = []
     const codes = new Uint16Array(cols)
     for (let r = 0; r < rows; r++) {

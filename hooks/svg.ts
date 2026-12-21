@@ -63,9 +63,11 @@ function textLine(l: string, c2: number, y: number): string {
  * slides the column up a frame at a time (`steps`). A single animation cannot
  * drift against itself, so no frame is ever skipped, doubled or left blank.
  * A frame that comes back (a swing or a symmetric spin repeats frames) is
- * written once and placed with <use>, so more detail fits the cap; a frame
- * shown once is written in place, which is shorter and quicker for the app
- * to lay out (each <use> is a second copy it builds as the drawing loads).
+ * written once, and the animation's keyframes visit the strip's frames in
+ * order, going back to a frame as often as it comes back, so more detail
+ * fits the cap. Nothing is drawn through <use>: each <use> is a second copy
+ * the app builds as the drawing loads, and a drawing that loads slowly
+ * starts its clock late, behind the drawing it takes over from.
  *
  * The drawing is scaled to fit whatever box the app gives it, centered, on
  * the background color; anything outside the current frame is clipped. The
@@ -82,42 +84,45 @@ export function buildSvg(frames: string[], ms: number, look: SvgLook): string {
   const c2 = centerOf(frames)
   const x0 = -(pad + (c2 * CHAR_W) / 2) // the viewBox's left edge, so x = 0 is the center column
   const loop = (count * ms) / 1000
-  const times = new Map<string, number>()
-  for (const frame of frames) times.set(frame, (times.get(frame) ?? 0) + 1)
-  const ids = new Map<string, number>()
-  let defs = ''
-  const uses = frames
-    .map((frame, i) => {
-      if (times.get(frame) === 1) return `<g transform="translate(0 ${i * h})">${frame.split('\n').map((l, y) => textLine(l, c2, pad + (y + 1) * LINE_H - 3)).join('')}</g>`
-      let id = ids.get(frame)
-      if (id === undefined) {
-        id = ids.size
-        ids.set(frame, id)
-        defs += `<g id="f${id}">${frame.split('\n').map((l, y) => textLine(l, c2, pad + (y + 1) * LINE_H - 3)).join('')}</g>`
-      }
-      return `<use href="#f${id}" y="${i * h}"/>`
-    })
-    .join('')
+  // each distinct frame once, in the order they first come, and when each is shown
+  const slot = new Map<string, number>()
+  const shown: number[][] = []
+  let strip = ''
+  frames.forEach((frame, i) => {
+    let j = slot.get(frame)
+    if (j === undefined) {
+      j = slot.size
+      slot.set(frame, j)
+      shown.push([])
+      strip += `<g transform="translate(0 ${j * h})">${frame.split('\n').map((l, y) => textLine(l, c2, pad + (y + 1) * LINE_H - 3)).join('')}</g>`
+    }
+    shown[j]!.push(i)
+  })
+  const repeats = slot.size < count
   // Charlight's glow: a wide, faint bloom under crisp characters
   const glow = look.glow > 0
     ? `<filter id="g" x="-10%" y="-10%" width="120%" height="120%" color-interpolation-filters="sRGB"><feGaussianBlur in="SourceGraphic" stdDeviation="${(w / 40).toFixed(1)}" result="b"/><feComponentTransfer in="b" result="c"><feFuncA type="linear" slope="${(look.glow * 4).toFixed(2)}"/></feComponentTransfer><feMerge><feMergeNode in="c"/><feMergeNode in="SourceGraphic"/></feMerge></filter>`
     : ''
-  const roll = count > 1
-    ? `#s{animation:r ${loop.toFixed(4)}s steps(${count}) infinite}@keyframes r{from{transform:translateY(0)}to{transform:translateY(-${count * h}px)}}`
-    : ''
+  // one frame after another: a slide of the whole strip in even steps, or, where frames come
+  // back, a keyframe for each distinct frame at every moment it is shown, each held until the next
+  const roll = count < 2
+    ? ''
+    : repeats
+      ? `#s{animation:r ${loop.toFixed(4)}s step-end infinite}@keyframes r{${shown.map((at, j) => `${at.map(i => `${((i / count) * 100).toFixed(4)}%`).join(',')}{transform:translateY(-${j * h}px)}`).join('')}}`
+      : `#s{animation:r ${loop.toFixed(4)}s steps(${count}) infinite}@keyframes r{from{transform:translateY(0)}to{transform:translateY(-${count * h}px)}}`
   const fade = look.fade ? `#f{animation:f ${look.fade}ms ease-out both}@keyframes f{from{opacity:0}to{opacity:1}}` : ''
   return (
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${x0} 0 ${w} ${h}" width="100%" height="100%" preserveAspectRatio="xMidYMid meet" style="display:block;overflow:hidden;background:${look.background}">` +
     // font-size-adjust holds whatever font the app has to the grid's 0.6em per character;
     // white-space keeps the spaces that center each row
     `<style>text{font:10px ui-monospace,Menlo,Consolas,"DejaVu Sans Mono",monospace;font-size-adjust:ch-width .6;white-space:pre;text-anchor:middle;fill:${look.ink}}${roll}${fade}</style>` +
-    `<defs>${defs}<clipPath id="c"><rect x="${x0}" width="${w}" height="${h}"/></clipPath>${glow}</defs>` +
+    `<defs><clipPath id="c"><rect x="${x0}" width="${w}" height="${h}"/></clipPath>${glow}</defs>` +
     `<g id="f">` +
     // the background again, wide enough to fill the box around the drawing too, inside the
     // fade: it covers what the page shows under the fade (see carryOver) as it comes in
     `<rect x="${x0 - w * 2}" y="${-h * 2}" width="${w * 5}" height="${h * 5}" fill="${look.background}"/>` +
     // the glow works on the clipped frame only, never the whole strip
-    `<g${glow ? ' filter="url(#g)"' : ''}><g clip-path="url(#c)"><g id="s">${uses}</g></g></g>` +
+    `<g${glow ? ' filter="url(#g)"' : ''}><g clip-path="url(#c)"><g id="s">${strip}</g></g></g>` +
     `</g>` +
     `</svg>`
   )
@@ -218,7 +223,7 @@ function flightFrame(p: FlightFrame, dy: number): string {
       }
     })
   }
-  return `<g transform="matrix(${fx(p.s, 5)} 0 0 ${fx(p.s, 5)} ${fx(x, 2)} ${fx(p.oy + dy, 2)})">${rows}</g>`
+  return `<g transform="matrix(${fx(p.s, 8)} 0 0 ${fx(p.s, 8)} ${fx(x, 3)} ${fx(p.oy + dy, 3)})">${rows}</g>`
 }
 
 /**
