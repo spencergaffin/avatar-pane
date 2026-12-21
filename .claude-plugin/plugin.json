@@ -1,0 +1,29 @@
+{
+  "name": "avatar-pane",
+  "version": "0.2.0",
+  "description": "An animated avatar in a side pane that reacts when Claude is thinking, writing or running tools",
+  "types": "./types/index.d.ts",
+  "userConfig": {
+    "skin": {
+      "type": "string",
+      "title": "Avatar skin",
+      "description": "Which look the avatar starts with (switch any time with /avatar <skin>)",
+      "options": [
+        "robot",
+        "cat",
+        "ghost",
+        "blob",
+        "monkey",
+        "donut"
+      ],
+      "default": "monkey"
+    },
+    "speed": {
+      "type": "number",
+      "title": "Hand-drawn skin speed (ms per frame)",
+      "description": "Lower is faster. Baked ASCII skins use their own timing.",
+      "default": 350
+    }
+  },
+  "license": "MIT"
+}

@@ -1,1 +1,69 @@
 # avatar-pane
+
+An animated avatar that lives in a side pane beside the chat and reacts to what Claude is doing:
+
+| Mode | When |
+| --- | --- |
+| Idle | nothing is happening |
+| Thinking | a turn started, the model is reasoning, or a tool just returned |
+| Writing | Claude is streaming its reply |
+| Running *Tool* | a tool call is in progress (the tool's name is shown) |
+| Done | the turn just ended (for 4 seconds, then back to Idle) |
+
+## Install
+
+```
+/plugin install avatar-pane --marketplace spencergaffin/avatar-pane
+```
+
+Answer `y` to add the marketplace, then pick a scope. Baking new skins needs Node and a local Chromium (Playwright); the included skins play without either.
+
+## Changing the look
+
+- **Switch skins:** `/avatar monkey`, `/avatar donut`, `/avatar robot`, `/avatar cat`, `/avatar ghost`, `/avatar blob`. The choice is remembered across sessions. `/avatar` alone reopens the pane.
+- **Tune it in the pane:** `/avatar tune` (below).
+- **Default skin and speed:** the `skin` and `speed` options in the config menu.
+- **Redraw a hand-drawn skin:** edit `hooks/skins.ts`. Every skin has frames and a color per mode.
+
+## The tuner (`/avatar tune`)
+
+Pick a skin and a state (or "all states"), then change:
+
+- **Motion, loop length, frames per second, turns** — how it moves.
+- **Zoom, tilt (pitch), turn (yaw)** — the camera.
+- **Light angle, light height, contrast** — Charlight's lighting.
+- **Characters** — a ramp (`donut`, `fine`, `blocks`, `digits`, `binary`) or your own, faint to heavy; **edges** draws outlines.
+- **Colors and caption** — ink, shadow ink, background, the state's color and label.
+- **Avatar width** — how wide the avatar draws in the pane (the pane follows it).
+
+A preview of the selected state shows under the controls. **Apply** re-bakes the skin with Charlight (a few seconds); **Use this skin** makes it the avatar. **New skin from a shape** makes a skin from any Charlight shape (`sphere`, `cube`, `knot`, `gem`, `heart`, `star`, `helix`, `mug`, `rocket`, ...) and bakes it. Every setting is saved in `ascii/<skin>.json`.
+
+## ASCII animation skins (from 3D models)
+
+Skins are baked with [Charlight](https://github.com/atomictime01-netizen/charlight) (MIT) using **its own renderer**: WebGL, 2x2 samples per character, the site's lighting and exposure, so frames match what charlight.vercel.app shows. Frames are baked in seven sizes (36 to 120 columns). On the desktop app, VS Code and the phones, each state's loop is sent once as a self-playing SVG (`hooks/svg.ts`): every frame stacked in a film strip, slid up one frame at a time by a single CSS animation. The app plays it locally, so nothing crosses the network per frame and no frame is skipped or doubled. One SVG is capped at 131,072 characters, so the mod picks the largest frame size whose whole loop fits. Slower states use fewer frames per second (the per-mode `fps`) so they can stay detailed. The frames are stored as text files in `ascii/<skin>/`, and the pane loads each one only when it's first needed.
+
+Included: `monkey` (Blender's Suzanne, from Charlight's test files) and `donut` (Charlight's built-in donut, the example in its README).
+
+**From a model file** (`.blend`, `.glb`, `.fbx`, `.obj`, `.stl`, ...):
+
+    tools/make-skin.sh path/to/model.glb my-skin
+
+Charlight is cloned and installed once into `~/.cache/charlight` (or `$CHARLIGHT_DIR`), served locally, and driven in headless Chromium. Then `/avatar my-skin`.
+
+**Tuning by hand:** edit `ascii/<skin>.json` and run `node tools/bake-ascii.mjs ascii/<skin>.json` (the tuner does this for you).
+
+| Field | Meaning |
+| --- | --- |
+| `model` or `shape` | a model file beside the JSON, or a Charlight shape (`donut`, `sphere`, `cube`, `knot`, `gem`, `heart`, `star`, `helix`, `mug`, `rocket`, `robot`) |
+| `fps` | frames per second (default 30); also settable per mode |
+| `sizes` | `[columns, rows]` to bake; rows = columns / 2 keeps it square |
+| per mode: `motion` | `float`, `swing`, `spin`, `tumble`, `bounce`, `pulse` or `still` |
+| `loop` | seconds per loop (frames = loop x fps) |
+| `turns`, `yaw`, `pitch`, `zoom` | motion and camera |
+| `light`, `lightY`, `contrast` | lighting, as in Charlight |
+| `ramp` or `chars` | `donut`, `fine`, `blocks`, `digits`, `binary`, or your own characters faint to heavy |
+| `edges` | draw outlines with `/ - \\ |` |
+| `clip`, `clipSpeed` | which of the model's own animations to play, and how fast |
+| `color`, `label` | the mode's color and caption |
+
+Limits (Charlight's): a `.blend` file's own animation and image textures don't come through, so export GLB from Blender to keep them. The model's own animation plays inside every mode.

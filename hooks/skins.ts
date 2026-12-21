@@ -1,0 +1,237 @@
+// ─────────────────────────────────────────────────────────────────────────────
+//  AVATAR SKINS — edit this file to change how the avatar looks.
+//
+//  Each skin has, for every mode, a list of frames (drawn in turn, one per
+//  tick) and a color. A frame is plain text; keep every frame of a skin the
+//  same width and height so the avatar doesn't jump around.
+//
+//  Modes:
+//    idle      nothing happening
+//    thinking  Claude is reasoning / waiting on the model
+//    talking   Claude is writing its reply
+//    tool      Claude is running a tool (the tool's name is shown under it)
+//    done      the turn just finished (shown for a few seconds)
+//
+//  To add a hand-drawn skin: copy one below, rename the key, and add the name
+//  to the "options" list of "skin" in .claude-plugin/plugin.json.
+//
+//  To make a skin from a 3D model (Blender, GLB, ...): see README.md,
+//  "ASCII animation skins", or use /avatar tune. Those live in ascii/<name>/.
+//  Colors are hex strings like '#ff8800'.
+// ─────────────────────────────────────────────────────────────────────────────
+
+import type { Mode } from '../types'
+
+export type SkinMode = {
+  color: string
+  label: string
+  /** Frames for the smallest pane, played in a loop. */
+  frames: string[]
+  /** How long each frame shows; defaults to the mod's "speed" setting. */
+  msPerFrame?: number
+  /** Optional bigger versions, keyed by width in characters; the widest that fits is used. */
+  sizes?: Record<string, string[]>
+  /**
+   * Frames kept in files beside the mod (baked ASCII skins): `<dir>/<mode>-<name>.txt`,
+   * frames separated by form feeds. `sizes` lists [file name, width in characters].
+   */
+  stream?: { dir: string; sizes: [number, number][]; count: number }
+  /**
+   * Shading for ASCII art: each character is colored by its place in `ramp`
+   * (faint to heavy), from `ink2` (faint) to `ink` (heavy), with a soft glow.
+   */
+  ramp?: string
+  ink?: string
+  ink2?: string
+}
+
+export type Skin = {
+  /** Background tint of the avatar's card. */
+  background: string
+  /** Per-mode frames and color. */
+  modes: Record<Mode, SkinMode>
+}
+
+// Hand-drawn skins below; ASCII-animation skins baked from 3D models
+// (tools/bake-ascii.mjs) live in ./ascii and are added at the bottom.
+const drawn: Record<string, Skin> = {
+  robot: {
+    background: '#1b2333',
+    modes: {
+      idle: {
+        color: '#8fb3ff',
+        label: 'Idle',
+        frames: [
+          ' .-----. \n | o o | \n |  -  | \n \'-----\' \n  /| |\\  ',
+          ' .-----. \n | o o | \n |  -  | \n \'-----\' \n  /| |\\  ',
+          ' .-----. \n | o o | \n |  -  | \n \'-----\' \n  /| |\\  ',
+          ' .-----. \n | - - | \n |  -  | \n \'-----\' \n  /| |\\  ',
+        ],
+      },
+      thinking: {
+        color: '#c39bff',
+        label: 'Thinking',
+        frames: [
+          ' .-----.  .\n | o o | \n |  ~  | \n \'-----\' \n  /| |\\  ',
+          ' .-----. o \n | o o | \n |  ~  | \n \'-----\' \n  /| |\\  ',
+          ' .-----.O  \n | o o | \n |  ~  | \n \'-----\' \n  /| |\\  ',
+          ' .-----. o \n | ° ° | \n |  ~  | \n \'-----\' \n  /| |\\  ',
+        ],
+      },
+      talking: {
+        color: '#7ee0b5',
+        label: 'Writing',
+        frames: [
+          ' .-----.   \n | o o |   \n |  o  | ) \n \'-----\'   \n  /| |\\    ',
+          ' .-----.   \n | o o |   \n |  -  |  )\n \'-----\'   \n  /| |\\    ',
+          ' .-----.   \n | o o |   \n |  O  | ))\n \'-----\'   \n  /| |\\    ',
+          ' .-----.   \n | o o |   \n |  -  |   \n \'-----\'   \n  /| |\\    ',
+        ],
+      },
+      tool: {
+        color: '#ffb86b',
+        label: 'Running',
+        frames: [
+          ' .-----.   \n | > < |   \n |  =  |   \n \'-----\'   \n  /| |\\_%  ',
+          ' .-----.   \n | > < |   \n |  =  |   \n \'-----\'   \n  /| |\\-%  ',
+          ' .-----.   \n | > < |   \n |  =  |   \n \'-----\'   \n  /| |\\/%  ',
+          ' .-----.   \n | > < |   \n |  =  |   \n \'-----\'   \n  /| |\\-%  ',
+        ],
+      },
+      done: {
+        color: '#9be37b',
+        label: 'Done',
+        frames: [
+          ' .-----. \n | ^ ^ | \n | \\_/ | \n \'-----\' \n \\/| |\\/ ',
+          ' .-----. \n | ^ ^ | \n | \\_/ | \n \'-----\' \n  /| |\\  ',
+        ],
+      },
+    },
+  },
+
+  cat: {
+    background: '#2b2130',
+    modes: {
+      idle: {
+        color: '#f5c2e7',
+        label: 'Napping',
+        frames: [
+          ' /\\_/\\  \n( -.- ) z\n > ^ <  ',
+          ' /\\_/\\  \n( -.- )Z \n > ^ <  ',
+          ' /\\_/\\  \n( -.- )  \n > ^ <  ',
+        ],
+      },
+      thinking: {
+        color: '#cba6f7',
+        label: 'Pondering',
+        frames: [
+          ' /\\_/\\ ?\n( o.o )  \n > ^ <  ',
+          ' /\\_/\\  \n( o.o )? \n > ^ <  ',
+          ' /\\_/\\  \n( O.O )  \n > ^ < ?',
+        ],
+      },
+      talking: {
+        color: '#a6e3a1',
+        label: 'Meowing',
+        frames: [
+          ' /\\_/\\  \n( ^o^ )~ \n > ^ <  ',
+          ' /\\_/\\  \n( ^-^ )  \n > ^ <  ',
+        ],
+      },
+      tool: {
+        color: '#fab387',
+        label: 'Pawing at',
+        frames: [
+          ' /\\_/\\  \n( >.< )  \n >   <o ',
+          ' /\\_/\\  \n( >.< )  \n >  o<  ',
+          ' /\\_/\\  \n( >.< )  \n > o <  ',
+        ],
+      },
+      done: {
+        color: '#94e2d5',
+        label: 'Purring',
+        frames: [' /\\_/\\  \n( ^.^ ) ♥\n > ^ <  ', ' /\\_/\\ ♥\n( ^.^ )  \n > ^ <  '],
+      },
+    },
+  },
+
+  ghost: {
+    background: '#202628',
+    modes: {
+      idle: {
+        color: '#e0e0e0',
+        label: 'Floating',
+        frames: [
+          '  .-.  \n (o o) \n | O | \n |   | \n \'~~~\' ',
+          '  .-.  \n (o o) \n | O | \n |   | \n \'^~^\' ',
+        ],
+      },
+      thinking: {
+        color: '#9ad0ff',
+        label: 'Haunting ideas',
+        frames: [
+          '  .-.  \n (° °) \n | o | \n |   | \n \'~~~\' ',
+          '  .-.  \n (° °) \n | . | \n |   | \n \'^~^\' ',
+          '  .-.  \n (- -) \n | o | \n |   | \n \'~^~\' ',
+        ],
+      },
+      talking: {
+        color: '#b9f6ca',
+        label: 'Whispering',
+        frames: [
+          '  .-.  \n (o o) \n | O | \n |   | \n \'~~~\' ',
+          '  .-.  \n (o o) \n | o | \n |   | \n \'^~^\' ',
+        ],
+      },
+      tool: {
+        color: '#ffcc80',
+        label: 'Possessing',
+        frames: [
+          '  .-.  \n (> <) \n | = | \n |   |~\n \'~~~\' ',
+          '  .-.  \n (> <) \n | = | \n |   |=\n \'^~^\' ',
+        ],
+      },
+      done: {
+        color: '#ccff90',
+        label: 'Boo!',
+        frames: ['  .-.  \n (^ ^) \n | D | \n |   | \n \'~~~\' '],
+      },
+    },
+  },
+
+  blob: {
+    background: '#1f2a22',
+    modes: {
+      idle: {
+        color: '#7bd88f',
+        label: 'Chilling',
+        frames: ['  ____  \n /    \\ \n| •  • |\n \\____/ ', '  ____  \n /    \\ \n| -  - |\n \\____/ ', '        \n  ____  \n/ •  • \\\n\\______/'],
+      },
+      thinking: {
+        color: '#c792ea',
+        label: 'Bubbling',
+        frames: ['  ____ o\n /    \\ \n| •  • |\n \\____/ ', '  ____O \n /    \\ \n| •  • |\n \\____/ '],
+      },
+      talking: {
+        color: '#82aaff',
+        label: 'Blobbing',
+        frames: ['  ____  \n /    \\ \n| •o • |\n \\____/ ', '  ____  \n /    \\ \n| •- • |\n \\____/ '],
+      },
+      tool: {
+        color: '#ffcb6b',
+        label: 'Squishing',
+        frames: ['        \n  ____  \n/ >  < \\\n\\______/', '  ____  \n /    \\ \n| >  < |\n \\____/ '],
+      },
+      done: {
+        color: '#c3e88d',
+        label: 'Happy',
+        frames: ['  ____  \n /    \\ \n| ^  ^ |\n \\_\\/_/ '],
+      },
+    },
+  },
+}
+
+/** The hand-drawn skins. Baked skins are found in ascii/<name>/skin.json as the mod runs. */
+export const skins: Record<string, Skin> = drawn
+
+export const defaultSkin = 'monkey'

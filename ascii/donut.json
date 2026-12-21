@@ -1,0 +1,47 @@
+{
+  "shape": "donut",
+  "background": "#0d0f12",
+  "fps": 30,
+  "defaults": {
+    "ramp": "donut",
+    "ink": "#f4f6f8",
+    "ink2": "#3a414d"
+  },
+  "modes": {
+    "idle": {
+      "motion": "float",
+      "loop": 4,
+      "color": "#e8ecf2",
+      "label": "Idle",
+      "fps": 20
+    },
+    "thinking": {
+      "motion": "tumble",
+      "loop": 4,
+      "color": "#c9b3ff",
+      "label": "Thinking",
+      "fps": 20
+    },
+    "talking": {
+      "motion": "swing",
+      "loop": 3,
+      "color": "#9eecc8",
+      "label": "Writing",
+      "fps": 25
+    },
+    "tool": {
+      "motion": "spin",
+      "loop": 2,
+      "color": "#ffc48a",
+      "label": "Running",
+      "fps": 30
+    },
+    "done": {
+      "motion": "bounce",
+      "loop": 2.5,
+      "color": "#b5ef9a",
+      "label": "Done",
+      "fps": 30
+    }
+  }
+}

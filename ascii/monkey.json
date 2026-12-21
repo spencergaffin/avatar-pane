@@ -1,0 +1,50 @@
+{
+  "model": "monkey.blend",
+  "background": "#04110b",
+  "fps": 30,
+  "defaults": {
+    "ramp": "donut",
+    "light": -25,
+    "lightY": 30,
+    "zoom": 1,
+    "ink": "#bdf7c8",
+    "ink2": "#2c6a43"
+  },
+  "modes": {
+    "idle": {
+      "motion": "float",
+      "loop": 4,
+      "color": "#bdf7c8",
+      "label": "Idle",
+      "fps": 20
+    },
+    "thinking": {
+      "motion": "swing",
+      "loop": 3.5,
+      "color": "#c9b3ff",
+      "label": "Thinking",
+      "fps": 24
+    },
+    "talking": {
+      "motion": "pulse",
+      "loop": 3,
+      "color": "#9eecc8",
+      "label": "Writing",
+      "fps": 25
+    },
+    "tool": {
+      "motion": "spin",
+      "loop": 3,
+      "color": "#ffc48a",
+      "label": "Running",
+      "fps": 28
+    },
+    "done": {
+      "motion": "bounce",
+      "loop": 2.5,
+      "color": "#b5ef9a",
+      "label": "Done",
+      "fps": 30
+    }
+  }
+}

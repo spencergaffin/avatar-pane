@@ -1,0 +1,5 @@
+{
+  "name": "avatar-pane",
+  "owner": { "name": "avatar-pane" },
+  "plugins": [{ "name": "avatar-pane", "source": "./" }]
+}
