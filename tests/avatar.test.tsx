@@ -91,7 +91,8 @@ test('remote surfaces get the loop as one self-playing SVG at the chosen width',
     expect(source).toContain('steps(75)')
     expect(drawn).toContain('"isInteractive":true')
     // an explicit width keeps the pane from shrinking to nothing
-    expect(drawn).toContain('"width":560')
+    expect(drawn).toContain('"width":720')
+    expect(drawn).toMatch(/"height":\d+/)
     await ui.unmount()
   }
 })

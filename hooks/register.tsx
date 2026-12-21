@@ -17,7 +17,7 @@ const skinName = atom({ plugin: 'avatar-pane', key: 'skin' } as const, '')
 const view = atom({ plugin: 'avatar-pane', key: 'view' } as const, 'avatar')
 const tune = atom({ plugin: 'avatar-pane', key: 'tune' } as const, { skin: '', mode: 'done', status: '', busy: false }, { shape: 'tune-1' })
 const rev = atom({ plugin: 'avatar-pane', key: 'rev' } as const, 0)
-const width = atom({ plugin: 'avatar-pane', key: 'width' } as const, 560)
+const width = atom({ plugin: 'avatar-pane', key: 'width' } as const, 720)
 
 type Options = { skin?: string; speed?: number }
 
@@ -213,6 +213,12 @@ function bake($: EngineInterface, skin: string) {
 }
 
 // A shape named like a hand-drawn skin (robot) gets its own name so it doesn't hide that skin.
+/** The drawn height for a width, from the SVG's viewBox, so the frame is sized on both sides. */
+const heightAt = (svg: string, px: number) => {
+  const m = /viewBox="0 0 ([\d.]+) ([\d.]+)"/.exec(svg)
+  return m ? Math.round((px * Number(m[2])) / Number(m[1])) : px
+}
+
 const shapeSkin = (shape: string) => (shape in drawnSkins ? `${shape}-3d` : shape)
 
 const NEW_SKIN_TEMPLATE = (shape: string): SkinSettings => ({
@@ -350,7 +356,7 @@ export const register: Register = (on, options) => {
         if (art) {
           return (
             <Box flexDirection="column" alignItems="center" gap={1}>
-              <Svg source={art.svg} alt={`Avatar: ${caption}`} width={px} isInteractive />
+              <Svg source={art.svg} alt={`Avatar: ${caption}`} width={px} height={heightAt(art.svg, px)} isInteractive />
               {label}
             </Box>
           )
@@ -461,7 +467,7 @@ export const register: Register = (on, options) => {
         )}
 
         <Text weight="semibold">Pane</Text>
-        {select('width', 'Avatar width', [320, 400, 480, 560, 640, 720, 800, 900], String(w), v => {
+        {select('width', 'Avatar width', [400, 480, 560, 640, 720, 800, 900, 1000, 1200], String(w), v => {
           void update($, width, () => num(v))
           void $.store.set(STORE_WIDTH, num(v))
         })}
