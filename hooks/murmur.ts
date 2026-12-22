@@ -30,7 +30,15 @@ const CH = 12
  * A frame of a loop also carries its loop's center column (twice it), so it is
  * drawn exactly as the loop draws it (see svg.ts).
  */
-export type Placed = { s: number; ox: number; oy: number; lines: string[]; c2?: number }
+export type Placed = {
+  s: number
+  ox: number
+  oy: number
+  lines: string[]
+  c2?: number
+  /** Where all of it has just gone into, if it has (see `gone` in skins.ts), in CSS pixels of the box: what comes next comes out of there. */
+  hole?: { x: number; y: number }
+}
 export type Box = { width: number; height: number }
 
 /** Twice the column every row of these frames is centered on (as svg.ts centers a loop). */
@@ -149,6 +157,45 @@ export function figure(id: number): FlightStyle {
  */
 export const GROUND = 0.11
 
+/** How a flock comes out of a hole: what comes first, and the way it takes from there. */
+export type Birth = {
+  /** Which birds come out first: 'around' (one way after another), 'far' (those with the farthest to go), 'near', 'any'. */
+  first: 'around' | 'far' | 'near' | 'any'
+  /** Where 'around' begins, in radians, and which way round it goes. */
+  from: number
+  way: 1 | -1
+  /** Over how much of the flight they come out. */
+  over: number
+  /** How far round the hole they wind on their way, in radians. */
+  wind: number
+  /** Which way they stream at first, and how far, in CSS pixels. */
+  aim: number
+  reach: number
+}
+
+/**
+ * The `n`-th birth: five kinds in turn (a spiral, a fountain, a burst, a stream to one side, a slow bloom), each with its
+ * own winding, direction and timing every time, so that no two are alike.
+ */
+export function birth(n: number): Birth {
+  const r = (k: number) => rand(n, k, 5, 41)
+  const way = r(0) < 0.5 ? 1 : -1
+  const from = r(1) * Math.PI * 2
+  const base = { from, way, aim: from, reach: 0 } as const
+  switch (n % 5) {
+    case 0:
+      return { ...base, first: 'around', over: 0.42 + 0.1 * r(2), wind: way * (1.8 + 1.2 * r(3)), reach: 20 }
+    case 1: // up out of it, or down, leaning to one side
+      return { ...base, first: 'far', over: 0.4 + 0.08 * r(2), wind: way * (0.3 + 0.6 * r(3)), aim: (r(4) < 0.65 ? -1 : 1) * (Math.PI / 2) + (r(5) - 0.5) * 1.1, reach: 120 + 50 * r(6) }
+    case 2:
+      return { ...base, first: 'any', over: 0.24 + 0.12 * r(2), wind: way * (0.5 + 1.1 * r(3)), reach: 30 * r(6) }
+    case 3:
+      return { ...base, first: 'around', over: 0.46 + 0.08 * r(2), wind: way * (0.6 + 0.9 * r(3)), aim: (r(4) < 0.5 ? 0 : Math.PI) + (r(5) - 0.5) * 0.9, reach: 130 + 50 * r(6) }
+    default:
+      return { ...base, first: r(4) < 0.5 ? 'near' : 'far', over: 0.5, wind: way * (2.4 + 1.4 * r(3)), reach: 40 * r(6) }
+  }
+}
+
 // ---- the birds ----
 
 function cells(p: Placed) {
@@ -187,6 +234,18 @@ function flock(cs: ReturnType<typeof cells>, n: number) {
     }
   }
   // where each bird is, its shade, and how many birds share its character
+  return { x, y, w, share }
+}
+
+/** `n` birds that are yet to come out of a hole, but for the few characters still about, which have one each. For now they lie strewn about it, so that each is given a place on its own side. */
+function unborn(cs: ReturnType<typeof cells>, n: number, hole: { x: number; y: number }, seed: number) {
+  const x = new Float64Array(n), y = new Float64Array(n), w = new Float64Array(n), share = new Float64Array(n).fill(1)
+  for (let i = 0; i < n; i++) {
+    const a = rand(i, 3, 0, seed) * Math.PI * 2, d = 30 * Math.sqrt(rand(i, 4, 0, seed))
+    x[i] = i < cs.n ? cs.xs[i]! : hole.x + d * Math.cos(a)
+    y[i] = i < cs.n ? cs.ys[i]! : hole.y + d * Math.sin(a)
+    w[i] = i < cs.n ? cs.ds[i]! : 0
+  }
   return { x, y, w, share }
 }
 
@@ -512,19 +571,28 @@ function blur(src: Float32Array, cols: number, rows: number, sx: number, sy: num
  * (its spread, turn, smoke and trails all rise from nothing and die away to
  * nothing), so neither end needs a fade, and there is no stop, no pause and no
  * frame held still anywhere from one loop to the next.
+ *
+ * Out of a hole that all has gone into (`hole` in Placed), the birds are not there to begin with: they
+ * come out of it one after another, the way `born` has it, and what stands still in both drawings (the specks far
+ * behind) stays where it is.
  */
-export function* flight(a: Placed, b: Placed, count: number, style: FlightStyle, box: Box, playing?: (k: number) => Placed, leaving?: (k: number) => Placed): Generator<void, Placed[], void> {
+export function* flight(a: Placed, b: Placed, count: number, style: FlightStyle, box: Box, playing?: (k: number) => Placed, leaving?: (k: number) => Placed, born: Birth = birth(0)): Generator<void, Placed[], void> {
   const T = count - 1
   // frames on the ground at each end, and the loops' own frames the flock leaves and lands on
   const up = leaving && T > 8 ? Math.round(GROUND * T) : 0
   const down = playing && T > 8 ? Math.round(GROUND * T) : 0
   const from = up ? leaving!(up) : a
   const into = down ? playing!(down) : b
-  const ca = cells(from)
-  const cb = cells(into)
-  if (!ca.n || !cb.n || count < 3) return [a, b]
+  const hole = from.hole
+  const same = !!hole && from.s === into.s && Math.abs(from.ox - into.ox) + Math.abs(from.oy - into.oy) < 0.01
+  // what stands still in both, for as long as nothing passes over it
+  const stay = (r: number, c: number) => same && from.lines[r]?.[c] !== undefined && from.lines[r]![c] !== ' ' && from.lines[r]![c] === into.lines[r]?.[c]
+  const but = (p: Placed): Placed => (same ? { ...p, lines: p.lines.map((l, r) => [...l].map((ch, c) => (stay(r, c) ? ' ' : ch)).join('')) } : p)
+  const ca = cells(hole ? but(from) : from)
+  const cb = cells(hole ? but(into) : into)
+  if ((!ca.n && !hole) || !cb.n || count < 3) return [a, b]
   const n = Math.min(IDX - 1, Math.max(ca.n, cb.n) * style.birds)
-  const fa = flock(ca, n)
+  const fa = hole ? unborn(ca, n, hole, style.seed) : flock(ca, n)
   const fb = flock(cb, n)
   const to = yield* transport(fa.x, fa.y, fb.x, fb.y, 160)
   yield* settleOnto(to.xs, to.ys, fb, into)
@@ -532,7 +600,7 @@ export function* flight(a: Placed, b: Placed, count: number, style: FlightStyle,
   // lands: the flock leaves moving the way the drawing moves and arrives moving the way the new
   // one moves, so the motion carries through the whole change with no stop at either end
   const look = 3 // frames over which a loop's motion is read
-  const va = leaving ? yield* motionOf(fa.x, fa.y, leaving(up + look), look, box) : null
+  const va = leaving && !hole ? yield* motionOf(fa.x, fa.y, leaving(up + look), look, box) : null
   const vb = playing ? yield* motionOf(to.xs, to.ys, playing(down + look), -look, box) : null
   // a bird keeps its loop's motion for a while, easing off (a fifth of the flight's frames on)
   const keepOn = Math.max(2, T * 0.2)
@@ -585,6 +653,24 @@ export function* flight(a: Placed, b: Placed, count: number, style: FlightStyle,
   const span = 1 - style.wave - 0.04
   const takeoff = new Float64Array(n)
   for (let i = 0; i < n; i++) takeoff[i] = u[i]! * style.wave + jit[i]! * 0.04
+  // out of a hole: when each comes out, and how long it then has
+  let time = span
+  if (hole) {
+    time = 1 - born.over - 0.05
+    let far = 1
+    for (let i = 0; i < n; i++) far = Math.max(far, Math.hypot(to.xs[i]! - hole.x, to.ys[i]! - hole.y))
+    for (let i = 0; i < n; i++) {
+      const dx = to.xs[i]! - hole.x, dy = to.ys[i]! - hole.y
+      const turn = (((Math.atan2(dy, dx) - born.from) * born.way) / (2 * Math.PI) + 4) % 1
+      const d = Math.hypot(dx, dy) / far
+      const rank = born.first === 'around' ? 0.75 * turn + 0.25 * sk[i]! ** 2 : born.first === 'far' ? 1 - d : born.first === 'near' ? d : (sl[i]! + 1) / 2
+      takeoff[i] = rank * born.over + jit[i]! * 0.05 - 0.035 // the first of them right away
+      if (i >= ca.n) {
+        fa.x[i] = hole.x
+        fa.y[i] = hole.y
+      }
+    }
+  }
   const times = Array.from({ length: count }, (_, f) => f / (count - 1))
   const field = currentField(box, style.eddy, style.seed, times)
   const v = field.v
@@ -652,8 +738,15 @@ export function* flight(a: Placed, b: Placed, count: number, style: FlightStyle,
     const out = carried(f - up)
     const home = carried(T - down - f)
     for (let i = 0; i < n; i++) {
-      let e = (air - takeoff[i]!) / span
-      e = e <= 0 ? 0 : e >= 1 ? 1 : e * e * e * (e * (e * 6 - 15) + 10)
+      const gone = (air - takeoff[i]!) / (hole ? time : span)
+      // out of a hole they shoot, and slow down as they come in; otherwise they set off as softly as they land
+      let e = gone <= 0 ? 0 : gone >= 1 ? 1 : hole ? 1 - (1 - gone) ** 2.6 * (1 + 1.6 * gone) : gone * gone * gone * (gone * (gone * 6 - 15) + 10)
+      if (hole && i >= ca.n && gone <= 0) {
+        // not out yet
+        ring.x[i] = hole.x
+        ring.y[i] = hole.y
+        continue
+      }
       // from where the old loop's motion carries it, to where the new loop's motion brings it in
       const sx = fa.x[i]! + (va ? va.vx[i]! * out : 0)
       const sy = fa.y[i]! + (va ? va.vy[i]! * out : 0)
@@ -661,6 +754,13 @@ export function* flight(a: Placed, b: Placed, count: number, style: FlightStyle,
       const ey = to.ys[i]! - (vb ? vb.vy[i]! * home : 0)
       let x = sx + (ex - sx) * e
       let y = sy + (ey - sy) * e
+      if (hole) {
+        // winding round the hole, and streaming off one way first
+        const rest = (1 - e) ** 1.4 * born.wind, c = Math.cos(rest), s = Math.sin(rest), hx = x - hole.x, hy = y - hole.y
+        const off = born.reach * 4 * e * (1 - e) * (0.55 + 0.45 * jit[i]!)
+        x = hole.x + hx * c - hy * s + Math.cos(born.aim) * off
+        y = hole.y + hx * s + hy * c + Math.sin(born.aim) * off
+      }
       const rx = (x - cx) * kx, ry = (y - cy) * ky
       x = cx + rx * cos - ry * sin + sway
       y = cy + rx * sin + ry * cos + lift
@@ -692,7 +792,7 @@ export function* flight(a: Placed, b: Placed, count: number, style: FlightStyle,
       // to the landing, so the part of the flock already down moves as the new loop does
       let wIn = wb[i]!
       if (e > 0.7 && will) wIn += (shadeAt(will, ex, ey) / sharing[i]! - wIn) * smoother((e - 0.7) / 0.3)
-      const w = wa[i]! + (wIn - wa[i]!) * e
+      const w = hole && i >= ca.n ? wIn * Math.min(1, gone / 0.045) : wa[i]! + (wIn - wa[i]!) * e
       splat(x, y, w * now)
       // the trail is soft anyway (it is blurred with the rest), so each point goes in its nearest cell
       for (let j = 0; trailing > 0 && j < back; j++) {
@@ -706,6 +806,15 @@ export function* flight(a: Placed, b: Placed, count: number, style: FlightStyle,
     // as tall as wide, so half as many rows as columns), a point on the ground
     const sigma = style.blot * body
     if (sigma > 0.05) acc = blur(acc, cols, rows, sigma, sigma / 2)
+    if (same) {
+      from.lines.forEach((line, r) => {
+        for (let c = 0; c < line.length; c++) {
+          if (!stay(r, c)) continue
+          const q = (r - r0) * cols + (c - c0)
+          acc[q] = Math.max(acc[q]!, shadeOf(line[c]!))
+        }
+      })
+    }
     const lines: string[] = []
     const codes = new Uint16Array(cols)
     for (let r = 0; r < rows; r++) {
@@ -746,14 +855,17 @@ const COUNT = 79 // 2.6 s
 const MS = 1000 / 30
 const MORE = 3
 
-/** Works out the `id`-th flight from whatever `from` shows to a loop. A generator, as `flight` is. */
-export function* murmuration(from: End, to: End, id: number, box: Box): Generator<void, Flight, void> {
+/** How long a flight goes on with what it leaves, in ms, before the flock is off. */
+export const LIFTS = Math.round(GROUND * (COUNT - 1)) * MS
+
+/** Works out the `id`-th flight from whatever `from` shows to a loop; out of a hole, it is the `births`-th birth. A generator, as `flight` is. */
+export function* murmuration(from: End, to: End, id: number, box: Box, births = id): Generator<void, Flight, void> {
   const T = COUNT - 1
   const down = Math.round(GROUND * T)
   // the middle of a frame's time, so that a frame that ends or begins just then is no question
   const leaving = (k: number) => from(k * MS + MS / 4)
   const playing = (k: number) => to((down - k) * MS + MS / 4)
-  const frames = yield* flight(leaving(0), playing(0), COUNT, figure(id), box, playing, leaving)
+  const frames = yield* flight(leaving(0), playing(0), COUNT, figure(id), box, playing, leaving, birth(births))
   for (let k = 1; k <= MORE; k++) frames.push(playing(-k))
   const lands = (T - down) * MS
   const length = (T + MORE - 1) * MS

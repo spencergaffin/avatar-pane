@@ -44,7 +44,11 @@ A preview of the selected state shows under the controls. **Apply** re-bakes the
 ## The avatars
 
 - **donut** and **monkey** are baked from 3D models (below).
-- **black-hole** is the donut turned into a black hole: a flat ring of dust, lit like the donut and seen along the paths light takes around one. Idle turns and sways while specks are swept up into it, thinking looks straight down into it (a vortex winding into a clear hole), a running tool brings it level to stare while the dust grinds round, writing is a murmuration, and done flares the thin ring of light, which is a line of dots that stand still. `node tools/bake-black-hole.mjs` bakes it, with nothing but Node; its `STATES` list holds every speed, angle and brightness.
+- **black-hole** is the donut turned into a black hole: a flat ring of dust, lit like the donut and seen along the paths light takes around one. Idle turns and sways while specks are swept up into it, under a thin ring of light: a line of dots that stand still. A running tool brings it level to stare while the dust grinds round. Writing is a murmuration.
+  - **Thinking** is a storm. It turns slowly, and every few rounds it pulls in a lot of dust, faster and faster, and shoots it out of both poles. How many rounds go by in between varies.
+  - **Done** looks straight down into a swirl. It turns faster and faster and disappears into its own hole. Idle then comes back out of that point as a murmuration, in one of five ways (spiral, fountain, burst, stream, bloom), the next each time.
+  - `node tools/bake-black-hole.mjs swirl` bakes a swirl that goes on for ever, kept for later; no state shows it.
+  - `node tools/bake-black-hole.mjs` bakes it, with nothing but Node; its `STATES` list holds every speed, angle and brightness.
 - **flock** is a murmuration and nothing else, drawn in characters shaded like Charlight's. It is never still.
 - **robot**, **cat**, **ghost** and **blob** are drawn by hand.
 
@@ -65,6 +69,7 @@ Every change, of state or of avatar, is one flight (`hooks/murmur.ts`). The avat
 - **From any frame.** It can set off from any frame of any loop, and from the middle of another flight. The flock leaves with the motion the avatar had, and arrives with the motion of the loop it comes to.
 - **No seams.** At either end the flight shows the loops' own frames, so there is nothing to see of the change-over. The background is one color at every moment.
 - **Always to the latest state.** One that comes and goes within 0.3 s is passed by. If Claude moves on while the flock is in the air, it turns toward the new state, though not before it has flown for 1.5 s. So the avatar may run a little behind Claude, but its motion never breaks; the label under it keeps up.
+- **An ending is seen through.** A state that comes to an end of its own (the black hole's done) plays to it before idle takes over. Something new for Claude to do doesn't wait for that.
 
 ## How it stays smooth
 

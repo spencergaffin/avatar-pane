@@ -4,9 +4,9 @@ import type { EngineInterface, Register, RenderChildren } from 'claude-code'
 import type { Layer, Mode, Mood, Plain, PlainLayer, Stage, Tune } from '../types'
 import { FRAME, bestSvg, carryOver, flightDrawings, loopDrawings, placeLoop, startedAt } from './svg'
 import type { Drawing, Placed, Play, SvgLook } from './svg'
-import { dance } from './dance'
+import { dance, storm } from './dance'
 import type { Dance } from './dance'
-import { murmuration, shadeOf } from './murmur'
+import { LIFTS, murmuration, shadeOf } from './murmur'
 import type { End, Flight } from './murmur'
 import { defaultSkin, skins as drawnSkins } from './skins'
 import type { Skin, SkinMode } from './skins'
@@ -73,8 +73,10 @@ async function showMood($: EngineInterface, mode: Mode, tool: string | null = nu
   const before = { skin: await currentSkin($), mode: now.mode }
   asked = { mode, tool }
   // The label goes up with the flight, in one fetch, if that can leave soon; by itself if not.
-  if (flies && now.mode !== mode) $.clock.after(LABEL_MS, () => label($))
-  else await label($)
+  // (Back from a state that comes to an end of its own, it waits for that, however long.)
+  const waits = flies && mode === 'idle' && current?.to.skin === before.skin && ends(current) !== null
+  if (!waits && flies && now.mode !== mode) $.clock.after(LABEL_MS, () => label($))
+  else if (!waits) await label($)
   await advance($, before)
 }
 
@@ -82,6 +84,7 @@ async function showMood($: EngineInterface, mode: Mode, tool: string | null = nu
 
 const TOUR = ['donut', 'flock', 'monkey', 'flock', 'donut']
 const STOP_MS = 8000 // a stop: the flight there takes about the first four seconds of it
+const ENDS_MS = 2500 // and longer for a state that comes to an end of its own
 /** Which tour is on; any other `/avatar` command ends it. */
 let tour = 0
 
@@ -95,7 +98,7 @@ async function runTour($: EngineInterface, route: string[]) {
       await update($, skinName, () => skin)
       await showMood($, mode, null)
       await advance($, before)
-      await $.clock.sleep(STOP_MS)
+      await $.clock.sleep(STOP_MS + ((await allSkins($))[skin]?.modes[mode].gone ? ENDS_MS : 0))
       if (tour !== mine) return
     }
   }
@@ -187,6 +190,8 @@ let work = 1500
 let flies = false
 /** Which flight is next: each figure in turn (see `figure` in murmur.ts). */
 let flown = Math.floor(Math.random() * 12)
+/** Which birth out of a hole is next (see `birth` in murmur.ts). */
+let born = Math.floor(Math.random() * 1e6)
 
 function changeOf(when: When, to: Loop, stays: Drawing[], flight: Flight | null, flying: Drawing[] = []): Change {
   let fetch = () => {}
@@ -235,13 +240,17 @@ async function restOf($: EngineInterface, skin: string, mode: Mode, when: When, 
   const film = await filmOf($, skin, s, mode)
   if (!film) return null
   // Out of running something or of writing into the dance: the first two twists go the other way.
-  const play = film.dance ? dance(film.dance, Math.floor(Math.random() * 1e6), from === 'tool' || from === 'talking' ? 2 : 0) : { intro: [], loop: film.order }
+  const seed = Math.floor(Math.random() * 1e6)
+  const play = film.dance ? dance(film.dance, seed, from === 'tool' || from === 'talking' ? 2 : 0) : film.storm ? storm(film.storm, seed) : { intro: [], loop: film.order }
   if (s.modes[mode].anywhere) {
     const k = Math.floor(Math.random() * play.loop.length)
     play.loop = [...play.loop.slice(k), ...play.loop.slice(0, k)]
   }
   return { skin, mode, film, play, look, when, begin }
 }
+
+/** When what a change ends in has all gone into its hole, for the first time (see `gone` in skins.ts), in `$.clock.now()` ms; null for one that goes on for ever. */
+const ends = (c: Change) => (c.to.film.gone === undefined ? null : c.when.at + c.to.begin + c.to.film.gone * c.to.film.ms)
 
 /** What a change shows from `at` on, for a flight to leave from: its own flight, while that lasts, or what it ended in. */
 function endAt(c: Change, at: number): End {
@@ -312,15 +321,29 @@ async function fly($: EngineInterface, want: { skin: string; mode: Mode }) {
   const within = (ms: number, p: Promise<void>) => Promise.race([p.then(() => true), $.clock.sleep(ms).then(() => false)])
   // what is up has its own time only once the app has it
   if (!(await within(UNSEEN_MS, was.fetched))) return afresh($)
+  // What comes to an end of its own is seen through to there on the way back to "idle", and on a tour: the flock lifts
+  // off just as the last of it has gone. (If it has been round since, that is the next time.)
+  let end = -Infinity
+  const over = want.skin === was.to.skin && want.mode === 'idle' || tour ? ends(was) : null
+  if (over !== null) {
+    const soon = () => work + TRIP_MS + FETCH_MS / 2 + LEAD + 40
+    const round = was.to.play.loop.length * was.to.film.ms
+    const now = await $.clock.now()
+    end = over - LIFTS + Math.max(0, Math.ceil((now + soon() - (over - LIFTS)) / round)) * round
+    for (let t = now; t < end - soon() - 100; t = await $.clock.now()) {
+      await $.clock.sleep(Math.min(150, end - soon() - t))
+      if (wanted !== want) return
+    }
+  }
   const started = await $.clock.now()
 
   // ---- when: just after the next fetch ----
-  const at = Math.max(Math.max(started + work + TRIP_MS, lastFetch + FETCH_MS) + LEAD + 40, was.flight ? was.when.at + TURN_MS : 0)
+  const at = Math.max(Math.max(started + work + TRIP_MS, lastFetch + FETCH_MS) + LEAD + 40, was.flight ? was.when.at + TURN_MS : 0, end)
   // ---- where to, and through what ----
   const when = { at }
   const to = await restOf($, want.skin, want.mode, when, 0, was.to.mode)
   if (!to) throw new Error('nothing to fly to')
-  const steps = murmuration(endAt(was, at), ms => frameOf(to, ms), flown++, FRAME)
+  const steps = murmuration(endAt(was, at), ms => frameOf(to, ms), flown++, FRAME, over === null ? 0 : born++)
   let step = steps.next()
   while (!step.done) {
     await $.clock.sleep(0) // let the session's other work run between steps
@@ -649,7 +672,7 @@ function svgFor($: EngineInterface, name: string, skin: Skin, mode: Mode): Promi
 }
 
 /** A loop as the desktop app plays it: each frame once, and the order they are shown in. */
-type Film = { frames: string[]; order: number[]; ms: number; dance: Dance | null; place: (frame: string) => Placed; /** How wide its glow is, in pixels. */ bloom: number }
+type Film = { frames: string[]; order: number[]; ms: number; dance: Dance | null; storm?: SkinMode['storm']; /** The frame, in the order they come, by which all has gone. */ gone?: number; place: (frame: string) => Placed; /** How wide its glow is, in pixels. */ bloom: number }
 
 const reels = new Map<string, Promise<Film | null>>()
 
@@ -669,8 +692,14 @@ function filmOf($: EngineInterface, name: string, skin: Skin, mode: Mode): Promi
       if (!best?.frames.length) return null
       const frames = look.dance ? best.frames : [...new Set(best.frames)]
       const at = new Map(frames.map((f, i) => [f, i]))
-      const place = placeLoop(best.frames, FRAME)
-      return { frames, order: best.frames.map(f => at.get(f)!), ms: look.msPerFrame ?? speed, dance: look.dance ?? null, place, bloom: (FRAME.width - 2 * (place('').ox - 6 * place('').s)) / 40 }
+      const lay = placeLoop(best.frames, FRAME)
+      // baked files have every frame; shorter versions of a loop don't come to the same end
+      const gone = long ? look.gone : undefined
+      const nothing = gone && best.frames[gone.frame]
+      const { ox, oy } = lay('')
+      const hole = gone && { x: ox + gone.at[0] * (FRAME.width - 2 * ox), y: oy + gone.at[1] * (FRAME.height - 2 * oy) }
+      const place = (frame: string): Placed => (hole && frame === nothing ? { ...lay(frame), hole } : lay(frame))
+      return { frames, storm: long ? look.storm : undefined, gone: gone?.frame, order: best.frames.map(f => at.get(f)!), ms: look.msPerFrame ?? speed, dance: look.dance ?? null, place, bloom: (FRAME.width - 2 * (place('').ox - 6 * place('').s)) / 40 }
     })()
     reels.set(key, film)
   }

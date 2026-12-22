@@ -264,7 +264,7 @@ export const startedAt = (svg: string, ms: number) =>
  * One frame on screen: its lines, and where its character cells are. Cell (c, r)
  * has its top-left at ox + c*6*s, oy + r*12*s, in the pixels of the box.
  */
-export type Placed = { s: number; ox: number; oy: number; lines: string[] }
+export type Placed = { s: number; ox: number; oy: number; lines: string[]; hole?: { x: number; y: number } }
 export type Box = { width: number; height: number }
 
 /** Where a loop's frames land in a box, as they are drawn here (fitted whole, centered, 6 units of padding). */
@@ -519,13 +519,24 @@ const films = new WeakMap<string[], { glow: number; film: Film }>()
 
 /**
  * A loop's frames without the characters that are the same in every one of them (specks that stand still, say), and
- * those by themselves. Written out frame after frame they made a third of some loops' weight, and what is
+ * those by themselves. A speck that something passes over now and then counts as standing still, too: it stays under
+ * what covers it, where it can't be told. Written out frame after frame they made a third of some loops' weight, and what is
  * too heavy the app has not painted by the time it is to be seen.
  */
 export function apartStill(frames: string[]): { moving: string[]; still: string } {
   if (frames.length < 2) return { moving: frames, still: '' }
   const split = frames.map(f => f.split('\n'))
-  const still = split[0]!.map((line, r) => [...line].map((ch, c) => (ch !== ' ' && split.every(rows => rows[r]?.[c] === ch) ? ch : ' ')))
+  const still = Array.from({ length: Math.max(...split.map(rows => rows.length)) }, (_, r) =>
+    Array.from({ length: Math.max(...split.map(rows => rows[r]?.length ?? 0)) }, (_, c) => {
+      let speck = ''
+      for (const rows of split) {
+        const ch = rows[r]?.[c] ?? ' '
+        if (ch === ' ') return ' '
+        if (!speck || ch === '.' || ch === ',') speck = ch
+      }
+      const there = split.filter(rows => rows[r]![c] === speck).length
+      return there === split.length || ((speck === '.' || speck === ',') && there * 2 >= split.length) ? speck : ' '
+    }))
   const moving = split.map(rows => rows.map((line, r) => (still[r]?.some(ch => ch !== ' ') ? [...line].map((ch, c) => (still[r]![c] === ch ? ' ' : ch)).join('') : line)).join('\n'))
   return { moving, still: still.map(row => row.join('').trimEnd()).join('\n') }
 }

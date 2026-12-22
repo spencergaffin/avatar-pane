@@ -1,6 +1,6 @@
 import { expect, mock, test } from 'claude-code/testing'
-import { chance, dance, twist } from '../hooks/dance'
-import { DENSITY, finish, murmuration, type End } from '../hooks/murmur'
+import { chance, dance, storm, twist } from '../hooks/dance'
+import { DENSITY, finish, LIFTS, murmuration, type End } from '../hooks/murmur'
 import { apartStill, arrange, loopDrawings, type Placed } from '../hooks/svg'
 
 const PANE = {
@@ -533,6 +533,54 @@ test('what stands still in a loop is drawn once, and nothing is lost', () => {
   const { moving, still } = apartStill(['.  a\n:', '.  b\n:', '. cb\n:'])
   expect(still).toBe('.\n:')
   expect(moving).toEqual(['   a\n ', '   b\n ', '  cb\n '])
+  // a speck that something passes over stays under it; one that goes out does not
+  expect(apartStill(['. .', '. .', '@  '])).toEqual({ moving: ['  .', '  .', '@  '], still: '.' })
+})
+
+test('the storm: calm rounds of varying number, and a burst after each', () => {
+  const at = { calm: 4, burst: 3 }
+  const orders = [1, 2, 3, 4, 5, 6].map(seed => storm(at, seed, 5).loop)
+  expect(new Set(orders.map(o => o.join())).size).toBeGreaterThan(1)
+  for (const order of orders) {
+    const parts = order.join('').split('456')
+    expect(parts.pop()).toBe('')
+    const rounds = parts.map(p => {
+      expect(p).toMatch(/^(0123)+$/)
+      return p.length / 4
+    })
+    expect(rounds[0]!).toBeLessThanOrEqual(2)
+    rounds.slice(1).forEach((n, i) => {
+      expect(n).toBeGreaterThanOrEqual(2)
+      expect(n).not.toBe(rounds[i])
+    })
+  }
+})
+
+test('out of the hole: a flock is born at one point, never the same way twice running, and lands on the loop', { timeoutMs: 20000 }, () => {
+  const box = { width: 560, height: 462 }
+  const s = 1
+  const place = (text: string): Placed => ({ lines: text.split('\n'), s, ox: 100, oy: 100 })
+  const speck = `.${' '.repeat(39)}\n${`${' '.repeat(40)}\n`.repeat(18)}${' '.repeat(39)}.`
+  const full = Array.from({ length: 20 }, (_, y) => (y === 0 ? `.${' '.repeat(39)}` : y === 19 ? `${' '.repeat(39)}.` : `${' '.repeat(6)}${'#'.repeat(28)}${' '.repeat(6)}`)).join('\n')
+  const hole = { x: 220, y: 220 }
+  const from: End = () => ({ ...place(speck), hole })
+  const to: End = () => place(full)
+  const flights = [0, 1, 2, 3, 4].map(n => finish(murmuration(from, to, 3, box, n)))
+  const up = Math.round(LIFTS / (1000 / 30))
+  const text = (p: Placed) => p.lines.map(l => l.trimEnd()).join('\n').trimEnd()
+  for (const { frames } of flights) {
+    expect(text(frames[0]!)).toBe(text(place(speck)))
+    expect(text(frames[frames.length - 1]!)).toBe(text(place(full)))
+    // the first of it is all close to the hole
+    const early = frames.slice(up, up + 6).find(p => p.lines.some(l => /[^\s.]/.test(l)))
+    early?.lines.forEach((l, r) => [...l].forEach((ch, c) => {
+      if (ch === ' ' || ch === '.') return
+      const x = early.ox + (c + 0.5) * 6 * early.s
+      const y = early.oy + (r + 0.5) * 12 * early.s
+      expect(Math.hypot(x - hole.x, y - hole.y)).toBeLessThan(110)
+    }))
+  }
+  expect(new Set(flights.map(f => text(f.frames[35]!))).size).toBe(5)
 })
 
 test('on a film strip the next frame is always near', () => {

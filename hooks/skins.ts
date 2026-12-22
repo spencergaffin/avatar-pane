@@ -45,6 +45,13 @@ export type SkinMode = {
   dance?: { clips: [number, number, number]; round: number }
   /** A loop that is as good begun anywhere in it, and begins somewhere else each time. */
   anywhere?: boolean
+  /** A storm: `calm` frames, which can go round and round, and then a `burst` out of them and back, which comes now and then (see dance.ts). */
+  storm?: { calm: number; burst: number }
+  /**
+   * A loop that comes to nothing: by `frame`, all of it has gone into a hole `at` a place (as shares of its width and height).
+   * It is seen through to there before the avatar goes back to "idle", which then comes out of that hole.
+   */
+  gone?: { frame: number; at: [number, number] }
   ink?: string
   ink2?: string
 }

@@ -48,3 +48,22 @@ export function dance(d: Dance, seed: number, backwards = 0, twists = 6): Play {
   const loop = Array.from({ length: twists }, () => twist(d, turns())).flat()
   return { intro, loop }
 }
+
+/**
+ * A storm: its calm, over and over, and now and then a burst, sooner the first time than after that, and never
+ * the same number of rounds apart as the time before.
+ */
+export function storm({ calm, burst }: { calm: number; burst: number }, seed: number, bursts = 3): Play {
+  const random = chance(seed)
+  const loop: number[] = []
+  let last = 0
+  for (let n = 0; n < bursts; n++) {
+    let rounds = 0
+    do rounds = n ? 2 + Math.floor(random() * 4) : 1 + Math.floor(random() * 2)
+    while (rounds === last)
+    last = rounds
+    for (let k = 0; k < rounds; k++) for (let f = 0; f < calm; f++) loop.push(f)
+    for (let f = 0; f < burst; f++) loop.push(calm + f)
+  }
+  return { intro: [], loop }
+}
