@@ -86,7 +86,7 @@ async function showMood($: EngineInterface, mode: Mode, tool: string | null = nu
 
 // ---- the tour: every state of one avatar after another, to watch ----
 
-const TOUR = ['donut', 'flock', 'monkey', 'flock', 'donut']
+const TOUR = ['black-hole', 'flock', 'donut', 'flock', 'black-hole']
 const STOP_MS = 8000 // a stop: the flight there takes about the first four seconds of it
 const NEXT_MS = 3000 // besides the time to work it out, how long before a flight takes off it has to be asked for
 const ENDS_MS = 5000 // and about so much longer for a state that comes to an end of its own

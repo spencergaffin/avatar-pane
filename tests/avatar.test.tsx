@@ -167,7 +167,8 @@ test('/avatar tour plays every state of each avatar in turn, then lets go; anoth
   expect(seen).toEqual([...each, ...each])
   expect(await caption()).toBe('Idle')
 
-  await avatar('tour')
+  // by itself: the usual route, less what isn't there (here the donut)
+  expect((await avatar('tour')).text).toContain('Tour: black-hole > flock > flock > black-hole, every')
   await pass(12000)
   expect(await caption()).toBe('Thinking')
   await avatar('show writing')
