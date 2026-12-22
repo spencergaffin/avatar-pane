@@ -257,13 +257,6 @@ function* transport(ax: Float64Array, ay: Float64Array, bx: Float64Array, by: Fl
 }
 
 /**
- * How a drawing moves, at each of these birds, in CSS pixels a frame: where
- * transport carries the birds into the drawing `frames` frames later, smoothed
- * over the flock (a grid a few characters wide, weighted by the birds in it) so
- * it is the motion of the shape, not of single characters. A negative `frames`
- * reads the motion from a drawing that came before. Yields as transport does.
- */
-/**
  * Moves each bird from where the transport left it, near b's characters, onto a place of its
  * own among `slots` (one a bird, several to a character): the nearest free one, the birds
  * nearest a character's middle choosing first. Landed, the flock then draws b exactly, with
@@ -312,6 +305,13 @@ function* settleOnto(xs: Float64Array, ys: Float64Array, slots: { x: Float64Arra
   }
 }
 
+/**
+ * How a drawing moves, at each of these birds, in CSS pixels a frame: where
+ * transport carries the birds into the drawing `frames` frames later, smoothed
+ * over the flock (a grid a few characters wide, weighted by the birds in it) so
+ * it is the motion of the shape, not of single characters. A negative `frames`
+ * reads the motion from a drawing that came before. Yields as transport does.
+ */
 function* motionOf(x: Float64Array, y: Float64Array, other: Placed, frames: number, box: Box) {
   const n = x.length
   const co = cells(other)

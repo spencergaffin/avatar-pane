@@ -3,7 +3,9 @@
 // own frame rate: no round trip to the session per frame, which matters in a
 // cloud session, where every round trip crosses the network.
 
-export const SVG_LIMIT = 130_000 // an Svg's source is capped at 131,072 characters
+/** The most characters an Svg's source may have. */
+const CAP = 131_072
+export const SVG_LIMIT = 130_000 // with room to spare for what is changed in a finished drawing
 
 export type SvgLook = {
   background: string
@@ -215,7 +217,7 @@ export function carryOver(into: string, from: string, frames: string[], ms: numb
   }
   for (let k = frames.length; k >= 1; k--) {
     const svg = build(k)
-    if (svg.length <= 131_072) return svg
+    if (svg.length <= CAP) return svg
   }
   return null
 }
@@ -245,18 +247,28 @@ function flightFrame(p: FlightFrame, dy: number): string {
   return `<g transform="matrix(${fx(p.s, 8)} 0 0 ${fx(p.s, 8)} ${fx(x, 3)} ${fx(p.oy + dy, 3)})">${rows}</g>`
 }
 
+/** How long, in ms, a change's first drawing takes to fade in over what is showing. */
+export const COME_IN = 250
+/** At a hand-over both drawings play the same frames for twice this long, in ms: the one on top waits this long, then fades out in as long. */
+export const HAND = 100
+
 /**
- * A run of frames, each shown for its own time, as self-playing SVGs: one
- * drawing, or as many as it takes to keep each under the cap, cut where their
- * sizes even out. Each plays once and holds its last frame. A drawing starts
- * `startMs` into the run, and runs on `overlap` ms past where the next one
- * starts, so that while the next one loads (and its clock runs ahead of its
- * first paint) the one under it is still showing the same frames: the drawings
- * hand over without a pause or a skip. Drawn in the box's own CSS pixels, on the
- * background color from the first paint, with the loops' glow (`blur`: from the
- * first drawing's to the last's).
+ * A run of frames, each shown for its own time, as self-playing SVGs, first to
+ * last: one drawing, or as many as it takes to keep each under the cap, cut
+ * where their sizes even out.
+ *
+ * They go up together, one over another with the first on top, over the loop
+ * they lead to (see underFlight). The app starts the clocks of drawings it
+ * loads together on the same frame, so the run is timed by those clocks alone,
+ * however long the drawings take to get there. Each is see-through around what it
+ * draws, and shows and hides itself: the first fades in over what was showing; the
+ * others come in unseen under it, and start to play when it is their turn; and
+ * each, a moment into the next one's turn, fades out from over it while both
+ * play the same frames. The last gives way like that to the loop, `until` ms
+ * into the run. Drawn in the box's own CSS pixels, with the loops' glow
+ * (`blur`: from the first drawing's to the last's).
  */
-export function stripSvgs(items: { frame: FlightFrame; ms: number }[], overlap: number, look: { background: string; ink: string; glow: number; blur: [number, number] }, box: { width: number; height: number }, limit = SVG_LIMIT): { startMs: number; svg: string }[] {
+export function stripSvgs(items: { frame: FlightFrame; ms: number }[], until: number, look: { background: string; ink: string; glow: number; blur: [number, number] }, box: { width: number; height: number }, limit = SVG_LIMIT): string[] {
   const W = box.width
   const H = box.height
   const starts: number[] = []
@@ -265,49 +277,71 @@ export function stripSvgs(items: { frame: FlightFrame; ms: number }[], overlap: 
     starts.push(t)
     t += it.ms
   }
-  const sizes = items.map(it => flightFrame(it.frame, 0).length + 40)
-  const build = (from: number, to: number, blur: number) => {
+  /** The last frame that starts before a moment of the run. */
+  const before = (ms: number) => {
+    let i = 0
+    while (i < items.length - 1 && starts[i + 1]! < ms - 0.5) i++
+    return i
+  }
+  const build = (from: number, next: number, blur: number) => {
+    const end = next + 2 * HAND
+    const to = Math.max(from, before(end))
     const span = starts[to]! - starts[from]!
     let keys = ''
     for (let i = from; i <= to; i++) keys += `${span ? (((starts[i]! - starts[from]!) / span) * 100).toFixed(4) : 0}%{transform:translateY(-${(i - from) * H}px)}`
-    const roll = to > from ? `#s{animation:r ${span.toFixed(1)}ms step-end forwards}@keyframes r{${keys}}` : ''
+    const roll = to > from ? `#s{animation:r ${span.toFixed(1)}ms step-end ${starts[from]!.toFixed(1)}ms both}@keyframes r{${keys}}` : ''
+    const at = (ms: number) => `${fx((ms / end) * 100, 3)}%`
+    const comes = from ? `0%,${at(COME_IN + HAND)}{opacity:0}${at(COME_IN + 2 * HAND)}` : `0%{opacity:0}${at(COME_IN)}`
+    const show = `#v{animation:v ${end.toFixed(1)}ms linear both}@keyframes v{${comes},${at(next + HAND)}{opacity:1}to{opacity:0}}`
     const glow = look.glow > 0
       ? `<filter id="g" x="-10%" y="-10%" width="120%" height="120%" color-interpolation-filters="sRGB"><feGaussianBlur in="SourceGraphic" stdDeviation="${blur.toFixed(1)}" result="b"/><feComponentTransfer in="b" result="c"><feFuncA type="linear" slope="${(look.glow * 4).toFixed(2)}"/></feComponentTransfer><feMerge><feMergeNode in="c"/><feMergeNode in="SourceGraphic"/></feMerge></filter>`
       : ''
     let strip = ''
     for (let i = from; i <= to; i++) strip += flightFrame(items[i]!.frame, (i - from) * H)
     return (
-      `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="100%" height="100%" preserveAspectRatio="xMidYMid meet" style="display:block;overflow:hidden;background:${look.background}">` +
-      `<style>text{font:10px ui-monospace,Menlo,Consolas,"DejaVu Sans Mono",monospace;font-size-adjust:ch-width .6;white-space:pre;text-anchor:middle;fill:${look.ink}}${roll}</style>` +
+      `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="100%" height="100%" preserveAspectRatio="xMidYMid meet" style="display:block;overflow:hidden">` +
+      `<style>text{font:10px ui-monospace,Menlo,Consolas,"DejaVu Sans Mono",monospace;font-size-adjust:ch-width .6;white-space:pre;text-anchor:middle;fill:${look.ink}}${roll}${show}</style>` +
       `<defs><clipPath id="c"><rect width="${W}" height="${H}"/></clipPath>${glow}</defs>` +
-      `<g${glow ? ' filter="url(#g)"' : ''}><g clip-path="url(#c)"><g id="s">${strip}</g></g></g>` +
+      // the background is part of what shows and hides, and wide enough to fill the box around the drawing too
+      `<g id="v"><rect x="${-W}" y="${-H}" width="${W * 3}" height="${H * 3}" fill="${look.background}"/>` +
+      `<g${glow ? ' filter="url(#g)"' : ''}><g clip-path="url(#c)"><g id="s">${strip}</g></g></g></g>` +
       `</svg>`
     )
   }
-  /** The last item a drawing that hands over at item `next` plays to: `overlap` ms on. */
-  const through = (next: number) => {
-    let i = next
-    while (i < items.length - 1 && starts[i + 1]! <= starts[next]! + overlap) i++
-    return i
-  }
+  // frames past the last hand-over are never seen
+  const sizes = items.slice(0, before(until + 2 * HAND) + 1).map(it => flightFrame(it.frame, 0).length + 40)
   const total = sizes.reduce((a, b) => a + b, 0)
-  for (let n = 1; n <= items.length; n++) {
+  for (let n = 1; n <= sizes.length; n++) {
     // cut where the running size passes each n-th of the whole
     const cuts = [0]
     let run = 0
-    for (let i = 0; i < items.length - 1 && cuts.length < n; i++) {
+    for (let i = 0; i < sizes.length - 1 && cuts.length < n; i++) {
       run += sizes[i]!
       if (run >= (total * cuts.length) / n && i > cuts[cuts.length - 1]!) cuts.push(i)
     }
     const parts = cuts.map((from, p) => {
-      const to = p + 1 < cuts.length ? through(cuts[p + 1]!) : items.length - 1
       const share = cuts.length > 1 ? p / (cuts.length - 1) : 0
-      return { startMs: starts[from]!, svg: build(from, to, look.blur[0] + (look.blur[1] - look.blur[0]) * share) }
+      return build(from, p + 1 < cuts.length ? starts[cuts[p + 1]!]! : until, look.blur[0] + (look.blur[1] - look.blur[0]) * share)
     })
-    if (parts.every(p => p.svg.length <= limit)) return parts
+    if (parts.every(svg => svg.length <= limit)) return parts
   }
   return []
 }
 
-/** A loop's SVG that comes in at once, for when what is under it already shows its first frame. */
+/** A loop's drawing, started `ms` into the loop. */
+export const startedAt = (svg: string, ms: number) =>
+  svg.replace(/(#s\{animation:r [\d.]+s (?:steps\(\d+\)|step-end)) infinite\}/, `$1 -${(ms / 1000).toFixed(4)}s infinite}`)
+
+/**
+ * A loop's drawing as it goes up under a flight into it (see stripSvgs), `ms` into the
+ * loop as its clock starts, to be in step with the flight as it lands. See-through until
+ * it has come in, which it does under the flight's first drawing: faintly at first, while
+ * that one is still coming in over it.
+ */
+export const underFlight = (svg: string, ms: number) =>
+  startedAt(svg, ms)
+    .replace(/(<svg [^>]*?);background:[^;"]+"/, '$1"')
+    .replace(/#f\{animation:f [^}]*\}@keyframes f\{from\{opacity:0\}to\{opacity:1\}\}/, `#f{animation:f ${COME_IN + 2 * HAND}ms linear both}@keyframes f{0%{opacity:0}50%{opacity:.07}to{opacity:1}}`)
+
+/** A loop's drawing that comes in at once, on its background from the first paint. */
 export const withoutFade = (svg: string) => svg.replace(/#f\{animation:f [^}]*\}/, '')

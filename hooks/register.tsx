@@ -2,7 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, RenderChildren } from 'claude-code'
 
 import type { Layer, Mode, Mood, Stage, Tune } from '../types'
-import { bestSvg, carryOver, stripSvgs, withoutFade } from './svg'
+import { bestSvg, carryOver, startedAt, stripSvgs, underFlight, withoutFade } from './svg'
 import type { SvgLook } from './svg'
 import { DENSITY, GROUND, figure, flight, placeLoop } from './murmur'
 import type { Placed } from './murmur'
@@ -21,11 +21,12 @@ const view = atom({ plugin: 'avatar-pane', key: 'view' } as const, 'avatar')
 const tune = atom({ plugin: 'avatar-pane', key: 'tune' } as const, { skin: '', mode: 'done', status: '', busy: false }, { shape: 'tune-1' })
 const rev = atom({ plugin: 'avatar-pane', key: 'rev' } as const, 0)
 const width = atom({ plugin: 'avatar-pane', key: 'width' } as const, 560)
-const stage = atom({ plugin: 'avatar-pane', key: 'stage' } as const, { next: 1, layers: [] }, { shape: 'stage-2' })
+const stage = atom({ plugin: 'avatar-pane', key: 'stage' } as const, { next: 1, layers: [] }, { shape: 'stage-3' })
 
 type Options = { skin?: string; speed?: number }
 
 const FADE_MS = 300 // cross-fade between states
+const DONE_MS = 4000 // how long "done" shows
 const GLOW = 0.25 // glow strength, as Charlight's own default
 // Every skin draws in the same box, so a tall shape and a wide one come out the same size:
 // 560 x 462 at the default width, the monkey's own shape.
@@ -53,6 +54,11 @@ async function setMood($: EngineInterface, mode: Mode, tool: string | null = nul
   await showMood($, mode, tool)
 }
 
+/** Back to "idle" in a while, unless something changes first. */
+function restSoon($: EngineInterface) {
+  doneTimer = $.clock.after(DONE_MS, () => void setMood($, 'idle'))
+}
+
 /** The words `/avatar show` takes for each state: its own name, or what the pane calls it. */
 const SHOW_NAMES: Record<string, Mode> = { idle: 'idle', thinking: 'thinking', talking: 'talking', writing: 'talking', tool: 'tool', running: 'tool', bash: 'tool', done: 'done' }
 
@@ -77,37 +83,40 @@ async function showMood($: EngineInterface, mode: Mode, tool: string | null = nu
  *
  * Each flight is worked out here, a step at a time so Claude's own work goes on between
  * steps, from the pose the pane will be showing when it sets off (the time it takes to
- * work out is learned and allowed for), and sent as one or more self-playing drawings
- * laid over what is showing: the first starts with what is on screen (LEAD_MS of it),
- * each plays once and holds its last frame, the next drawing goes on top as it ends (each
- * runs LEAD_MS into the next), and at the end the new state's loop goes on top, on the
- * frame the flight landed on, which the last drawing has run LEAD_MS into. Every drawing is
- * opaque in the skin's background color from its first paint, so the background never
- * changes. Layers are never remounted or reordered: a drawing goes on top, and nothing is
- * taken away while a flight is in the air (up to 8 layers are kept, enough for flights flown
- * back to back); once a loop has been up DROP_MS, everything under it goes at once (see
- * addLayer).
+ * work out is learned and allowed for). Then the whole change goes up at once: the flight, in
+ * as many drawings as its size takes, and under them the loop it lands in. The trip to the
+ * app takes 0.2 to 0.9 s, never the same twice, so nothing is timed by when it is sent:
+ * drawings that arrive together start their clocks together, and from there each one
+ * comes in, plays and hides itself by its own clock (see stripSvgs), the last uncovering the
+ * loop, already in step, at touchdown. The trip can only shift the takeoff, and there the
+ * flight fades in over the old loop while both still play that same loop.
+ *
+ * The app loads a drawing again, from its first frame, if anything about it changes, so
+ * nothing does while it is up: its key, its place, its drawing, its size, what it says of
+ * itself. Drawings go on top; what they have covered, or what is through, is taken away
+ * later, when it no longer shows (takeAway).
  *
  * A flight in the air is never cut short: a change that comes meanwhile is flown to next,
- * setting off as the flock lands (see pump), so the avatar may run a little behind but its
- * motion never breaks. Where no
- * flight can be drawn (the terminal, or no frames), the new loop cross-fades in over the
- * old one inside its own drawing (crossFade).
+ * setting off once the flock has landed (see pump), so the avatar may run a little behind but
+ * its motion never breaks. Where no flight can be drawn (anywhere but the desktop app, or
+ * with no frames), the new loop cross-fades in over the old one inside its own drawing (crossFade).
  */
 const FLIGHT_S = 2.6
 const FLIGHT_FPS = 30
+// A flight that reaches the app faster than the one before it did would cut into its landing:
+// the loop in between plays at least this long.
+const REST_MS = 300
+// What a change covers goes this long after it was sent (it is covered in COME_IN, once there);
+// a flight's own drawings go this long after they are through.
+const COVERED_MS = 2000
 const DROP_MS = 1000
-// A new drawing's clock starts a little before its first paint: each drawing starts with this
-// long of what is already on screen and ends with this long of what comes next, so a drawing
-// that is late to paint comes in over the very frames it shows, with no pause and no skip.
-const LEAD_MS = 300
 
 type Flight = {
   id: number
   frames: Placed[]
   ms: number
-  /** The drawings, each sent `startMs` after the first. */
-  parts: { startMs: number; svg: string }[]
+  /** Its drawings, first to last. */
+  parts: string[]
   to: { skin: string; mode: Mode; start: number }
 }
 
@@ -120,14 +129,9 @@ type Showing =
 const flights = new Map<number, Flight>()
 let nextFlight = 1
 let showing: Showing | null = null
-let job = 0
 /** The state the pane is heading for: the latest change. Flights go to it one after another (see pump). */
 let wanted: { skin: string; mode: Mode } | null = null
 let pumping = false
-/** The drawings of the flight in the air still to go up, and the loop it lands in. */
-let landing: { when: number; cancel: () => void }[] = []
-/** When the drawings of the flight in the air are due to go up: nothing is taken away near then. */
-let planned: number[] = []
 /**
  * How long a flight takes to work out, in ms, learned as they are: a flight sets off this long
  * after its change. It starts high: one worked out late starts that much further into its run
@@ -138,8 +142,8 @@ let planned: number[] = []
 const estimate = { state: 2000, avatar: 2000 }
 /** How long a worked-out flight takes to draw into SVG, in ms, learned the same way. */
 let drawTook = 300
-/** Whether the pane has been drawn on a surface that plays SVGs (flights are drawn only there). */
-let playsSvg = false
+/** Whether the pane has been drawn on a surface that plays flights (see the pane's drawing). */
+let flies = false
 
 async function advance($: EngineInterface, before: { skin: string; mode: Mode }) {
   const skin = await currentSkin($)
@@ -147,17 +151,16 @@ async function advance($: EngineInterface, before: { skin: string; mode: Mode })
   const now = await $.clock.now()
   // Until a first change the pane shows layer 0, the state before it: keep that as a layer.
   await update($, stage, s => (s.layers.length ? s : { ...s, layers: [{ id: 0, ...before, start: 0, at: layer0At ?? now }] }))
-  ++job
   wanted = { skin, mode }
-  if (!playsSvg) return crossFade($, skin, mode)
+  if (!flies) return crossFade($, skin, mode)
   if (!pumping) $.clock.after(0, () => pump($))
 }
 
 /**
  * Flies to the state wanted, one flight after another. A flight in the air is never cut
- * short: the next is worked out while it flies and sets off as it lands, toward the latest
- * change (any passed by in between are skipped), so the avatar may run a little behind,
- * but its motion never breaks. Only a change of avatar overtakes one being worked out.
+ * short: the next is worked out while it flies and sets off once it has landed, toward the
+ * latest change (any passed by in between are skipped), so the avatar may run a little
+ * behind, but its motion never breaks. Only a change of avatar overtakes one being worked out.
  */
 async function pump($: EngineInterface) {
   if (pumping) return
@@ -167,7 +170,7 @@ async function pump($: EngineInterface) {
     for (let n = 0; n < 50; n++) {
       const end = destination(showing ?? (await shownByStage($)))
       const want = (seen = wanted)
-      if (!want || !playsSvg || (end.skin === want.skin && end.mode === want.mode)) return
+      if (!want || !flies || (end.skin === want.skin && end.mode === want.mode)) return
       try {
         await fly($, want.skin, want.mode)
       } catch {
@@ -199,9 +202,8 @@ async function fly($: EngineInterface, skin: string, mode: Mode) {
   if (!art || !fromArt) throw new Error('no frames to fly between')
   const kind = was.skin !== skin ? 'avatar' : 'state'
   // it sets off once worked out, and never before the flight in the air has landed
-  const air = base.kind === 'flight' ? base.at + (base.flight.frames.length - 1) * base.flight.ms : 0
-  const at = Math.max(started + estimate[kind] + LEAD_MS, air)
-  const sendAt = at - LEAD_MS
+  const landed = base.kind === 'flight' ? base.at + (base.flight.frames.length - 1) * base.flight.ms : 0
+  const at = Math.max(started + estimate[kind], landed + REST_MS)
   const pose = await poseAt($, base, at, box)
   if (!pose) throw new Error('no pose to fly from')
   const place = placer(art, box)
@@ -225,29 +227,26 @@ async function fly($: EngineInterface, skin: string, mode: Mode) {
   }
   const frames = step.value
   const ms = 1000 / FLIGHT_FPS
-  const end = at + (frames.length - 1) * ms
+  // on the ground at either end, where the flight is the loops themselves
+  const ground = Math.round(GROUND * (frames.length - 1)) * ms
   const worked = await $.clock.now()
-  // The first drawing goes up at sendAt, or once it can be drawn if that is later. Then it starts
-  // that much further into the run, never replaying what has shown: up to the liftoff the run is
-  // the old loop, what is on screen anyway. A flight that could only come in once the flock is
-  // in the air is worked out again, from where the avatar is by then (the estimate has learned
-  // to allow longer).
-  const upAt = Math.max(sendAt, worked + drawTook)
-  const late = upAt > at + Math.round(GROUND * (frames.length - 1)) * ms
-  // the run of frames: what is on screen as the first drawing comes in, the flight, and the
-  // new loop from the frame it lands on, for as long as its own drawing may take to come in
-  const items = late
-    ? []
-    : trimRun(
-        [
-          ...(await segment($, base, sendAt, at, box)),
-          ...frames.slice(0, -1).map(frame => ({ frame, ms })),
-          ...(await segment($, { kind: 'loop', skin, mode, start, at: end }, end, end + LEAD_MS, box)),
-        ],
-        upAt - sendAt,
-      )
+  // It goes up as it sets off, or once it can be drawn if that is later. Then it starts that
+  // much further into its run, never replaying what has shown: up to the liftoff the run is the
+  // old loop, what is on screen anyway. A flight that could only come in once the flock is in
+  // the air is worked out again, from where the avatar is by then (the estimate has learned to
+  // allow longer).
+  const upAt = Math.max(at, worked + drawTook)
+  const late = upAt - at > ground
   const look = lookOf(all[skin]!, mode)
-  const parts = late ? [] : stripSvgs(items, LEAD_MS, { background: look.background, ink: look.ink, glow: look.glow, blur: [placer(fromArt, box).blur, place.blur] }, box)
+  const parts = late
+    ? []
+    : stripSvgs(
+        trimRun(frames.map(frame => ({ frame, ms })), upAt - at),
+        // the loop under the drawings takes over at touchdown: from there the flight is that loop
+        (frames.length - 1) * ms - ground - (upAt - at),
+        { background: look.background, ink: look.ink, glow: look.glow, blur: [placer(fromArt, box).blur, place.blur] },
+        box,
+      )
   const done = await $.clock.now()
   // learn how long this takes here: up at once, down slowly
   const took = (done - started) * 1.4 + 60
@@ -272,61 +271,38 @@ function trimRun<T extends { ms: number }>(items: T[], cut: number): T[] {
   return items.slice(-1)
 }
 
-/** Sends a worked-out flight: its first drawing now, the rest as each one before it ends, then the loop it lands in. */
-async function launch($: EngineInterface, f: Flight, sendAt: number, at: number, base: Showing) {
-  // the flight before this one (if still in the air) shows until this one comes in: drop
-  // only what it would put up from then on (its landing, and any drawing this one covers)
-  for (const timer of landing) if (timer.when >= sendAt) timer.cancel()
-  landing = landing.filter(timer => timer.when < sendAt)
+/**
+ * Sends a worked-out flight: the loop it lands in and, over it, its drawings, the first on top,
+ * all in one change of the pane, so that they start together. It set off at `at`, and goes up
+ * at `upAt` (later, if it was late).
+ */
+async function launch($: EngineInterface, f: Flight, upAt: number, at: number, base: Showing) {
   flights.set(f.id, f)
   // what showed before is wanted only for times before `at`, and only one step back
   showing = { kind: 'flight', flight: f, at, before: base.kind === 'flight' ? { ...base, before: undefined } : base }
-  const now = await $.clock.now()
-  const { skin, mode, start } = f.to
   const end = at + (f.frames.length - 1) * f.ms
-  planned = [...planned.filter(p => p < sendAt), ...f.parts.slice(1).map(p => sendAt + p.startMs), end]
-  await addLayer($, { skin, mode, start, at: sendAt, flight: { id: f.id, part: 0 } })
-  f.parts.forEach((p, part) => {
-    if (part === 0) return
-    const when = sendAt + p.startMs
-    const timer = $.clock.after(Math.max(0, when - now), () => void addLayer($, { skin, mode, start, at: when, flight: { id: f.id, part } }))
-    landing.push({ when, cancel: () => timer.cancel() })
-  })
-  const down = $.clock.after(Math.max(0, end - now), async () => {
-    if (showing?.kind === 'flight' && showing.flight === f) showing = { kind: 'loop', skin, mode, start, at: end }
-    await addLayer($, { skin, mode, start, at: end, cut: true })
-  })
-  landing.push({ when: end, cancel: () => down.cancel() })
-}
-
-/**
- * Puts a drawing on top. Taking a drawing away costs the app a moment's work, which can
- * hold up the drawing on screen, so it is done as seldom as possible: nothing is taken
- * away while a flight is in the air, and once a loop is up, everything under it goes at
- * once, after it has had time to load, and never just as another drawing is due to go up.
- */
-async function addLayer($: EngineInterface, layer: Omit<Layer, 'id'>) {
-  let id = 0
+  const own = { skin: f.to.skin, mode: f.to.mode, start: f.to.start, at: end }
+  const last = f.parts.length - 1
+  let loop = 0
   await update($, stage, s => {
-    id = s.next
-    // up to 8 at once: enough that flights flown one after another take nothing away in the air
-    return { next: s.next + 1, layers: [...s.layers.slice(-7), { ...layer, id }] }
+    loop = s.next
+    const flying = f.parts.map((_, k) => ({ ...own, id: loop + 1 + k, flight: { id: f.id, part: last - k } }))
+    return { next: loop + 1 + f.parts.length, layers: [...s.layers, { ...own, id: loop, lands: end - upAt }, ...flying] }
   })
-  if (!layer.flight) dropUnder($, id, DROP_MS)
+  $.clock.after(COVERED_MS, () => takeAway($, l => l.id < loop))
+  $.clock.after(end - upAt + DROP_MS, async () => {
+    // if another flight has gone up since, what it covers goes with it
+    if (showing?.kind !== 'flight' || showing.flight !== f) return
+    showing = { kind: 'loop', ...f.to, at: end }
+    await takeAway($, l => l.flight?.id === f.id)
+  })
 }
 
-function dropUnder($: EngineInterface, id: number, wait: number) {
-  $.clock.after(wait, async () => {
-    const now = await $.clock.now()
-    const due = planned.find(p => Math.abs(p - now) < 400)
-    if (due !== undefined) return dropUnder($, id, due + 500 - now)
-    await update($, stage, s => {
-      const i = s.layers.findIndex(l => l.id === id)
-      return i > 0 ? { ...s, layers: s.layers.slice(i) } : s
-    })
-    const kept = new Set((await read($, stage)).layers.map(l => l.flight?.id))
-    for (const k of flights.keys()) if (!kept.has(k) && !(showing?.kind === 'flight' && showing.flight.id === k)) flights.delete(k)
-  })
+/** Takes away drawings that no longer show: covered ones, or a flight's once it is through. */
+async function takeAway($: EngineInterface, done: (l: Layer) => boolean) {
+  await update($, stage, s => (s.layers.some(done) ? { ...s, layers: s.layers.filter(l => !done(l)) } : s))
+  const kept = new Set((await read($, stage)).layers.map(l => l.flight?.id))
+  for (const k of flights.keys()) if (!kept.has(k) && !(showing?.kind === 'flight' && showing.flight.id === k)) flights.delete(k)
 }
 
 /**
@@ -336,28 +312,29 @@ function dropUnder($: EngineInterface, id: number, wait: number) {
  */
 async function crossFade($: EngineInterface, skin: string, mode: Mode) {
   const now = await $.clock.now()
-  const s0: Stage = await read($, stage)
-  const under = s0.layers[s0.layers.length - 1]
-  if (!under || (under.skin === skin && under.mode === mode && !under.flight)) return
-  for (const timer of landing) timer.cancel()
-  landing = []
-  planned = []
+  const base = showing ?? (await shownByStage($))
+  const was = destination(base)
+  if (was.skin === skin && was.mode === mode) return
   const all = await allSkins($)
   const art = all[skin] ? await svgFor($, skin, all[skin]!, mode).catch(() => null) : null
   const w = await read($, width)
   const box = { width: w, height: Math.round(w * BOX) }
-  const base = showing ?? (await shownByStage($))
   const pose = art ? await poseAt($, base, now, box).catch(() => null) : null
   const start = art && pose ? closest(pose, art, placer(art, box)) : 0
   const carry = base.kind === 'loop' ? await poseOf($, base, now).catch(() => null) : null
   showing = { kind: 'loop', skin, mode, start, at: now }
-  await addLayer($, { skin, mode, start, at: now, ...(carry ? { carry } : {}) })
+  let id = 0
+  await update($, stage, s => {
+    id = s.next
+    return { next: id + 1, layers: [...s.layers.slice(-7), { id, skin, mode, start, at: now, ...(carry ? { carry } : {}) }] }
+  })
+  $.clock.after(DROP_MS, () => takeAway($, l => l.id < id))
 }
 
 /** What the layers on the stage show, when the flights behind them are not known (a reload). */
 async function shownByStage($: EngineInterface): Promise<Showing> {
   const s: Stage = await read($, stage)
-  const top = s.layers[s.layers.length - 1]
+  const top = s.layers.filter(l => !l.flight).pop()
   if (top) return { kind: 'loop', skin: top.skin, mode: top.mode, start: top.start, at: top.at }
   return { kind: 'loop', skin: await currentSkin($), mode: (await read($, mood)).mode, start: 0, at: layer0At ?? (await $.clock.now()) }
 }
@@ -379,38 +356,6 @@ async function poseAt($: EngineInterface, sh: Showing, t: number, box: { width: 
   return art ? placer(art, box)(art.frames[frameAt(sh, art, t)]!) : null
 }
 
-/** The frame on screen at time t, placed in the box, and when the next one comes. */
-async function frameUntil($: EngineInterface, sh: Showing, t: number, box: { width: number; height: number }): Promise<{ frame: Placed; until: number } | null> {
-  if (sh.kind === 'flight') {
-    const f = sh.flight
-    if (t < sh.at) {
-      const was = sh.before ? await frameUntil($, sh.before, t, box) : { frame: f.frames[0]!, until: sh.at }
-      return was && { frame: was.frame, until: Math.min(was.until, sh.at) }
-    }
-    const i = Math.floor((t - sh.at) / f.ms + 1e-6)
-    if (i < f.frames.length - 1) return { frame: f.frames[i]!, until: sh.at + (i + 1) * f.ms }
-    return frameUntil($, { kind: 'loop', ...f.to, at: sh.at + (f.frames.length - 1) * f.ms }, t, box)
-  }
-  const all = await allSkins($)
-  const art = all[sh.skin] ? await svgFor($, sh.skin, all[sh.skin]!, sh.mode) : null
-  if (!art) return null
-  const k = Math.floor(Math.max(0, t - sh.at) / art.ms + 1e-6)
-  return { frame: placer(art, box)(art.frames[frameAt(sh, art, t)]!), until: sh.at + (k + 1) * art.ms }
-}
-
-/** What a timeline shows from t0 to t1: each frame, and how long it shows. */
-async function segment($: EngineInterface, sh: Showing, t0: number, t1: number, box: { width: number; height: number }) {
-  const out: { frame: Placed; ms: number }[] = []
-  for (let t = t0; t < t1 - 0.5; ) {
-    const f = await frameUntil($, sh, t, box)
-    if (!f) throw new Error('no frame to show')
-    const until = Math.min(Math.max(f.until, t + 1), t1)
-    out.push({ frame: f.frame, ms: until - t })
-    t = until
-  }
-  return out
-}
-
 /** When layer 0 (the one drawn before any change) first went up; module-level, so a reload forgets it. */
 let layer0At: number | undefined
 
@@ -428,19 +373,21 @@ async function poseOf($: EngineInterface, l: { skin: string; mode: Mode; start: 
 }
 
 /**
- * A layer's SVG: a flight's drawing, or its loop, started on its own frame, and over a
- * carry, what the layer under it was showing when it came in, for it to fade in over
- * (see carryOver). A loop a flight landed in comes in at once: the flight under it is
- * already showing its first frame.
+ * A layer's SVG: a flight's drawing; the loop a flight lands in, coming in under that flight
+ * and in step with it; or a loop started on its own frame, over a carry, what the layer
+ * under it was showing when it came in, for it to fade in over (see carryOver).
  */
-async function layerSvg($: EngineInterface, l: Layer, art: Art, box: { width: number; height: number }): Promise<string> {
-  if (l.flight) {
-    const part = flights.get(l.flight.id)?.parts[l.flight.part]
-    // a flight forgotten in a reload: its loop, from where it was to land
-    return part ? part.svg : withoutFade(svgFrom(art, l.start))
+async function layerSvg($: EngineInterface, l: Layer, art: Art, box: { width: number; height: number }, seeThrough: boolean): Promise<string> {
+  // a flight forgotten in a reload draws nothing: the loop it was to land in is there under it
+  if (l.flight) return flights.get(l.flight.id)?.parts[l.flight.part] ?? NOTHING
+  if (l.lands !== undefined) {
+    if (!seeThrough) return withoutFade(svgFrom(art, l.start))
+    // so far into its loop as its clock starts that it is on its own frame as the flight ends
+    // (and 1 ms more, so that rounding never leaves it a frame behind)
+    const loop = art.count * art.ms
+    return underFlight(art.svg, (((l.start * art.ms - l.lands + 1) % loop) + loop) % loop)
   }
   const own = svgFrom(art, l.start)
-  if (l.cut) return withoutFade(own)
   if (!l.carry) return own
   const all = await allSkins($)
   const fs = all[l.carry.skin]
@@ -451,6 +398,9 @@ async function layerSvg($: EngineInterface, l: Layer, art: Art, box: { width: nu
   const frames = Array.from({ length: k }, (_, i) => from.frames[(l.carry!.frame + i) % from.count]!)
   return carryOver(own, from.svg, frames, from.ms, box) ?? own
 }
+
+/** A drawing of nothing. */
+const NOTHING = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1" width="100%" height="100%"/>'
 
 const placers = new WeakMap<Art, { key: string; place: ReturnType<typeof placeLoop> }>()
 
@@ -527,12 +477,8 @@ function sheet(color: string) {
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1" width="100%" height="100%" preserveAspectRatio="none"><rect width="1" height="1" fill="${color}"/></svg>`
 }
 
-/** The SVG for a layer, its loop started on the layer's own frame. */
-function svgFrom(art: Art, start: number) {
-  if (!start) return art.svg
-  const delay = ((start * art.ms + art.ms / 2) / 1000).toFixed(4)
-  return art.svg.replace(/(#s\{animation:r [\d.]+s (?:steps\(\d+\)|step-end)) infinite\}/, `$1 -${delay}s infinite}`)
-}
+/** A loop's SVG, started in the middle of one of its frames. */
+const svgFrom = (art: Art, start: number) => (start ? startedAt(art.svg, start * art.ms + art.ms / 2) : art.svg)
 
 // ---- skins: hand-drawn ones, plus baked ones found in ascii/<name>/skin.json ----
 
@@ -782,9 +728,9 @@ const NEW_SKIN_TEMPLATE = (shape: string): SkinSettings => ({
   defaults: { ramp: 'donut', light: -25, lightY: 30, zoom: 1, ink: '#bdf7c8', ink2: '#2c6a43' },
   modes: {
     idle: { motion: 'float', loop: 4, fps: 20, color: '#bdf7c8', label: 'Idle' },
-    thinking: { motion: 'swing', loop: 3.5, fps: 24, color: '#c9b3ff', label: 'Thinking' },
-    talking: { motion: 'pulse', loop: 3, fps: 25, color: '#9eecc8', label: 'Writing' },
-    tool: { motion: 'spin', loop: 3, fps: 28, color: '#ffc48a', label: 'Running' },
+    thinking: { motion: 'swing', loop: 3.6, fps: 30, color: '#c9b3ff', label: 'Thinking' },
+    talking: { motion: 'pulse', loop: 3, fps: 30, color: '#9eecc8', label: 'Writing' },
+    tool: { motion: 'spin', loop: 3, fps: 30, color: '#ffc48a', label: 'Running' },
     done: { motion: 'bounce', loop: 2.5, fps: 30, color: '#b5ef9a', label: 'Done' },
   },
 })
@@ -807,6 +753,13 @@ export const register: Register = (on, options) => {
     if (typeof saved === 'string') await update($, skinName, () => saved)
     const w = Number(await $.store.get(STORE_WIDTH))
     if (w >= 240 && w <= 1600) await update($, width, () => w)
+    // A flight that a reload of the mod cut short is over: the loop it was to land in stays.
+    await update($, stage, s => {
+      const loop = s.layers.filter(l => !l.flight).pop()
+      return loop && s.layers.length > 1 ? { ...s, layers: [loop] } : s
+    })
+    // It also forgot what was to end the state it was in: "done", or one held to watch it.
+    if ((await read($, mood)).mode !== 'idle') restSoon($)
     void $.ui.open({ id: PANE, title: TITLE, columns: 80 })
 
     return next(e)
@@ -877,14 +830,19 @@ export const register: Register = (on, options) => {
     return stream.result
   })
 
-  // A tool runs: show it, then go back to "thinking" while the model reads the result.
+  // A tool runs: show it, then go back to "thinking" while the model reads the result. When
+  // several run at once, that is when the last of them ends.
+  const running: string[] = []
   on('tool.call', async ($, e, next) => {
-    await setMood($, 'tool', e.tool)
+    running.push(e.tool)
     try {
+      await setMood($, 'tool', e.tool)
       return await next(e)
     } finally {
+      running.splice(running.indexOf(e.tool), 1)
       // what Claude is doing, not what the pane shows (a preview may be holding it)
-      if (live.mode === 'tool' && live.tool === e.tool) await setMood($, 'thinking')
+      const still = running.at(-1)
+      if (live.mode === 'tool') await (still ? setMood($, 'tool', still) : setMood($, 'thinking'))
     }
   }).catch(($, e, next) => next(e)) // never get in the way of a tool call
 
@@ -892,10 +850,7 @@ export const register: Register = (on, options) => {
     const done = await next(e)
     if (e.agentId === undefined) {
       await setMood($, 'done')
-      const timer = $.clock.after(4000, () => {
-        void setMood($, 'idle')
-      })
-      doneTimer = timer
+      restSoon($)
     }
 
     return done
@@ -927,7 +882,7 @@ export const register: Register = (on, options) => {
         if (art) {
           return (
             <Box flexDirection="column" alignItems="center" gap={1}>
-              <Svg source={art.svg} alt={`Avatar: ${caption}`} width={px} height={Math.round(px * BOX)} isInteractive />
+              <Svg source={art.svg} alt={`Avatar: ${look.label}`} width={px} height={Math.round(px * BOX)} isInteractive />
               {label}
             </Box>
           )
@@ -956,12 +911,16 @@ export const register: Register = (on, options) => {
       const caption = m.mode === 'tool' && m.tool ? `${skin.modes[m.mode].label} ${m.tool}` : skin.modes[m.mode].label
       const busy = m.mode === 'thinking' || m.mode === 'talking' || m.mode === 'tool'
       if (remote && 'Svg' in elements) {
-        // Every layer keeps its key and its place, so a layer is never remounted: only the
-        // new drawing loads, on top. Under them all, a plain sheet of the
+        // Every layer keeps its key, its place and all it is drawn with, so the app never loads
+        // one again: only a new drawing loads, on top. Under them all, a plain sheet of the
         // background color sets the size and is never replaced, so the box is that color
         // at every moment, even while a layer is loading.
         const { Svg } = elements
-        playsSvg = true
+        // A flight's drawings lie one over another and take turns, so they need to be drawn
+        // see-through, as the desktop app draws them (seen in it). Whether VS Code and the phone apps
+        // do is not known: there only the loops are drawn, each on its own background.
+        const seeThrough = e.surface === 'desktop'
+        if (seeThrough) flies = true
         const st: Stage = await read($, stage)
         let layers: Layer[] = st.layers
         // before the first change, layer 0: the state as it is
@@ -969,11 +928,15 @@ export const register: Register = (on, options) => {
           layer0At ??= await $.clock.now()
           layers = [{ id: 0, skin: name, mode: m.mode, start: 0, at: layer0At }]
         }
+        if (!seeThrough) layers = layers.filter(l => !l.flight)
         const drawn = await Promise.all(
           layers.map(async l => {
             const ls: Skin = all[l.skin] ?? skin
             const art = await svgFor($, l.skin, ls, l.mode).catch(() => null)
-            return { l, art, svg: art ? await layerSvg($, l, art, { width: w, height: Math.round(w * BOX) }) : '' }
+            // The app loads a drawing again, from its first frame, when anything about it changes,
+            // its `alt` included: so it says what this layer shows, never the caption of the moment.
+            const alt = `Avatar: ${ls.modes[l.mode].label}`
+            return { l, art, alt, svg: art ? await layerSvg($, l, art, { width: w, height: Math.round(w * BOX) }, seeThrough) : '' }
           }),
         )
         if (drawn.every(d => d.art)) {
@@ -984,9 +947,9 @@ export const register: Register = (on, options) => {
                 <Box key="sheet">
                   <Svg source={sheet(skin.background)} alt="Avatar background" width={w} height={Math.round(w * BOX)} />
                 </Box>
-                {drawn.map(({ l, svg }) => (
+                {drawn.map(({ l, svg, alt }) => (
                   <Box key={`layer-${l.id}`} position="absolute" top={0} left={0}>
-                    <Svg source={svg} alt={`Avatar: ${caption}`} width={w} height={Math.round(w * BOX)} isInteractive />
+                    <Svg source={svg} alt={alt} width={w} height={Math.round(w * BOX)} isInteractive />
                   </Box>
                 ))}
               </Box>
