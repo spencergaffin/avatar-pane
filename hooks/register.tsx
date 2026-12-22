@@ -212,6 +212,8 @@ let flies = false
 let flown = Math.floor(Math.random() * 12)
 /** Which birth out of a hole is next (see `birth` in murmur.ts). */
 let born = Math.floor(Math.random() * 1e6)
+/** Which take of a state was on last (see `takes` in skins.ts). */
+const taken = new Map<string, number>()
 
 function changeOf(when: When, to: Loop, stays: Drawing[], flight: Flight | null, flying: Drawing[] = []): Change {
   let fetch = () => {}
@@ -257,8 +259,13 @@ async function restOf($: EngineInterface, skin: string, mode: Mode, when: When, 
   const s = all[skin]
   if (!s) return null
   const look = lookOf(s, mode)
-  const film = await filmOf($, skin, s, mode)
+  // of a state there are several of, never the one that was last on
+  const { takes = 1 } = s.modes[mode]
+  const last = taken.get(`${skin}/${mode}`)
+  const take = last === undefined ? Math.floor(Math.random() * takes) : (last + 1 + Math.floor(Math.random() * (takes - 1))) % takes
+  const film = await filmOf($, skin, s, mode, take)
   if (!film) return null
+  taken.set(`${skin}/${mode}`, take)
   // Out of running something or of writing into the dance: the first two twists go the other way.
   const seed = Math.floor(Math.random() * 1e6)
   const play = film.dance ? dance(film.dance, seed, from === 'tool' || from === 'talking' ? 2 : 0) : film.storm ? storm(film.storm, seed) : { intro: [], loop: film.order }
@@ -404,7 +411,7 @@ async function fly($: EngineInterface, want: { skin: string; mode: Mode }) {
   to.begin = f.lands
   const stays = loopDrawings(to.film.frames, to.play, to.film.ms, to.look, { begin: f.lands, on: 60 })
   await $.clock.sleep(0)
-  const flying = f.shifts ? shiftDrawings(f.frames, f.ms, to.look, f.length) : flightDrawings(f.frames, f.ms, to.look, (was.to.film.bloom + to.film.bloom) / 2, f.length)
+  const flying = f.shifts ? shiftDrawings(f.frames, f.ms, to.look, f.length) : flightDrawings(f.frames, f.ms, to.look, (was.to.film.bloom + to.film.bloom) / 2, f.length, f.still)
   if (!stays.length || !flying.length) throw new Error('too large to draw')
   const ready = await $.clock.now()
   work = Math.round(Math.max(work * 0.8, ((ready - started) / (births && home ? LONGER : 1)) * 1.2 + 20))
@@ -727,15 +734,16 @@ type Film = { frames: string[]; near: Mode[]; order: number[]; ms: number; dance
 const reels = new Map<string, Promise<Film | null>>()
 
 /** A state's loop at the size its skin is drawn at there (a loop may take several drawings, so it need not be the size that fits one). */
-function filmOf($: EngineInterface, name: string, skin: Skin, mode: Mode): Promise<Film | null> {
-  const key = `${name}/${mode}`
+function filmOf($: EngineInterface, name: string, skin: Skin, mode: Mode, take = 0): Promise<Film | null> {
+  const key = `${name}/${mode}/${take}`
   let film = reels.get(key)
   if (!film) {
     film = (async () => {
       const look = skin.modes[mode]
       const sizes = await allSizes($, mode, look)
       // `draw` may be a size that is only for here, too long for one drawing
-      const long = skin.draw && look.stream ? await readFrames($, `${$.plugin.root}/${look.stream.dir}/${mode}-${skin.draw}.txt`) : null
+      const path = skin.draw && look.stream ? `${$.plugin.root}/${look.stream.dir}/${mode}-${skin.draw}` : null
+      const long = path && ((take ? await readFrames($, `${path}-${take + 1}.txt`) : null) ?? (await readFrames($, `${path}.txt`)))
       if (long) sizes.push({ width: -1, frames: long })
       const drawn = long ? -1 : await skinWidth($, name, skin)
       const best = sizes.find(s => s.width === drawn) ?? sizes.filter(s => s.width <= drawn).sort((a, b) => b.width - a.width)[0] ?? sizes[0]

@@ -74,18 +74,10 @@ const STATES = {
   },
   // the vortex, which then swallows itself (see `swallow`)
   done: {
-    label: 'Done', seconds: 8.8, vortex: true, swallow: true, seed: 9, specks: 44,
+    // `takes`: so many of it, each folding from another side, so that what is left the longest is somewhere else each time
+    label: 'Done', seconds: 8.8, vortex: true, seed: 9, specks: 44, takes: 4,
     view: u => ({ long: 226 + 4 * Math.sin(TAU * u), broad: 186 - 4 * Math.sin(TAU * u), lean: 20 + 4 * Math.sin(TAU * u + 1) }),
     look: () => ({ gain: 1.12 }),
-  },
-  // thinking as it was from 0.15.0 to 0.15.7, kept for later: `node tools/bake-black-hole.mjs swirl` bakes it, and no state shows it
-  swirl: {
-    label: 'Swirl', seconds: 20 / 3, anywhere: true, vortex: true, seed: 9, specks: 120,
-    // the storm comes in surges, one in a loop: faster and brighter, then easing off
-    turn: u => u - (0.35 * Math.sin(TAU * u)) / TAU,
-    // half its length and breadth in CSS pixels, and how far it leans, in degrees; it wobbles like a top
-    view: u => ({ long: 226 + 4 * Math.sin(TAU * u), broad: 186 - 4 * Math.sin(TAU * u), lean: 20 + 4 * Math.sin(TAU * u + 1) }),
-    look: u => ({ gain: 1.25 - 0.18 * Math.cos(TAU * u - 0.5) }),
   },
 }
 
@@ -264,22 +256,29 @@ function swallow(seconds) {
   }
 }
 
+/** Which of idle's stars its dust and its hole never hide: `(c, r)` of a cell. The others are left out here, so that none has to go as idle comes back. */
+function inSight(cols, rows) {
+  const { idle } = STATES, sub = 4, seen = new Uint8Array(cols * rows).fill(1)
+  for (let i = 0; i < 16; i++) rays({ cols, rows, sub, bottom: idle.bottom, dotted: true }, idle.view(i / 16)).forEach((s, k) => { if (s.hit || s.fell || s.b <= 3.2) seen[Math.floor(k / sub / sub)] = 0 })
+  return (c, r) => seen[r * cols + c] === 1
+}
+
 /**
  * The vortex: a broad ring seen from above, leaning, with a clear hole, made of streaks that wind
  * inward, faster the nearer, until the hole has them. Each follows one spiral, over and over.
  */
-function vortex(state, cols, rows, seconds, still = null) {
-  const R = rng(state.seed), N = Math.round(seconds * FPS), sub = 3, n = sub * sub, IN = 0.36, OUT = 1.1, WIND = 0.2, P = 1.3, MR = 44, trips = Math.max(1, Math.round(seconds / 3.4))
+function vortex(state, cols, rows, seconds, still = null, take = 0) {
+  const R = rng(state.seed), N = Math.round(seconds * FPS), sub = 3, n = sub * sub, IN = 0.36, OUT = 1.1, WIND = 0.2, P = 1.3, MR = 44, side = (take / state.takes) * TAU
   const streak = (i, big) => ({ t: (i * 0.618) % 1, a: R() * TAU, l: big ? 0.7 + 0.5 * R() : 0.7 + 1.1 * R(), h: big ? 0.06 + 0.03 * R() : 0.022 + 0.012 * R(), w: big ? 1.5 : 0.7 + R(), out: OUT - 0.2 * R() ** 2 })
   const all = [...Array.from({ length: 210 }, (_, i) => streak(i, false)), ...Array.from({ length: 24 }, (_, i) => streak(i, true))]
-  const loose = Array.from({ length: state.specks }, (_, i) => ({ t: (i * 0.618) % 1, a: R() * TAU, from: 1.25 + 0.55 * R(), w: 1.6 + 1.7 * R() })), behind = stars(45, STATES.idle.dust.seed) // the same ones as idle's
-  const end = state.swallow ? swallow(seconds) : null
+  const loose = Array.from({ length: state.specks }, (_, i) => ({ t: (i * 0.618) % 1, a: R() * TAU, from: 1.25 + 0.55 * R(), w: 1.6 + 1.7 * R() })), behind = stars(45, STATES.idle.dust.seed), shows = inSight(cols, rows) // the same ones as idle's
+  const end = swallow(seconds)
   return (still === null ? Array.from({ length: N }, (_, f) => f) : [still]).map(f => {
-    const u = f / N, gone = end?.(u), way = gone ? gone.way : trips * state.turn(u), size = gone?.size ?? 1, fold = gone?.fold ?? 0, view = state.view(u), long = Math.max(1, view.long * size), broad = Math.max(1, view.broad * size), lean = view.lean, gain = state.look(u).gain, cl = Math.cos(rad(lean)), sl = Math.sin(rad(lean))
+    const u = f / N, { way, size, fold, none } = end(u), view = state.view(u), long = Math.max(1, view.long * size), broad = Math.max(1, view.broad * size), lean = view.lean, gain = state.look(u).gain, cl = Math.cos(rad(lean)), sl = Math.sin(rad(lean))
     // where its middle is: as it closes, it goes to where idle's hole is
     const off = Math.max(1 - size, fold ** 2), midX = (HOLE[0] - 0.5) * 560 * off, midY = (HOLE[1] - 0.5) * 462 * off
     // as it folds: how much of the ring, from the rim in, is over by now at an angle (here sooner, there later, like petals), and how wide the hole still is
-    const petals = 0.46 * Math.min(1, fold * 4) * (1 - fold) ** 1.2, folded = a => Math.max(0, Math.min(1, fold + petals * (0.75 * Math.cos(a - 5 * way) + 0.3 * Math.cos(2 * a - 7 * way + 1)))), IN1 = IN * (1 - fold ** 2.2), RIM = 1
+    const petals = 0.46 * Math.min(1, fold * 4) * (1 - fold) ** 1.2, folded = a => Math.max(0, Math.min(1, fold + petals * (0.75 * Math.cos(a - side - 5 * way) + 0.3 * Math.cos(2 * (a - side) - 7 * way + 1)))), IN1 = IN * (1 - fold ** 2.2), RIM = 1
     const M = new Float32Array(MR * NP), whole = new Float32Array(MR)
     for (const s of all) {
       const t = (s.t + way) % 1, r = (s.out ** P - t * (s.out ** P - IN ** P)) ** (1 / P), at = s.a + Math.log(s.out / r) / WIND, fade = Math.min(1, t * 5)
@@ -296,8 +295,8 @@ function vortex(state, cols, rows, seconds, still = null) {
     for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) for (let q = 0; q < n; q++) {
       const x = ((c + ((q % sub) + 0.5) / sub) / cols) * 560 - 280 - midX, y = ((r + (Math.floor(q / sub) + 0.5) / sub) / rows) * 462 - 231 - midY, X = (x * cl + y * sl) / long, Y = (y * cl - x * sl) / broad, d = Math.hypot(X, Y)
       const a = Math.atan2(Y, X), over = fold ? folded(a) : 0, edge = fold ? IN1 + (1 - over) * (RIM - IN) : OUT + 0.08
-      if (q === 4 && (gone?.none || d > (fold ? Math.min(1.06, edge + 0.04) : 1.06))) clear[r * cols + c] = 1
-      if (gone?.none || d < IN1 || d > (over ? edge : OUT + 0.08)) continue
+      if (q === 4 && (none || d > (fold ? Math.min(1.06, edge + 0.04) : 1.06))) clear[r * cols + c] = 1
+      if (none || d < IN1 || d > (over ? edge : OUT + 0.08)) continue
       // the dust at a place of the ring as it lies flat, from the hole to the rim; as it folds, its arms wind up tighter
       const dustAt = p => { const w = ((((a + 2.6 * fold * (OUT - p)) / TAU) % 1) + 1) * NP, i = Math.floor(w), fw = w - i, z = Math.max(0, Math.min(MR - 1.001, ((p - IN) / (OUT + 0.1 - IN)) * MR - 0.5)), j = Math.floor(z), fz = z - j; return (M[j * NP + (i % NP)] * (1 - fw) + M[j * NP + ((i + 1) % NP)] * fw) * (1 - fz) + (M[(j + 1) * NP + (i % NP)] * (1 - fw) + M[(j + 1) * NP + ((i + 1) % NP)] * fw) * fz }
       // brightest from the upper right round to the lower right, bright again at the upper left, dim at the lower left
@@ -314,9 +313,9 @@ function vortex(state, cols, rows, seconds, still = null) {
       g[r * cols + c] += (lit * soft(d, IN1, IN1 + 0.05) * v) / n
     }
     const place = (d, a, w) => { const X = d * Math.cos(a) * long, Y = d * Math.sin(a) * broad; sky.put(((X * cl - Y * sl + 280 + midX) / 560) * cols, ((X * sl + Y * cl + 231 + midY) / 462) * rows, w) }
-    const pulled = (1 - soft(fold, 0.35, 0.9)) * (gone?.none ? 0 : size)
+    const pulled = (1 - soft(fold, 0.35, 0.9)) * (none ? 0 : size)
     for (const s of loose) { const t = (s.t + way) % 1, d = s.from + (0.96 - s.from) * t ** 1.3; place(d * (1 - 0.6 * fold), s.a + 1.6 * t ** 1.4, pulled * s.w * Math.min(1, t * 6) * (0.75 + 0.6 * t)) }
-    behind(sky.put, cols, rows)
+    behind((x, y, w) => { if (shows(Math.floor(x), Math.floor(y))) sky.put(x, y, w) }, cols, rows)
     return Array.from({ length: rows }, (_, r) => {
       let l = ''
       for (let c = 0; c < cols; c++) { const i = r * cols + c, v = Math.max(12 * (1 - Math.exp(-g[i] * gain * 2)), clear[i] ? Math.min(3, sky.g[i]) : 0); l += RAMP[v < 0.6 ? 0 : Math.min(12, Math.round(v))] }
@@ -435,7 +434,7 @@ const made = (state, ...rest) => (state.vortex ? vortex : hole)(state, ...rest)
 /** Bash for a loop of 4 seconds: one heave, and specks in lines, each four loops on its way. */
 const BRIEF = { ...STATES.tool, drift: 4, turn: HEAVE.turn, dust: { ...STATES.tool.dust, inner: 3, outer: 2 }, look: u => ({ ...STATES.tool.look(0), ring: 0.45 + 0.6 * HEAVE.at(u, 0.25) }) }
 /** All of a state's frames; where a whole loop has to fit in one drawing, a short one. */
-const film = (state, cols, rows, small) => (small && state === STATES.tool ? hole(BRIEF, cols, rows, 4) : state.storm ? (small ? hole(burst, cols, rows, 4, null, [state]) : stormy(state, cols, rows)) : made(state, cols, rows, small ? (state.vortex && !state.swallow ? 3.4 : 4) : state.seconds))
+const film = (state, cols, rows, small) => (small && state === STATES.tool ? hole(BRIEF, cols, rows, 4) : state.storm ? (small ? hole(burst, cols, rows, 4, null, [state]) : stormy(state, cols, rows)) : made(state, cols, rows, small ? 4 : state.seconds))
 const WRITING = { label: 'Writing', seconds: 24, seed: 34, pace: 1.1, open: 0.9 }
 const LABELS = { idle: 'Idle', thinking: 'Thinking', talking: 'Writing', tool: 'Running', done: 'Done' }
 const flying = (cols, rows, seconds, birds) => { const m = murmuration({ ...WRITING, seconds, birds, fps: FPS, cols, rows }); return Array.from({ length: m.N }, (_, f) => m.frame(f)) }
@@ -451,12 +450,14 @@ for (const name of names) {
   // where a whole loop has to fit in one drawing: smaller and shorter
   const small = bake(name, 48, 20, true)
   writeFileSync(join(dir, `${name}-48.txt`), full(small, 48, 20).join('\f'))
+  // the other takes, for where one is picked each time: only where a loop may take several drawings
+  for (let take = 1; take < (STATES[name]?.takes ?? 1); take++) writeFileSync(join(dir, `${name}-${COLS}-${take + 1}.txt`), full(vortex(STATES[name], COLS, ROWS, STATES[name].seconds, null, take), COLS, ROWS).join('\f'))
   console.log(`${name}: ${long.length} frames, ${Math.round(long.reduce((n, f) => n + f.replace(/ /g, '').length, 0) / long.length)} characters each; small ${Math.round(small.join('').length / 1000)}K`)
 }
 const modes = Object.fromEntries(Object.entries(LABELS).map(([name, label]) => [name, {
   color: '#bdf7c8', label, ramp: RAMP.trim(), msPerFrame: 1000 / FPS, ...(STATES[name]?.storm ? { storm: { calm: CALM_S * FPS, burst: BURST * FPS } } : {}),
-  ...(STATES[name]?.swallow ? { gone: { frame: Math.ceil(GONE * STATES[name].seconds * FPS), at: HOLE, opens: Math.round(OPENS * STATES[name].seconds * FPS) } } : {}),
-  ...(STATES[name]?.storm || STATES[name]?.swallow ? {} : { anywhere: true }),
+  ...(STATES[name]?.vortex ? { ...(STATES[name].takes > 1 ? { takes: STATES[name].takes } : {}), gone: { frame: Math.ceil(GONE * STATES[name].seconds * FPS), at: HOLE, opens: Math.round(OPENS * STATES[name].seconds * FPS) } } : {}),
+  ...(STATES[name]?.storm || STATES[name]?.vortex ? {} : { anywhere: true }),
   ...(name === 'idle' ? { near: ['thinking'] } : name === 'thinking' ? { near: ['idle'] } : {}), // one hole, seen from the same place
   frames: name === 'talking' ? [murmuration({ ...WRITING, fps: FPS, cols: 62, rows: 26 }).frame(60)] : made(STATES[name], 72, 30, 4, 0),
   stream: { dir: 'ascii/black-hole', sizes: [['48', 48]], count: 4 * FPS },

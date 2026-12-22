@@ -573,8 +573,8 @@ function blur(src: Float32Array, cols: number, rows: number, sx: number, sy: num
  * frame held still anywhere from one loop to the next.
  *
  * Out of a hole that all has gone into (`hole` in Placed), the birds are not there to begin with: they
- * come out of it one after another, the way `born` has it, and what stands still in both drawings (the specks far
- * behind) stays where it is.
+ * come out of it one after another, the way `born` has it. What is still to be seen then, the stars far behind, is no part of
+ * the flock: they stay where they are (see `standing`), and any that what it lands on has nothing in place of goes out on the way.
  */
 export function* flight(a: Placed, b: Placed, count: number, style: FlightStyle, box: Box, playing?: (k: number) => Placed, leaving?: (k: number) => Placed, born: Birth = birth(0)): Generator<void, Placed[], void> {
   const T = count - 1
@@ -584,12 +584,15 @@ export function* flight(a: Placed, b: Placed, count: number, style: FlightStyle,
   const from = up ? leaving!(up) : a
   const into = down ? playing!(down) : b
   const hole = from.hole
-  const same = !!hole && from.s === into.s && Math.abs(from.ox - into.ox) + Math.abs(from.oy - into.oy) < 0.01
-  // what stands still in both, for as long as nothing passes over it
-  const stay = (r: number, c: number) => same && from.lines[r]?.[c] !== undefined && from.lines[r]![c] !== ' ' && from.lines[r]![c] === into.lines[r]?.[c]
-  const but = (p: Placed): Placed => (same ? { ...p, lines: p.lines.map((l, r) => [...l].map((ch, c) => (stay(r, c) ? ' ' : ch)).join('')) } : p)
-  const ca = cells(hole ? but(from) : from)
-  const cb = cells(hole ? but(into) : into)
+  // the stars, if both drawings lie on the same cells: where, how bright, and when they go out, if they do (when the flock first covers them, or by then)
+  const stars: { r: number; c: number; shade: number; out: number }[] = []
+  if (hole && alike(from, into)) {
+    from.lines.forEach((line, r) => {
+      for (let c = 0; c < line.length; c++) if (line[c] !== ' ') stars.push({ r, c, shade: shadeOf(line[c]!), out: (into.lines[r]?.[c] ?? ' ') !== ' ' ? Infinity : 0.35 + 0.5 * rand(r, c, 6, style.seed) })
+    })
+  }
+  const ca = cells(stars.length ? { ...from, lines: [] } : from)
+  const cb = cells(stars.length ? { ...into, lines: into.lines.map((l, r) => [...l].map((ch, c) => (ch === from.lines[r]?.[c] ? ' ' : ch)).join('')) } : into)
   if ((!ca.n && !hole) || !cb.n || count < 3) return [a, b]
   const n = Math.min(IDX - 1, Math.max(ca.n, cb.n) * style.birds)
   const fa = hole ? unborn(ca, n, hole, style.seed) : flock(ca, n)
@@ -806,14 +809,10 @@ export function* flight(a: Placed, b: Placed, count: number, style: FlightStyle,
     // as tall as wide, so half as many rows as columns), a point on the ground
     const sigma = style.blot * body
     if (sigma > 0.05) acc = blur(acc, cols, rows, sigma, sigma / 2)
-    if (same) {
-      from.lines.forEach((line, r) => {
-        for (let c = 0; c < line.length; c++) {
-          if (!stay(r, c)) continue
-          const q = (r - r0) * cols + (c - c0)
-          acc[q] = Math.max(acc[q]!, shadeOf(line[c]!))
-        }
-      })
+    for (const star of stars) {
+      const q = (star.r - r0) * cols + (star.c - c0)
+      if (star.out < Infinity && (acc[q]! > star.shade || air > star.out)) star.out = -1
+      if (star.out > 0) acc[q] = Math.max(acc[q]!, star.shade)
     }
     const lines: string[] = []
     const codes = new Uint16Array(cols)
@@ -851,6 +850,8 @@ export type Flight = {
   at: End
   /** It is a shift: nothing is in the air. */
   shifts?: boolean
+  /** What stands still behind it from beginning to end: so it can be drawn once, as the loops have it. */
+  still?: Placed
 }
 
 const COUNT = 79 // 2.6 s
@@ -878,11 +879,18 @@ export function* murmuration(from: End, to: End, id: number, box: Box, births = 
   // the middle of a frame's time, so that a frame that ends or begins just then is no question
   const leaving = (k: number) => from(k * MS + MS / 4)
   const playing = (k: number) => to((down - k) * MS + MS / 4)
+  const still = standing(leaving(OUT), playing(down))
   const frames = yield* flight(leaving(0), playing(0), count, figure(id), box, playing, leaving, birth(births))
   for (let k = 1; k <= MORE; k++) frames.push(playing(-k))
   const lands = (T - down) * MS
   const length = (T + MORE - 1) * MS
-  return { frames, ms: MS, length, lands, at: ms => (ms < length ? frames[Math.max(0, Math.floor(ms / MS + 1e-6))]! : to(ms - lands)) }
+  return { frames, ms: MS, length, lands, at: ms => (ms < length ? frames[Math.max(0, Math.floor(ms / MS + 1e-6))]! : to(ms - lands)), ...(still ? { still } : {}) }
+}
+
+/** Of a frame in which all has gone into a hole, what is left (the stars) and has something in its place in the frame landed on, too: a star again, or what hides it. */
+function standing(from: Placed, into: Placed): Placed | null {
+  if (!from.hole || !alike(from, into)) return null
+  return { ...from, lines: from.lines.map((l, r) => [...l].map((ch, c) => ((into.lines[r]?.[c] ?? ' ') === ' ' ? ' ' : ch)).join('').trimEnd()) }
 }
 
 /** Whether two frames lie on the very same character cells. */

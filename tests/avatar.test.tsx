@@ -38,14 +38,18 @@ const LONG = CLOUD(60, 300)
 const FLOCK = { ...SKIN, draw: 64, modes: Object.fromEntries(Object.entries(SKIN.modes).map(([m, look]) => [m, { ...look, anywhere: true, stream: { dir: 'ascii/flock', sizes: [['48', 48]], count: 20 } }])) }
 
 // The black hole's done: 300 frames, begun on the 250th as it opens, and all gone 130 frames later
-const HOLE = { ...FLOCK, modes: { ...FLOCK.modes, done: { ...FLOCK.modes.done, anywhere: false, gone: { frame: 80, at: [0.5, 0.5], opens: 250 } } } }
+const HOLE = { ...FLOCK, modes: { ...FLOCK.modes, done: { ...FLOCK.modes.done, anywhere: false, takes: 3, gone: { frame: 80, at: [0.5, 0.5], opens: 250 } } } }
+
+/** Which files were read, in order. */
+const reads: string[] = []
 
 function disk(on: Parameters<Parameters<typeof test>[1]>[1], files: Record<string, string>) {
   on('fs.list', () => ({ value: ['monkey', 'flock', 'black-hole'].map(name => ({ name, kind: 'dir' as const, size: 0, mtimeMs: 0, isLink: false })) }))
   on('fs.read', (_, e) => {
     const path = String(e.path)
+    reads.push(path)
     if (path.endsWith('/ascii/monkey/skin.json')) return { value: JSON.stringify(SKIN) }
-    if (/\/ascii\/(flock|black-hole)\//.test(path)) return { value: path.endsWith('skin.json') ? JSON.stringify(path.includes('black-hole') ? HOLE : FLOCK) : (path.endsWith('-64.txt') ? LONG : CLOUD(40, 20)).join('\f') }
+    if (/\/ascii\/(flock|black-hole)\//.test(path)) return { value: path.endsWith('skin.json') ? JSON.stringify(path.includes('black-hole') ? HOLE : FLOCK) : (/-64(-\d)?\.txt$/.test(path) ? LONG : CLOUD(40, 20)).join('\f') }
     if (path.endsWith('.txt')) return { value: FRAMES.join('\f') }
     const name = Object.keys(files).find(f => path.endsWith(f))
     if (name) return { value: files[name]! }
@@ -475,6 +479,12 @@ test('a state that comes to an end of its own is seen through to it once, then "
   const took = idle!.t - done!.t
   expect(took).toBeGreaterThan(5000)
   expect(took).toBeLessThan(900 + 2300 + 130 * 33.4 + 500)
+  // the next time it is another take of it
+  const takes = () => new Set(reads.filter(path => /\/done-64(-\d)?\.txt$/.test(path))).size
+  const had = takes()
+  await avatar('show done')
+  await pass(4000)
+  expect(takes()).toBe(had + 1)
   await ui.unmount()
 })
 
@@ -631,6 +641,31 @@ test('out of the hole: a flock is born at one point, never the same way twice ru
   expect(Math.abs(long.length - flights[0]!.length - ((LONG_FLIGHT - 79) * 1000) / 30)).toBeLessThan(1)
   expect(Math.abs(long.length - long.lands - (flights[0]!.length - flights[0]!.lands))).toBeLessThan(1)
   expect(text(long.frames[long.frames.length - 1]!)).toBe(text(place(full)))
+})
+
+test('out of the hole: the stars stay where they are, drawn once, and one that is not to stay goes out for good', { timeoutMs: 20000 }, () => {
+  const box = { width: 560, height: 462 }
+  const s = 1.25
+  const place = (text: string): Placed => ({ lines: text.split('\n'), s, ox: (560 - 60 * 6 * s) / 2, oy: (462 - 26 * 12 * s) / 2 })
+  const grid = (put: [number, number, string][]) => Array.from({ length: 26 }, (_, r) => Array.from({ length: 60 }, (_, c) => put.find(([y, x]) => y === r && x === c)?.[2] ?? ' ').join('')).join('\n')
+  const disc = Array.from({ length: 10 }, (_, r) => Array.from({ length: 40 }, (_, c): [number, number, string] => [r + 8, c + 10, '#'])).flat()
+  // one that is seen in both, one with a speck passing over it as the flock lands, one that is hidden then, and one that is not there
+  const stays: [number, number, string][] = [[2, 5, '.'], [3, 50, ',']]
+  const empty = { ...place(grid([...stays, [12, 20, '.'], [22, 30, ',']])), hole: { x: 280, y: 231 } }
+  const full = place(grid([[2, 5, '.'], [3, 50, ':'], ...disc]))
+  const from: End = () => empty
+  const to: End = () => full
+  const f = finish(murmuration(from, to, 3, box, 1, LONG_FLIGHT))
+  const shade = (p: Placed, r: number, c: number) => shadeOf(p.lines[r + Math.round((empty.oy - p.oy) / (12 * s))]?.[c + Math.round((empty.ox - p.ox) / (6 * s))] ?? ' ')
+  for (const p of f.frames) for (const [r, c, ch] of stays) expect(shade(p, r, c)).toBeGreaterThan(shadeOf(ch) - 1)
+  expect(f.still!.lines.map((l, r) => [...l].flatMap((ch, c) => (ch === ' ' ? [] : [`${r},${c},${ch}`]))).flat()).toEqual(['2,5,.', '3,50,,', '12,20,.'])
+  expect(shade(f.frames[f.frames.length - 1]!, 22, 30)).toBe(0)
+  const look = { background: '#04110b', ink: '#bdf7c8', glow: 0 } as Parameters<typeof flightDrawings>[2]
+  // each of them once in a drawing, at a place of its own, and not in its frames
+  for (const drawing of flightDrawings(f.frames, f.ms, look, 4, f.length, f.still)) {
+    const still = drawing(0).match(/<g class="H">((?:<text[^>]*>[^<]*<\/text>)+)<\/g><g id="i">/)![1]!
+    expect([...still.matchAll(/<text x="[-\d.]+" y="[\d.]+">([^<]*)</g)].map(m => m[1])).toEqual(['.', ',', '.'])
+  }
 })
 
 test('a drawing covers what is under it only once its letters are in', () => {

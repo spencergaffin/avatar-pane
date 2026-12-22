@@ -53,6 +53,8 @@ export type SkinMode = {
    * `opens`: the frame it begins on, as it opens out of the hole again.
    */
   gone?: { frame: number; at: [number, number]; opens?: number }
+  /** There are so many of it, all alike but for how they go, in `<mode>-<draw>-2.txt` and on: each time it is another one. */
+  takes?: number
   /** States whose picture is much the same as this one's: from here to there it only shifts (see `shift` in murmur.ts), and nothing flies. */
   near?: Mode[]
   ink?: string

@@ -90,6 +90,9 @@ function textLine(l: string, c2: number, y: number): string {
   return `<text y="${y}">${' '.repeat(left)}${esc(l.slice(s, e))}${' '.repeat(right)}</text>`
 }
 
+/** A line of what stands still, each group of characters placed by itself: however wide the letters really are, it lies the same wherever it is drawn. */
+const scattered = (l: string, c2: number, y: number) => [...l.matchAll(/\S+(?: {1,2}\S+)*/g)].map(m => `<text x="${((2 * m.index! + m[0].length - c2) * CHAR_W) / 2}" y="${y}">${esc(m[0])}</text>`).join('')
+
 /**
  * Charlight's glow: a wide, faint bloom under crisp characters. `over` is the area it works on, in
  * the units of what it is put on: the whole box unless told otherwise. (By itself it is as large as
@@ -447,7 +450,17 @@ function partsOf(f: Film, play: Play, ms: number, look: SvgLook, when: Plan, lim
  * A flight as drawings that share a clock: its frames, each already placed in the box, played once
  * from the takeoff, over whatever is under it, and out of sight at `end`. `bloom`: how wide its glow is, in pixels.
  */
-export function flightDrawings(frames: Placed[], ms: number, look: SvgLook, bloom: number, end: number, limit = SVG_LIMIT): Drawing[] {
+export function flightDrawings(frames: Placed[], ms: number, look: SvgLook, bloom: number, end: number, still?: Placed, limit = SVG_LIMIT): Drawing[] {
+  if (still) {
+    // on the cells of the loops it goes between, and drawn as they are: so what stands still is the very same in all three, to the pixel
+    const { s: size, ox, oy } = still
+    const cols = Math.round((FRAME.width - 2 * ox) / (CHAR_W * size)), rows = Math.round((FRAME.height - 2 * oy) / (LINE_H * size))
+    const texts = frames.map(p => {
+      const dc = Math.round((p.ox - ox) / (CHAR_W * size)), dr = Math.round((p.oy - oy) / (LINE_H * size))
+      return Array.from({ length: rows }, (_, r) => Array.from({ length: cols }, (_, c) => p.lines[r - dr]?.[c - dc] ?? ' ').join('')).join('\n')
+    })
+    return partsOf(film(texts, look, still.lines), { intro: frames.map((_, i) => i), loop: [frames.length - 1] }, ms, look, { begin: 0, on: 0, letters: LETTERS.takeoff, end }, limit)
+  }
   const strips = frames.map(({ s, ox, oy, lines }) => {
     const c2 = centerOf([lines.join('\n')])
     return `<g transform="matrix(${fx(s, 6)} 0 0 ${fx(s, 6)} ${fx(ox + (c2 * CHAR_W * s) / 2, 2)} ${fx(oy, 2)})">${lines.map((l, y) => textLine(l, c2, (y + 1) * LINE_H - 3)).join('')}</g>`
@@ -554,8 +567,8 @@ export function apartStill(frames: string[]): { moving: string[]; still: string 
   return { moving, still: still.map(row => row.join('').trimEnd()).join('\n') }
 }
 
-/** A loop's frames as SVG text, and how they lie in the box; worked out once. */
-function film(frames: string[], look: SvgLook): Film {
+/** A loop's frames as SVG text, and how they lie in the box; worked out once. `stands`: the lines of what stands still in them, where that is known. */
+function film(frames: string[], look: SvgLook, stands?: string[]): Film {
   const known = films.get(frames)
   if (known && known.glow === look.glow) return known.film
   const rows = frames.reduce((n, f) => Math.max(n, f.split('\n').length), 1)
@@ -568,11 +581,11 @@ function film(frames: string[], look: SvgLook): Film {
   const fit = Math.min(FRAME.width / w, FRAME.height / h)
   const tx = (FRAME.width - w * fit) / 2 - x0 * fit
   const ty = (FRAME.height - h * fit) / 2
-  const { moving, still } = apartStill(frames)
-  const written = (f: string) => f.split('\n').map((l, y) => textLine(l, c2, pad + (y + 1) * LINE_H - 3)).join('')
+  const { moving, still } = stands ? { moving: frames.map(f => f.split('\n').map((l, r) => (stands[r]?.trim() ? [...l].map((ch, c) => (ch === stands[r]![c] ? ' ' : ch)).join('') : l)).join('\n')), still: stands.join('\n') } : apartStill(frames)
+  const written = (f: string, line = textLine) => f.split('\n').map((l, y) => line(l, c2, pad + (y + 1) * LINE_H - 3)).join('')
   const made: Film = {
-    strips: moving.map(written),
-    still: written(still),
+    strips: moving.map(f => written(f)),
+    still: written(still, scattered),
     // a whole number of pixels apart, so each frame lands on the same pixel grid
     step: Math.ceil(h * fit - 1e-6) / fit,
     place: `matrix(${fx(fit, 8)} 0 0 ${fx(fit, 8)} ${fx(tx, 3)} ${fx(ty, 3)})`,
