@@ -1,6 +1,6 @@
 {
   "name": "avatar-pane",
-  "version": "0.12.0",
+  "version": "0.13.0",
   "description": "An animated avatar in a side pane that reacts when Claude is thinking, writing or running tools",
   "types": "./types/index.d.ts",
   "userConfig": {
@@ -15,7 +15,8 @@
         "blob",
         "monkey",
         "donut",
-        "flock"
+        "flock",
+        "black-hole"
       ],
       "default": "monkey"
     },

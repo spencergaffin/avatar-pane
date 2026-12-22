@@ -1,0 +1,194 @@
+/**
+ * Bakes the black hole (`/avatar black-hole`): node tools/bake-black-hole.mjs [state ...]
+ *
+ * It is the donut, flattened into a ring of dust around a black hole: a solid ring, lit from above
+ * as the donut is, and seen along the paths light really takes there (Schwarzschild's; lengths are
+ * in the hole's own radius). That is what lifts the ring's far side into an arch over the hole, and
+ * what draws the thin ring of light inside it. The side that comes toward you is the brighter one.
+ *
+ * The dust's markings are streaks, each going round a whole number of times in a loop, the nearer
+ * the faster, so no loop has a seam. Writing is a murmuration (see bake-flock.mjs).
+ */
+import { mkdirSync, writeFileSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
+import { murmuration } from './bake-flock.mjs'
+
+const dir = join(resolve(dirname(new URL(import.meta.url).pathname), '..'), 'ascii/black-hole')
+const FPS = 30, COLS = 72, ROWS = 30
+const RAMP = ' .,-~:;=!*#$@', TAU = Math.PI * 2, rad = d => (d * Math.PI) / 180
+const rng = s => () => { s = (s + 0x6d2b79f5) | 0; let t = Math.imul(s ^ (s >>> 15), 1 | s); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296 }
+const bump = (x, w) => Math.exp(-((x / w) ** 2))
+
+/**
+ * Each state, `u` going from 0 to 1 over its loop of `seconds`:
+ * view: how far above the dust the eye is (tilt) and how far it leans right (roll), in degrees; the
+ *   picture's width (span) and middle (cx, cy); the ring's radius R, half its breadth a and thickness b
+ * turn: how far round things have gone; dust: its streaks, and how many turns the inner and outer ones make
+ * look: the ring's light. beam: how much brighter the near-coming side is; mark: how deep the streaks
+ *   are; ring: the thin ring of light, wide: how wide; least: what is fainter is left out; wave: an extra glow at each place across the dust (-1 inner rim, 1 outer)
+ */
+const CALM = u => ({ tilt: 7 + 1.1 * Math.sin(TAU * u), roll: 8 + 3 * Math.sin(TAU * u + 0.9), span: 21.6, cx: -0.15 + 0.22 * Math.sin(TAU * u + 0.9), cy: -0.55, R: 6.1, a: 3.9, b: 0.3 })
+const STATES = {
+  idle: {
+    label: 'Idle', seconds: 16, anywhere: true, view: CALM, specks: 300,
+    dust: { seed: 4, n: 260, long: 1.3, inner: 3, outer: 1 },
+    look: () => ({ beam: 2.4, mark: 0.55, gain: 1.7, ring: 1.1, amb: 0.1, deep: 1.6, light: [0.55, 0.75, 0.35] }),
+  },
+  thinking: {
+    label: 'Thinking', seconds: 10, anywhere: true, specks: 260,
+    // the storm comes in surges, two in a loop: faster, brighter and thicker, then easing off
+    turn: u => u - (0.5 * Math.sin(2 * TAU * u)) / (2 * TAU),
+    view: u => ({ tilt: 9.5 + 1.2 * Math.sin(TAU * u), roll: 8 + 3 * Math.sin(TAU * u + 0.9), span: 21.9, cx: -0.15 + 0.2 * Math.sin(TAU * u + 0.9), cy: -0.55, R: 6.1, a: 3.85 - 0.1 * Math.cos(2 * TAU * u - 0.5), b: 0.4 - 0.1 * Math.cos(2 * TAU * u - 0.5) }),
+    dust: { seed: 9, n: 330, long: 1.2, inner: 4, outer: 2, arms: 0.8 },
+    look: u => ({ beam: 1.9, mark: 0.74, gain: 1.95 - 0.3 * Math.cos(2 * TAU * u - 0.6), ring: 1.1, amb: 0.1, deep: 1.5, light: [0.55, 0.75, 0.35] }),
+  },
+  tool: {
+    label: 'Running', seconds: 8, anywhere: true, bottom: true, specks: 0,
+    // it holds still and stares: only the dust grinds round, in slow heaves, and the ring glares with them
+    turn: u => u - (0.45 * Math.sin(3 * TAU * u)) / (3 * TAU),
+    view: () => ({ tilt: 5, roll: 0, span: 20.8, cx: 0, cy: -0.42, R: 6, a: 3.75, b: 0.2 }),
+    dust: { seed: 7, n: 150, long: 1.4, inner: 4, outer: 2, arms: 0.55 },
+    look: u => ({ beam: 0.8, mark: 0.85, gain: 1.25, least: 1.6, ring: 1.75 - 0.75 * Math.cos(3 * TAU * u - 0.7), amb: 0.25, deep: 1.25, light: [0.1, 0.9, 0.5], inner: 0.9 }),
+  },
+  done: {
+    label: 'Done', seconds: 9, view: CALM, specks: 300,
+    dust: { seed: 12, n: 260, long: 1.3, inner: 2, outer: 1 },
+    // the ring flares once, and its light runs out through the dust
+    look: u => {
+      const t = u * 9, flare = t < 1 ? Math.sin((Math.PI / 2) * t) ** 2 : Math.exp(-(t - 1) / 0.9), out = -1.2 + (t - 0.7) * 1.1
+      return { beam: 2.4, mark: 0.55, gain: 1.7, ring: 1.1 + 5 * flare, amb: 0.1, deep: 1.6, light: [0.55, 0.75, 0.35], wide: 0.17 + 0.16 * flare, wave: p => 1.5 * bump(p - out, 0.42) * Math.max(0, 1 - t / 4.2) }
+    },
+  },
+}
+
+/** Where every point of the picture looks: onto the ring, into the hole, or past it all. */
+function rays({ cols, rows, sub, bottom }, { tilt, roll, span, cx, cy, R, a, b }) {
+  const S = [], D = 42, ct = Math.cos(rad(tilt)), st = Math.sin(rad(tilt)), cr = Math.cos(rad(roll)), sr = Math.sin(rad(roll)), k = span / cols
+  const inside = (x, y, z) => { const q = Math.sqrt(x * x + z * z), e = q > R ? a : a * 0.8, p = (q - R) / e; return p * p + (y / b) ** 2 < 1 }
+  for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) for (let j = 0; j < sub; j++) for (let i = 0; i < sub; i++) {
+    const U = (c + (i + 0.5) / sub - cols / 2) * k - cx, V = -((r + (j + 0.5) / sub - rows / 2) * k * 2) - cy, u = U * cr - V * sr, v = U * sr + V * cr
+    let x = u, y = D * st + v * ct, z = D * ct - v * st, vx = 0, vy = -st, vz = -ct, under = y < 0, hit = null, fell = false
+    const h2 = (y * vz - z * vy) ** 2 + (z * vx - x * vz) ** 2 + (x * vy - y * vx) ** 2
+    for (let n = 0; n < 1500; n++) {
+      const r2 = x * x + y * y + z * z, Q = Math.sqrt(r2)
+      if (Q < 1.01) { fell = true; break }
+      if (Q > R + a + 1 && x * vx + y * vy + z * vz > 0) break
+      let dt = Q > 14 ? Math.max(0.4, (Q - 13) * 0.35) : Math.max(0.02, 0.07 * Q) * (Q < 4 ? 0.55 : 1)
+      if (Q < R + a + 2) dt = Math.min(dt, Math.max(0.05, Math.abs(y) * 0.4))
+      const g = (-1.5 * h2) / (r2 * r2 * Q) * dt
+      vx += x * g; vy += y * g; vz += z * g
+      const px = x, py = y, pz = z
+      x += vx * dt; y += vy * dt; z += vz * dt
+      if (Math.abs(y) < b && inside(x, y, z)) {
+        let lo = 0, hi = 1
+        for (let m = 0; m < 8; m++) { const t = (lo + hi) / 2; inside(px + (x - px) * t, py + (y - py) * t, pz + (z - pz) * t) ? (hi = t) : (lo = t) }
+        x = px + (x - px) * hi; y = py + (y - py) * hi; z = pz + (z - pz) * hi
+        const q = Math.sqrt(x * x + z * z), e = q > R ? a : a * 0.8, nr = (q - R) / (e * e), ny = y / (b * b), nl = Math.hypot(nr, ny)
+        const toward = ((vx * z - vz * x) / (q * Math.hypot(vx, vy, vz))) * Math.sqrt(0.5 / Math.max(1, q - 1))
+        hit = { a: Math.atan2(z, x), p: (q - R) / e, nx: ((nr / nl) * x) / q, ny: Math.abs(ny / nl), nz: ((nr / nl) * z) / q, g: 1 / (1 - toward) }
+        break
+      }
+      if (py > 0 !== y > 0 && Math.sqrt(x * x + z * z) > R) under = true // past the dust and below it: from there on, only its underside
+    }
+    S.push({ hit: (under || v < -1) && (!bottom || h2 < 9) ? null : hit, fell, under: under || (bottom && v < -1), b: Math.sqrt(h2) })
+  }
+  return S
+}
+
+const NR = 40, NP = 512
+/** The dust's streaks: how thick they lie at each place across the ring and round it, once things have gone `turned` round. */
+function dust({ seed, n, long, inner, outer, arms = 0 }) {
+  const R = rng(seed)
+  const streaks = Array.from({ length: n }, () => {
+    const p = R() * 2 - 1, arm = arms && R() < arms, across = (p + 1) / 2
+    // an arm turns as one, wound back toward its outer end; the rest goes the faster the nearer
+    return { p, a: arm ? (Math.floor(R() * 2) / 2) * TAU - p * 2.6 + (R() - 0.5) * 1.2 : R() * TAU, l: long * (0.4 + 1.2 * R()), w: 0.4 + R() * 1.1, k: arm ? Math.round((inner + outer) / 2) : Math.max(1, Math.min(inner, Math.floor(inner + (outer - inner) * across + R()))) }
+  })
+  return turned => {
+    const M = new Float32Array(NR * NP)
+    for (const s of streaks) {
+      const half = (s.l / TAU) * NP, c = ((s.a + TAU * s.k * turned) / TAU) * NP, y = Math.max(0, Math.min(NR - 1.001, ((s.p + 1) / 2) * NR - 0.5)), j = Math.floor(y), f = y - j
+      for (let i = Math.ceil(c - half); i <= c + half; i++) { const w = s.w * (1 - Math.abs(i - c) / half), at = ((i % NP) + NP) % NP; M[j * NP + at] += w * (1 - f); M[(j + 1) * NP + at] += w * f }
+    }
+    let mean = 0
+    for (const v of M) mean += v
+    mean /= M.length
+    return (p, a) => {
+      const q = Math.max(0, Math.min(NR - 1.001, ((p + 1) / 2) * NR - 0.5)), j = Math.floor(q), t = q - j, w = (a / TAU + 1) * NP, i = Math.floor(w), f = w - i, i0 = i % NP, i1 = (i + 1) % NP
+      return ((M[j * NP + i0] * (1 - f) + M[j * NP + i1] * f) * (1 - t) + (M[(j + 1) * NP + i0] * (1 - f) + M[(j + 1) * NP + i1] * f) * t) / mean
+    }
+  }
+}
+
+/** Loose specks around the dust, in pairs across from each other, so that half a turn brings them round; and a few that stand still far away. */
+function specks(n, seed) {
+  const R = rng(seed + 100), gauss = () => (R() + R() + R() - 1.5) / 1.5
+  const near = Array.from({ length: n }, () => { const q = 7.5 + 6.5 * R() ** 1.3; return { q, a: R() * TAU, h: q * gauss() * 0.62, w: 1.5 + 2 * R() * Math.max(0.25, 1 - (q - 7.5) / 7) } })
+  const far = Array.from({ length: Math.round(n / 4) }, () => ({ x: R(), y: R() }))
+  return (put, turned, { tilt, roll, span, cx, cy }, cols, rows) => {
+    if (!n) return
+    const ct = Math.cos(rad(tilt)), st = Math.sin(rad(tilt)), cr = Math.cos(rad(roll)), sr = Math.sin(rad(roll)), k = span / cols
+    for (const s of near) for (const half of [0, Math.PI]) {
+      const a = s.a + half + Math.PI * turned, u = s.q * Math.cos(a), v = s.h * ct - s.q * Math.sin(a) * st
+      put((u * cr + v * sr + cx) / k + cols / 2, -(-u * sr + v * cr + cy) / k / 2 + rows / 2, s.w)
+    }
+    for (const s of far) put(Math.floor(s.x * cols) + 0.5, Math.floor(s.y * rows) + 0.5, 1.1)
+  }
+}
+
+function hole(state, cols, rows, seconds, still = null) {
+  const N = Math.round(seconds * FPS), sub = 3, n = sub * sub, streaks = dust(state.dust), loose = specks(Math.round((state.specks * cols * rows) / (COLS * ROWS)), state.dust.seed)
+  let fixed = null, was = ''
+  return (still === null ? Array.from({ length: N }, (_, f) => f) : [still]).map(f => {
+    const u = f / N, view = state.view(u), turned = (state.turn ?? (x => x))(u), key = JSON.stringify(view)
+    const S = key === was ? fixed : rays({ cols, rows, sub, bottom: state.bottom }, view)
+    fixed = S; was = key
+    const map = streaks(turned), { beam, mark, gain, ring, amb, deep, light, inner = 0.5, wide = 0.17, least = 0.6, wave = () => 0 } = state.look(u)
+    const L = Math.hypot(...light), [lx, ly, lz] = light.map(x => x / L), g = new Float32Array(cols * rows), clear = new Float32Array(cols * rows)
+    S.forEach((s, i) => {
+      const cell = Math.floor(i / n), h = s.hit
+      if (h) {
+        const lit = Math.max(0, h.nx * lx + h.ny * ly + h.nz * lz)
+        g[cell] += ((amb + (1 - amb) * lit ** deep) * (1 - mark + mark * Math.min(2.4, map(h.p, h.a))) * h.g ** beam * (1 + inner * Math.max(0, -h.p)) * (1 - 0.85 * Math.max(0, h.p) ** 2) * (1 + wave(h.p))) / n
+        return
+      }
+      const o = Math.abs(s.b - 2.598)
+      if (o < wide && !s.under) g[cell] += (ring * (1 - o / wide)) / n
+      else if (!s.fell && s.b > 3.2) clear[cell] += 1 / n
+    })
+    const sky = new Float32Array(cols * rows)
+    loose((x, y, w) => {
+      const X = x - 0.5, Y = y - 0.5, i = Math.floor(X), j = Math.floor(Y), a = X - i, b = Y - j
+      for (const [c, r, m] of [[i, j, (1 - a) * (1 - b)], [i + 1, j, a * (1 - b)], [i, j + 1, (1 - a) * b], [i + 1, j + 1, a * b]]) if (c >= 0 && r >= 0 && c < cols && r < rows) sky[r * cols + c] += w * m
+    }, turned, view, cols, rows)
+    return Array.from({ length: rows }, (_, r) => {
+      let l = ''
+      for (let c = 0; c < cols; c++) { const i = r * cols + c, v = Math.max(12 * (1 - Math.exp(-g[i] * gain * 2)), clear[i] > 0.99 ? Math.min(3, sky[i]) : 0); l += RAMP[v < least ? 0 : Math.min(12, Math.round(v))] }
+      return l.trimEnd()
+    }).join('\n')
+  })
+}
+
+const WRITING = { label: 'Writing', seconds: 24, seed: 34, pace: 1.1, open: 0.9 }
+const LABELS = { idle: 'Idle', thinking: 'Thinking', talking: 'Writing', tool: 'Running', done: 'Done' }
+const flying = (cols, rows, seconds, birds) => { const m = murmuration({ ...WRITING, seconds, birds, fps: FPS, cols, rows }); return Array.from({ length: m.N }, (_, f) => m.frame(f)) }
+const bake = (name, cols, rows, small) => (name === 'talking' ? flying(cols, rows, small ? 4 : WRITING.seconds, small ? 1500 : 3400) : hole(STATES[name], cols, rows, small ? 4 : STATES[name].seconds))
+// the first frame to the full size of the grid, so that all states are placed alike
+const full = (frames, cols, rows) => [frames[0].split('\n').map((l, r) => (r === rows - 1 ? l.padEnd(cols) : l)).join('\n'), ...frames.slice(1)]
+
+mkdirSync(dir, { recursive: true })
+const names = process.argv.slice(2).length ? process.argv.slice(2) : Object.keys(LABELS)
+for (const name of names) {
+  const long = bake(name, COLS, ROWS, false)
+  writeFileSync(join(dir, `${name}-${COLS}.txt`), full(long, COLS, ROWS).join('\f'))
+  // where a whole loop has to fit in one drawing: smaller and shorter
+  const small = bake(name, 48, 20, true)
+  writeFileSync(join(dir, `${name}-48.txt`), full(small, 48, 20).join('\f'))
+  console.log(`${name}: ${long.length} frames, ${Math.round(long.reduce((n, f) => n + f.replace(/ /g, '').length, 0) / long.length)} characters each; small ${Math.round(small.join('').length / 1000)}K`)
+}
+const modes = Object.fromEntries(Object.entries(LABELS).map(([name, label]) => [name, {
+  color: '#bdf7c8', label, ramp: RAMP.trim(), msPerFrame: 1000 / FPS, ...(name === 'done' ? {} : { anywhere: true }),
+  frames: name === 'talking' ? [murmuration({ ...WRITING, fps: FPS, cols: 62, rows: 26 }).frame(60)] : hole(STATES[name], 62, 26, 4, 0),
+  stream: { dir: 'ascii/black-hole', sizes: [['48', 48]], count: 4 * FPS },
+}]))
+writeFileSync(join(dir, 'skin.json'), JSON.stringify({ background: '#04110b', draw: COLS, modes }))

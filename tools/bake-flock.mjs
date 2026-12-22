@@ -14,6 +14,7 @@
  */
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 const dir = join(resolve(dirname(new URL(import.meta.url).pathname), '..'), 'ascii/flock')
 const FPS = 30
@@ -28,7 +29,7 @@ const STATES = {
 const RAMP = ' .,-~:;=!*#$@', TAU = Math.PI * 2
 
 const rng = s => () => { s = (s + 0x6d2b79f5) | 0; let t = Math.imul(s ^ (s >>> 15), 1 | s); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296 }
-function murmuration({ seed, seconds, fps, cols, rows, pace = 1, birds = 3400, open = 1, W = 560, H = 462 }) {
+export function murmuration({ seed, seconds, fps, cols, rows, pace = 1, birds = 3400, open = 1, W = 560, H = 462 }) {
   const R = rng(seed), N = Math.round(seconds * fps), cw = W / cols, ch = H / rows
   // a value that wanders: a few waves, each a whole number of times round the loop
   const wander = (lo, hi, slow, n = 4) => { const w = Array.from({ length: n }, (_, i) => [Math.max(1, Math.round(seconds * pace / slow * (.6 + i * .55 + R() * .3))), R() * TAU, 1 / (1 + i * .5)]), sum = w.reduce((s, x) => s + x[2], 0) * .62; const at = u => lo + (hi - lo) * (.5 + .5 * Math.tanh(1.25 * w.reduce((s, [k, p, a]) => s + a * Math.sin(TAU * k * u + p), 0) / sum)), M = N * 4, table = Float64Array.from({ length: M + 1 }, (_, i) => at(i / M)); return u => { const x = (u - Math.floor(u)) * M, i = Math.floor(x); return table[i] + (table[i + 1] - table[i]) * (x - i) } }
@@ -61,22 +62,24 @@ function murmuration({ seed, seconds, fps, cols, rows, pace = 1, birds = 3400, o
   return { N, frame }
 }
 
-const names = process.argv.slice(2).length ? process.argv.slice(2) : Object.keys(STATES)
-mkdirSync(dir, { recursive: true })
-const bake = (o, cols, rows, seconds) => { const m = murmuration({ ...o, fps: FPS, cols, rows, seconds }); return Array.from({ length: m.N }, (_, f) => m.frame(f)) }
-// every frame to the full size of the grid, so that all states are placed alike
-const full = (frames, cols, rows) => frames.map((f, i) => (i ? f : f.split('\n').map((l, r) => (r === rows - 1 ? l.padEnd(cols) : l)).join('\n')))
-const stills = {}
-for (const name of names) {
-  const long = bake(STATES[name], 64, 26, STATES[name].seconds)
-  writeFileSync(join(dir, `${name}-64.txt`), full(long, 64, 26).join('\f'))
-  // where a whole loop has to fit in one drawing: smaller and shorter
-  writeFileSync(join(dir, `${name}-48.txt`), full(bake({ ...STATES[name], birds: 1500 }, 48, 20, 5), 48, 20).join('\f'))
-  console.log(`${name}: ${long.length} frames, ${Math.round(long.reduce((n, f) => n + f.replace(/ /g, '').length, 0) / long.length)} characters each`)
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const names = process.argv.slice(2).length ? process.argv.slice(2) : Object.keys(STATES)
+  mkdirSync(dir, { recursive: true })
+  const bake = (o, cols, rows, seconds) => { const m = murmuration({ ...o, fps: FPS, cols, rows, seconds }); return Array.from({ length: m.N }, (_, f) => m.frame(f)) }
+  // every frame to the full size of the grid, so that all states are placed alike
+  const full = (frames, cols, rows) => frames.map((f, i) => (i ? f : f.split('\n').map((l, r) => (r === rows - 1 ? l.padEnd(cols) : l)).join('\n')))
+  const stills = {}
+  for (const name of names) {
+    const long = bake(STATES[name], 64, 26, STATES[name].seconds)
+    writeFileSync(join(dir, `${name}-64.txt`), full(long, 64, 26).join('\f'))
+    // where a whole loop has to fit in one drawing: smaller and shorter
+    writeFileSync(join(dir, `${name}-48.txt`), full(bake({ ...STATES[name], birds: 1500 }, 48, 20, 5), 48, 20).join('\f'))
+    console.log(`${name}: ${long.length} frames, ${Math.round(long.reduce((n, f) => n + f.replace(/ /g, '').length, 0) / long.length)} characters each`)
+  }
+  const modes = Object.fromEntries(Object.entries(STATES).map(([name, { label, seconds, seed, pace, open }]) => [name, {
+    color: '#bdf7c8', label, ramp: RAMP.trim(), msPerFrame: 1000 / FPS, anywhere: true,
+    frames: [murmuration({ seed, pace, open, fps: FPS, cols: 62, rows: 26, seconds }).frame(60)],
+    stream: { dir: 'ascii/flock', sizes: [['48', 48]], count: 5 * FPS },
+  }]))
+  writeFileSync(join(dir, 'skin.json'), JSON.stringify({ background: '#04110b', draw: 64, modes }))
 }
-const modes = Object.fromEntries(Object.entries(STATES).map(([name, { label, seconds, seed, pace, open }]) => [name, {
-  color: '#bdf7c8', label, ramp: RAMP.trim(), msPerFrame: 1000 / FPS, anywhere: true,
-  frames: [murmuration({ seed, pace, open, fps: FPS, cols: 62, rows: 26, seconds }).frame(60)],
-  stream: { dir: 'ascii/flock', sizes: [['48', 48]], count: 5 * FPS },
-}]))
-writeFileSync(join(dir, 'skin.json'), JSON.stringify({ background: '#04110b', draw: 64, modes }))

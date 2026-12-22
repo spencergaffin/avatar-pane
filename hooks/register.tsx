@@ -793,7 +793,7 @@ export const register: Register = (on, options) => {
   })
 
   on('command.run', { command: 'avatar' }, async ($, e) => {
-    const want = e.args.trim().toLowerCase()
+    const want = e.args.trim().toLowerCase().replace(/\bblack ?hole\b/g, 'black-hole')
     await $.ui.open({ id: PANE, title: TITLE, columns: 80 })
     const all = await allSkins($)
     if (tour) {
@@ -1020,8 +1020,8 @@ export const register: Register = (on, options) => {
     const { Button, Select, Input } = elements
     const t: Tune = await read($, tune)
     const theme = await readTheme($)
-    // (Flock is not baked from a model: see tools/bake-flock.mjs)
-    const tunable = Object.keys(await bakedSkins($)).filter(name => name !== 'flock').sort()
+    // (Flock and the black hole are not baked from a model: see tools/bake-flock.mjs and tools/bake-black-hole.mjs)
+    const tunable = Object.keys(await bakedSkins($)).filter(name => name !== 'flock' && name !== 'black-hole').sort()
     const tSkin = tunable.includes(t.skin) ? t.skin : tunable.includes(name) ? name : tunable[0] ?? ''
     const tMode = t.mode
     const s = (tSkin && (await readSettings($, tSkin))) || null

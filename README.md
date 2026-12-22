@@ -20,7 +20,7 @@ Answer `y` to add the marketplace, then pick a scope. Baking new skins needs Nod
 
 ## Changing the look
 
-- **Switch skins:** `/avatar donut`, `/avatar monkey`, `/avatar flock`, `/avatar robot`, `/avatar cat`, `/avatar ghost`, `/avatar blob`. The choice is remembered across sessions. `/avatar` alone reopens the pane.
+- **Switch skins:** `/avatar donut`, `/avatar monkey`, `/avatar flock`, `/avatar black hole`, `/avatar robot`, `/avatar cat`, `/avatar ghost`, `/avatar blob`. The choice is remembered across sessions. `/avatar` alone reopens the pane.
 - **Watch one state:** `/avatar show thinking` holds the avatar on one state (`idle`, `thinking`, `writing`, `running`, `done`) so you can watch its loop, and the flight into it, for as long as you like. Another `/avatar show <state>` flies to that one; `/avatar show off` goes back to following Claude, landing on whatever Claude is doing by then.
 - **Take the tour:** `/avatar tour` plays every state of donut, flock, monkey, flock and donut, 8 seconds each. `/avatar tour monkey flock` plays those. Any other `/avatar` command ends it.
 - **Tune it in the pane:** `/avatar tune` (below).
@@ -44,6 +44,7 @@ A preview of the selected state shows under the controls. **Apply** re-bakes the
 ## The avatars
 
 - **donut** and **monkey** are baked from 3D models (below).
+- **black-hole** is the donut turned into a black hole: a flat ring of dust, lit like the donut and seen along the paths light takes around one. Idle turns slowly and sways, thinking surges like a storm, a running tool brings it level to stare while the dust grinds round, writing is a murmuration, and done flares the thin ring of light. `node tools/bake-black-hole.mjs` bakes it, with nothing but Node; its `STATES` list holds every speed, angle and brightness.
 - **flock** is a murmuration and nothing else, drawn in characters shaded like Charlight's. It is never still.
 - **robot**, **cat**, **ghost** and **blob** are drawn by hand.
 

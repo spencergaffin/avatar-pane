@@ -38,11 +38,11 @@ const LONG = CLOUD(60, 300)
 const FLOCK = { ...SKIN, draw: 64, modes: Object.fromEntries(Object.entries(SKIN.modes).map(([m, look]) => [m, { ...look, anywhere: true, stream: { dir: 'ascii/flock', sizes: [['48', 48]], count: 20 } }])) }
 
 function disk(on: Parameters<Parameters<typeof test>[1]>[1], files: Record<string, string>) {
-  on('fs.list', () => ({ value: ['monkey', 'flock'].map(name => ({ name, kind: 'dir' as const, size: 0, mtimeMs: 0, isLink: false })) }))
+  on('fs.list', () => ({ value: ['monkey', 'flock', 'black-hole'].map(name => ({ name, kind: 'dir' as const, size: 0, mtimeMs: 0, isLink: false })) }))
   on('fs.read', (_, e) => {
     const path = String(e.path)
     if (path.endsWith('/ascii/monkey/skin.json')) return { value: JSON.stringify(SKIN) }
-    if (path.includes('/ascii/flock/')) return { value: path.endsWith('skin.json') ? JSON.stringify(FLOCK) : (path.endsWith('-64.txt') ? LONG : CLOUD(40, 20)).join('\f') }
+    if (/\/ascii\/(flock|black-hole)\//.test(path)) return { value: path.endsWith('skin.json') ? JSON.stringify(FLOCK) : (path.endsWith('-64.txt') ? LONG : CLOUD(40, 20)).join('\f') }
     if (path.endsWith('.txt')) return { value: FRAMES.join('\f') }
     const name = Object.keys(files).find(f => path.endsWith(f))
     if (name) return { value: files[name]! }
@@ -170,6 +170,8 @@ test('/avatar tour plays every state of each avatar in turn, then lets go; anoth
   await avatar('show writing')
   await pass(20000)
   expect(await caption()).toBe('Writing')
+  expect((await avatar('black hole')).text).toContain('Avatar is now "black-hole"')
+  expect((await avatar('tour black hole > monkey')).text).toContain('black-hole > monkey')
   expect((await avatar('tour nobody')).text).toContain('No skin called "nobody"')
 })
 
