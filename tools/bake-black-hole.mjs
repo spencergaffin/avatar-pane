@@ -49,7 +49,7 @@ function heaves(list, more) {
   for (let i = 0; i < n; i++) sum.push(sum[i] + 1 + more * at((i + 0.5) / n))
   return { seconds, at, turn: u => { const x = u * n, i = Math.min(n - 1, Math.floor(x)); return (sum[i] + (sum[i + 1] - sum[i]) * (x - i)) / sum[n] } }
 }
-const HEAVES = heaves([[1.7, 2.6, 1], [3.5, 1.7, 0.55], [2, 2.3, 0.85], [4.4, 1.5, 0.65], [2.3, 2, 1]], 1.9)
+const HEAVES = heaves([[7, 2.6, 1], [12, 2.4, 0.8]], 1.9)
 /** The same for the short loop: just one. */
 const HEAVE = heaves([[1.6, 2.4, 0.9]], 1.6)
 const STATES = {
@@ -69,7 +69,7 @@ const STATES = {
     // it holds still and stares: only the dust grinds round, slowly, and now and then heaves, and the ring glares with that (see `heaves`)
     turn: HEAVES.turn,
     view: () => ({ tilt: 5, roll: 0, span: 20.8, cx: 0, cy: -0.42, R: 6, a: 3.75, b: 0.2 }),
-    dust: { seed: 7, n: 110, long: 1.2, inner: 13, outer: 7, arms: 0.4, clouds: 11, puff: 11 },
+    dust: { seed: 7, n: 110, long: 1.2, inner: 12, outer: 6, arms: 0.4, clouds: 11, puff: 11 },
     look: u => ({ beam: 0.8, mark: 0.94, gain: 1.15, least: 1.6, ring: 0.45 + 0.6 * HEAVES.at(u, 0.25), amb: 0.25, deep: 1.25, light: [0.1, 0.9, 0.5], inner: 0.9 }),
   },
   // the vortex, which then swallows itself (see `swallow`)
@@ -356,6 +356,7 @@ const burst = {
  * each of them torn here and there; they rise fast, slow down, curl, spread and thin out to nothing.
  */
 const BLOWS = 1.8, LASTS = 1.9 // seconds: how long the smoke comes out, and how long a wisp of it lasts
+const STARTS = { 1: 2.2, '-1': 1 } // how far from the hole's middle each comes into sight, the upper one (1) near the top of the hole
 const WISPS = (() => {
   const R = rng(77), gauss = () => (R() + R() + R() - 1.5) / 1.5
   return [1, -1].flatMap(side => {
@@ -373,12 +374,12 @@ function jets(t, { roll, span, cx, cy }, cols, rows) {
   for (const q of WISPS) {
     const s = t - q.at
     if (s < 0 || s > LASTS) continue
-    const far = 1 + q.v * s * (1 - 0.2 * s), wide = 0.1 + 0.075 * far + 0.011 * far * far
+    const far = STARTS[q.side] + q.v * s * (1 - 0.2 * s), wide = 0.06 + 0.036 * far + 0.005 * far * far
     // winding round the axis, and more and more astray in eddies that rise with it
     const curl = Math.sin(0.9 * far - 2.2 * t + q.s.torn) + 0.6 * Math.sin(1.7 * far - 3.1 * t + 2 * q.s.torn + q.side)
-    const u = wide * (q.s.wide * Math.sin(q.s.turn + q.s.wind * far - 1.6 * q.at) + q.off * (1 + s)) + 0.055 * far * curl * Math.min(1, s), v = q.side * far
+    const u = wide * (q.s.wide * Math.sin(q.s.turn + q.s.wind * far - 1.6 * q.at) + q.off * (1 + s)) + 0.035 * far * curl * Math.min(1, s), v = q.side * far
     const x = (u * cr + v * sr + cx) / k + cols / 2 - 0.5, y = -(-u * sr + v * cr + cy) / k / 2 + rows / 2 - 0.5
-    const wisp = (0.09 + 0.12 * s) * q.size, sx = Math.max(0.5, wisp / k), sy = Math.max(0.5, (1.5 * wisp) / k / 2), w = (q.w * Math.min(1, s / 0.06) * (1 - soft(s, 0.5, LASTS)) * 0.17) / (sx * sy * 2)
+    const wisp = (0.06 + 0.07 * s) * q.size, sx = Math.max(0.42, wisp / k), sy = Math.max(0.5, (1.5 * wisp) / k / 2), w = (q.w * Math.min(1, s / 0.06) * (1 - soft(s, 0.5, LASTS)) * 0.135) / (sx * sy * 2)
     for (let j = Math.max(0, Math.ceil(y - 2.2 * sy)); j < rows && j <= y + 2.2 * sy; j++) for (let i = Math.max(0, Math.ceil(x - 2.2 * sx)); i < cols && i <= x + 2.2 * sx; i++) g[q.side][j * cols + i] += w * bump(i - x, sx) * bump(j - y, sy)
   }
   // thinner toward the pane's edge, so that none is cut off there
