@@ -22,6 +22,7 @@ Answer `y` to add the marketplace, then pick a scope. Baking new skins needs Nod
 
 - **Switch skins:** `/avatar donut`, `/avatar monkey`, `/avatar flock`, `/avatar robot`, `/avatar cat`, `/avatar ghost`, `/avatar blob`. The choice is remembered across sessions. `/avatar` alone reopens the pane.
 - **Watch one state:** `/avatar show thinking` holds the avatar on one state (`idle`, `thinking`, `writing`, `running`, `done`) so you can watch its loop, and the flight into it, for as long as you like. Another `/avatar show <state>` flies to that one; `/avatar show off` goes back to following Claude, landing on whatever Claude is doing by then.
+- **Take the tour:** `/avatar tour` plays every state of donut, flock, monkey, flock and donut, 8 seconds each. `/avatar tour monkey flock` plays those. Any other `/avatar` command ends it.
 - **Tune it in the pane:** `/avatar tune` (below).
 - **Default skin and speed:** the `skin` and `speed` options in the config menu.
 - **Redraw a hand-drawn skin:** edit `hooks/skins.ts`. Every skin has frames and a color per mode.

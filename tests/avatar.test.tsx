@@ -133,6 +133,46 @@ test('/avatar show holds one state to watch it, and letting go follows Claude ag
   expect((await avatar('show dancing')).text).toContain('No state called "dancing"')
 })
 
+test('/avatar tour plays every state of each avatar in turn, then lets go; another command ends it', async ($, on) => {
+  const clock = mock.clock(on)
+  on('command.register', () => ({ value: { command: 'avatar' } }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('store.get', () => ({ value: undefined }))
+  on('store.set', () => ({ value: undefined }))
+  disk(on, {})
+  const caption = async () => {
+    const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+    const t = (await ui.find({ type: 'Text', text: /^(Idle|Thinking|Writing|Running|Done)/ }))?.text
+    await ui.unmount()
+    return t?.replace(/[….]+$/, '')
+  }
+  const avatar = (args: string) => $.command.run({ command: 'avatar', args, origin: { kind: 'composer' }, presentation: { isFullscreen: true, columns: 120 } })
+  const pass = async (ms: number) => {
+    await clock.advance(ms)
+    await clock.settle()
+  }
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  expect((await avatar('tour monkey > flock')).text).toContain('monkey > flock')
+  await pass(4000)
+  const seen: (string | undefined)[] = []
+  for (let i = 0; i < 10; i++) {
+    seen.push(await caption())
+    await pass(8000)
+  }
+  const each = ['Idle', 'Thinking', 'Writing', 'Running', 'Done']
+  expect(seen).toEqual([...each, ...each])
+  expect(await caption()).toBe('Idle')
+
+  await avatar('tour')
+  await pass(12000)
+  expect(await caption()).toBe('Thinking')
+  await avatar('show writing')
+  await pass(20000)
+  expect(await caption()).toBe('Writing')
+  expect((await avatar('tour nobody')).text).toContain('No skin called "nobody"')
+})
+
 test('remote surfaces get the loop as one self-playing SVG at the chosen width', async ($, on) => {
   mock.clock(on)
   disk(on, {})

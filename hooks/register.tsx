@@ -78,6 +78,35 @@ async function showMood($: EngineInterface, mode: Mode, tool: string | null = nu
   await advance($, before)
 }
 
+// ---- the tour: every state of one avatar after another, to watch ----
+
+const TOUR = ['donut', 'flock', 'monkey', 'flock', 'donut']
+const STOP_MS = 8000 // a stop: the flight there takes about the first four seconds of it
+/** Which tour is on; any other `/avatar` command ends it. */
+let tour = 0
+
+async function runTour($: EngineInterface, route: string[]) {
+  const mine = ++tour
+  const own = await currentSkin($)
+  for (const skin of route) {
+    for (const mode of MODES) {
+      const before = { skin: await currentSkin($), mode: (await read($, mood)).mode }
+      held = mode
+      await update($, skinName, () => skin)
+      await showMood($, mode, null)
+      await advance($, before)
+      await $.clock.sleep(STOP_MS)
+      if (tour !== mine) return
+    }
+  }
+  // back to the avatar that was on, and to what Claude is doing
+  const before = { skin: await currentSkin($), mode: (await read($, mood)).mode }
+  held = null
+  await update($, skinName, () => own)
+  await showMood($, live.mode, live.tool)
+  await advance($, before)
+}
+
 /** What the label is to say, until it does. */
 let asked: Mood | null = null
 
@@ -747,7 +776,7 @@ export const register: Register = (on, options) => {
   on('session.start', async ($, e, next) => {
     await $.command.register({
       name: 'avatar',
-      description: 'Open the avatar pane; /avatar <skin> switches its look; /avatar show <state> holds one state to watch it; /avatar tune opens the tuner',
+      description: 'Open the avatar pane; /avatar <skin> switches its look; /avatar show <state> holds one state to watch it; /avatar tour plays every state of one avatar after another; /avatar tune opens the tuner',
     })
     const saved = await $.store.get(STORE_SKIN)
     if (typeof saved === 'string') await update($, skinName, () => saved)
@@ -767,6 +796,20 @@ export const register: Register = (on, options) => {
     const want = e.args.trim().toLowerCase()
     await $.ui.open({ id: PANE, title: TITLE, columns: 80 })
     const all = await allSkins($)
+    if (tour) {
+      // any other command ends a tour, and what it held
+      tour++
+      held = null
+    }
+    if (want === 'tour' || want.startsWith('tour ')) {
+      const route = want.slice(4).trim().split(/[\s,>]+/).filter(Boolean)
+      const unknown = route.find(name => !all[name])
+      if (unknown) return { text: `No skin called "${unknown}". Try one of: ${Object.keys(all).join(', ')}.` }
+      const stops = route.length ? route : TOUR.filter(name => all[name])
+      await update($, view, () => 'avatar')
+      $.clock.after(0, () => runTour($, stops))
+      return { text: `Tour: ${stops.join(' > ')}, every state of each, ${Math.round((stops.length * MODES.length * STOP_MS) / 1000)} seconds. Any other /avatar command ends it.` }
+    }
     if (want === 'tune') {
       await update($, view, () => 'tune')
       return { text: 'Avatar tuner opened in the pane.' }
