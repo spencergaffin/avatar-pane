@@ -85,6 +85,8 @@ function textLine(l: string, c2: number, y: number): string {
   const e = l.trimEnd().length
   const left = s - Math.min(s, c2 - e)
   const right = Math.max(e, c2 - s) - e
+  // one far to the side says where its middle is, for less than the spaces it would take
+  if (left + right > 8) return `<text x="${((s + e - c2) * CHAR_W) / 2}" y="${y}">${esc(l.slice(s, e))}</text>`
   return `<text y="${y}">${' '.repeat(left)}${esc(l.slice(s, e))}${' '.repeat(right)}</text>`
 }
 
@@ -299,39 +301,18 @@ export type Drawing = (zero: number) => string
  * isn't displayed still has its letters measured, so they are told so themselves.)
  */
 /** For each kind of drawing, that long: enough for all of a change's drawings to have started, then one after another, first what shows first. */
-export const LETTERS = { takeoff: 150, flock: 700, between: 1000, landing: 1100, loop: 1350 }
-/** A takeoff's come in two halves, so far apart: painting so many pieces at once, the browser fell behind with the loop still on screen. */
-export const HALVES = 170
+export const LETTERS = { takeoff: 150, loop: 1350 }
 /**
- * `second`: when the letters in groups of class I are laid out, if there are any. `gone`: when all of
- * the drawing (what is in its group z) is taken out for good: once it can't be seen, it would only go
- * on costing the browser as much as when it could.
+ * `gone`: when all of the drawing (what is in its group z) is taken out for good: once it can't be
+ * seen, it would only go on costing the browser as much as when it could.
  *
  * (Each is an animation that waits: while one is under way that the page itself has to play, the
  * page has no rest.)
  */
-export const later = (ms: number, second?: number, gone?: number) =>
-  `#G{--g:0;--h:2;animation:G 1ms ${ms}ms forwards${second === undefined ? '' : `,I 1ms ${second}ms forwards`}${gone === undefined ? '' : `,E 1ms ${fx(gone, 0)}ms forwards`}}` +
-  `@keyframes G{from,to{--h:1}}@container style(--h:2){.H,.H *,.I,.I *{display:none}}` +
-  (second === undefined ? '' : `@keyframes I{from,to{--h:0}}@container style(--h:1){.I,.I *{display:none}}`) +
+export const later = (ms: number, gone?: number) =>
+  `#G{--g:0;--h:1;animation:G 1ms ${ms}ms forwards${gone === undefined ? '' : `,E 1ms ${fx(gone, 0)}ms forwards`}}` +
+  `@keyframes G{from,to{--h:0}}@container style(--h:1){.H,.H *{display:none}}` +
   (gone === undefined ? '' : `@keyframes E{from,to{--g:1}}@container style(--g:1){#z{display:none}}`)
-
-/**
- * How much of something shows, over time: marks of [ms, opacity], going evenly from each to the
- * next, and staying as it is before the first and after the last.
- *
- * It is one animation from the drawing's start until well after the last mark. Something that
- * just turned up at its time, by an animation of a millisecond, was now and then missed by the
- * browser when it was busy then, and never showed; one that is under way the whole time can't be.
- * `until`: it is not to end before that, either (an end makes the page work).
- */
-export function shows(selector: string, name: string, marks: [number, number][], until = 0): string {
-  const first = marks[0]!
-  const last = marks[marks.length - 1]!
-  const whole = Math.max(until, last[0] + 2500)
-  const keys = marks.map(([t, v], i) => `${i ? '' : '0%,'}${fx((Math.max(0, t) / whole) * 100, 4)}%${i === marks.length - 1 ? ',to' : ''}{opacity:${fx(v, 3)}}`)
-  return first[1] === last[1] && marks.length < 3 ? '' : `${selector}{animation:${name} ${fx(whole, 1)}ms linear both}@keyframes ${name}{${keys.join('')}}`
-}
 
 /** As good as nothing: for what is there already, but not to be seen yet (see `faint`). */
 export const FAINT = 0.001
@@ -343,7 +324,7 @@ export const FAINT = 0.001
  * seen, and until it has, what was on screen goes on moving. What is hidden, or see-through, it goes
  * over to unpainted; and as that then turned up, moving, it dropped picture after picture, with all
  * else in them, until it had it painted: for a second and more when it was busy, as it paints no
- * more than 32 pieces at a time and a flight has hundreds. `until`: see `shows`.
+ * more than 32 pieces at a time and a flight has hundreds.
  */
 export function faint(id: string, ms: number, until = 0): string {
   if (ms <= 0) return ''
@@ -351,11 +332,9 @@ export function faint(id: string, ms: number, until = 0): string {
   return `#${id}{animation:${id} ${fx(whole, 1)}ms step-end both}@keyframes ${id}{0%{opacity:${FAINT}}${fx((ms / whole) * 100, 4)}%,to{opacity:1}}`
 }
 
-/**
- * One set of birds giving way to another from `t` on, for `shows`: at half time both are still well there.
- * They are not in the same places, so each at half its brightness would look like a dip in the light.
- */
-export const blend = (t: number, comes: boolean, ms: number): [number, number][] => [[t, comes ? FAINT : 1], [t + ms / 2, 0.76], [t + ms, comes ? 1 : 0]]
+/** Something that turns up as `faint` has it, and is gone again at `end`. */
+const lasts = (id: string, ms: number, end: number) =>
+  `#${id}{animation:${id} ${fx(end + 2500, 1)}ms step-end both}@keyframes ${id}{0%{opacity:${FAINT}}${fx((ms / (end + 2500)) * 100, 4)}%{opacity:1}${fx((end / (end + 2500)) * 100, 4)}%,to{opacity:0}}`
 
 /** A root that is see-through around what it draws, laid out in the pane's box. */
 export const root = (css: string, defs: string, inside: string, frame = FRAME) =>
@@ -370,6 +349,8 @@ export type Play = { intro: number[]; loop: number[] }
 
 /** How much later than its turn, in ms, a drawing leaves where another covers it by then. */
 const LATE = 60
+/** How long before its first turn one of many drawings is laid out. */
+const SOON = 1100
 /** How long before its turn a drawing is there to be painted, at the most: out of sight, under another or off to the side. */
 const AHEAD = 400
 
@@ -433,12 +414,18 @@ function held<T>(marks: [number, T][], length: number, cyclic: boolean, write: (
  * (under what covers it); without `on` it fades in as it loads. `letters`: when it is laid out (see `later`).
  */
 export function loopDrawings(frames: string[], play: Play, ms: number, look: SvgLook, when: { begin: number; on?: number; letters?: number }, limit = SVG_LIMIT): Drawing[] {
-  const f = film(frames, look)
+  return partsOf(film(frames, look), play, ms, look, when, limit)
+}
+
+/** When a set of drawings plays, in ms of the change (see `loopDrawings`); `end`: when it is over, and out of sight. */
+type Plan = { begin: number; on?: number; letters?: number; end?: number }
+
+function partsOf(f: Film, play: Play, ms: number, look: SvgLook, when: Plan, limit: number): Drawing[] {
   const total = f.strips.reduce((n, x) => n + x.length + 40, 0)
-  for (let n = 1; n <= frames.length; n++) {
+  for (let n = Math.max(1, Math.ceil(total / limit)); n <= f.strips.length; n++) {
     const cuts = [0]
     let run = 0
-    for (let i = 0; i < frames.length - 1 && cuts.length < n; i++) {
+    for (let i = 0; i < f.strips.length - 1 && cuts.length < n; i++) {
       run += f.strips[i]!.length + 40
       if (run >= (total * cuts.length) / n) cuts.push(i + 1)
     }
@@ -446,6 +433,20 @@ export function loopDrawings(frames: string[], play: Play, ms: number, look: Svg
     if (parts.every(d => d(1000).length <= limit)) return parts
   }
   return []
+}
+
+/**
+ * A flight as drawings that share a clock: its frames, each already placed in the box, played once
+ * from the takeoff, over whatever is under it, and out of sight at `end`. `bloom`: how wide its glow is, in pixels.
+ */
+export function flightDrawings(frames: Placed[], ms: number, look: SvgLook, bloom: number, end: number, limit = SVG_LIMIT): Drawing[] {
+  const strips = frames.map(({ s, ox, oy, lines }) => {
+    const c2 = centerOf([lines.join('\n')])
+    return `<g transform="matrix(${fx(s, 6)} 0 0 ${fx(s, 6)} ${fx(ox + (c2 * CHAR_W * s) / 2, 2)} ${fx(oy, 2)})">${lines.map((l, y) => textLine(l, c2, (y + 1) * LINE_H - 3)).join('')}</g>`
+  })
+  const f: Film = { strips, step: FRAME.height, place: 'translate(0 0)', w: FRAME.width, h: FRAME.height, x0: 0, glow: glowOf(look.glow, bloom) }
+  const last = frames.length - 1
+  return partsOf(f, { intro: frames.map((_, i) => i), loop: [last] }, ms, look, { begin: 0, on: 0, letters: LETTERS.takeoff, end }, limit)
 }
 
 /**
@@ -539,7 +540,7 @@ function film(frames: string[], look: SvgLook): Film {
   return made
 }
 
-function loopPart(f: Film, play: Play, ms: number, look: SvgLook, when: { begin: number; on?: number; letters?: number }, cuts: number[], p: number): Drawing {
+function loopPart(f: Film, play: Play, ms: number, look: SvgLook, when: Plan, cuts: number[], p: number): Drawing {
   const partOf = (frame: number) => {
     let k = cuts.length - 1
     while (k > 0 && cuts[k]! > frame) k--
@@ -626,10 +627,11 @@ function loopPart(f: Film, play: Play, ms: number, look: SvgLook, when: { begin:
     if (!intro.moves.length) intro.moves.push([0, first])
     if (!intro.shows.length || !intro.shows.some(([t]) => t <= 0)) intro.shows.push([0, 0])
     give('i', true, held(intro.moves, lead, false, move, HOME))
-    if (shared) give('a', true, held(intro.shows, lead, false, show, 1))
+    // one that has no part in what comes after stays out of sight then
+    if (shared) give('a', true, held(intro.shows, lead, false, show, loop.moves.length ? 1 : 0))
   }
   if (play.loop.length > 1 && loop.moves.length) give('r', false, held(loop.moves, length, true, move))
-  if (shared) give('b', false, loop.shows.length ? held(loop.shows, length, true, show) : { still: show(loop.moves.length ? 1 : 0) })
+  if (shared && (loop.moves.length || !intro?.runs.length)) give('b', false, loop.shows.length ? held(loop.shows, length, true, show) : { still: show(loop.moves.length ? 1 : 0) })
 
   let strip = ''
   for (let i = first; i < end; i++) strip += `<g transform="translate(0 ${fx(place[i - first]! * f.step, 3)})">${f.strips[i]}</g>`
@@ -638,11 +640,18 @@ function loopPart(f: Film, play: Play, ms: number, look: SvgLook, when: { begin:
     `<g id="z"><g id="f"><g id="a"><g id="b">${backdrop(look.background)}` +
     `<g transform="${f.place}"><g${f.glow ? ' filter="url(#g)"' : ''}><g clip-path="url(#c)"><g id="i"><g id="r"><g class="H">${strip}</g></g></g></g></g></g>` +
     `</g></g></g></g>`
-  const still = lettering(look.ink) + apart('z') + css + (when.on === undefined ? '' : later((when.letters ?? LETTERS.loop) + 90 * p))
+  const still = lettering(look.ink) + apart('z') + css
+  // Laid out one drawing after another; of many, each a while before its first turn, which may be long after the change.
+  const turn = intro?.turns.find(t => t.part === p)?.from ?? play.intro.length + (loop.turns.find(t => t.part === p)?.from ?? 0)
+  const letters = (at: number) => {
+    const soon = when.on === undefined ? 0 : (when.letters ?? LETTERS.loop) + 90 * p
+    return Math.max(soon, cuts.length > 3 || when.end !== undefined ? at + turn * ms - SOON : 0)
+  }
   return zero => {
     const at = zero + when.begin
     const times =
-      (when.on === undefined ? (look.fade ? `#f{animation:f ${look.fade}ms ease-out both}@keyframes f{from{opacity:0}to{opacity:1}}` : '') : faint('f', zero + when.on)) +
+      (when.on === undefined ? (look.fade ? `#f{animation:f ${look.fade}ms ease-out both}@keyframes f{from{opacity:0}to{opacity:1}}` : '') : when.end === undefined ? faint('f', zero + when.on) : lasts('f', zero + when.on, zero + when.end)) +
+      (letters(at) > 0 ? later(Math.round(letters(at)), when.end === undefined ? undefined : zero + when.end + 40) : '') +
       plays.map(({ id, once }) => (once ? `#${id}{animation:${id} ${fx(lead, 1)}ms step-end ${fx(at, 1)}ms both}` : `#${id}{animation:${id} ${fx(length, 1)}ms step-end ${fx(at + wait, 1)}ms infinite${wait ? '' : ' both'}}`)).join('')
     return root(`<style>${times}</style><style>${still}</style>`, defs, inside)
   }

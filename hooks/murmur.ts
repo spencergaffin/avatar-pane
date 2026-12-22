@@ -1,0 +1,764 @@
+// Murmuration: the avatar flies, as a flock, from the pose it is in to another one.
+//
+// Every character on screen is a few birds carrying its shade. Each bird is given
+// a landing place in the new drawing so that neighbours land near each other
+// (sliced optimal transport), and flies there through a shared swirling current,
+// so the flock moves as one body: it turns, rises and opens out together while
+// the change of shape passes through it as a wave, one side first. Each frame of
+// the flight is drawn back into characters: where the flock thins it turns to
+// light characters, like smoke, and it thickens again as it lands. The first
+// frame is exactly the drawing it starts from, the last exactly the one it lands on.
+//
+// It runs in the mod, while Claude works, so it is written to be quick (a field
+// of the current worked out once per flight, typed arrays, native sorts) and
+// to give way: `flight` is a generator that yields after each step, and the
+// caller lets other work run between steps.
+
+export const DENSITY = ' .,-~:;=!*#$@'
+const CODES = Uint16Array.from(DENSITY, ch => ch.charCodeAt(0))
+const CW = 6 // a character cell, in a loop drawing's own units: 10px font, 0.6em wide
+const CH = 12
+
+/**
+ * One frame on screen: its lines, and where its character cells are. Cell (c, r)
+ * has its top-left at ox + c*6*s, oy + r*12*s, in CSS pixels of the box.
+ * A frame of a loop also carries its loop's center column (twice it), so it is
+ * drawn exactly as the loop draws it (see svg.ts).
+ */
+export type Placed = { s: number; ox: number; oy: number; lines: string[]; c2?: number }
+export type Box = { width: number; height: number }
+
+/** Twice the column every row of these frames is centered on (as svg.ts centers a loop). */
+export function centerOf(frames: string[]): number {
+  let sum = 0
+  let n = 0
+  for (const f of frames) {
+    for (const l of f.split('\n')) {
+      const s = l.search(/\S/)
+      if (s < 0) continue
+      sum += s + l.trimEnd().length
+      n++
+    }
+  }
+  return n ? Math.round(sum / n) : 0
+}
+
+/** Where a loop's frames land in a box, as buildSvg fits them (xMidYMid meet, 6 units of padding). */
+export function placeLoop(frames: string[], box: Box) {
+  const rows = frames.reduce((n, f) => Math.max(n, f.split('\n').length), 1)
+  const cols = frames.reduce((n, f) => Math.max(n, ...f.split('\n').map(l => l.length)), 1)
+  const pad = 6
+  const w = cols * CW + pad * 2
+  const h = rows * CH + pad * 2
+  const s = Math.min(box.width / w, box.height / h)
+  const ox = (box.width - w * s) / 2 + pad * s
+  const oy = (box.height - h * s) / 2 + pad * s
+  const c2 = centerOf(frames)
+  const place = (frame: string): Placed => ({ s, ox, oy, lines: frame.split('\n'), c2 })
+  // the loop's glow: a blur a fortieth of the drawing's width, in CSS pixels
+  return Object.assign(place, { blur: (w / 40) * s })
+}
+
+export type FlightStyle = {
+  /** Share of the flight over which birds take off, one side of the shape first (a wave through the flock). */
+  wave: number
+  /** Which way the wave sweeps, in radians (0: left to right). */
+  waveAngle: number
+  /** How far the swirling current carries a bird mid-flight, in CSS pixels. */
+  swirl: number
+  /** How large the current's eddies are, in CSS pixels. */
+  eddy: number
+  /** How far the flock turns about the middle mid-flight, in radians. */
+  turn: number
+  /** How far the flock rises mid-flight, in CSS pixels (negative: up). */
+  lift: number
+  /** How far the flock sweeps sideways mid-flight, in CSS pixels (negative: left). */
+  sway: number
+  /** How much the flock opens out mid-flight, across and up and down (0.3: a third wider). */
+  spread: number
+  spreadY: number
+  /** How near the box's edge the flock starts to turn back, in CSS pixels. */
+  wall: number
+  /** Faint copies of each bird where it was a moment before (smoke trails), and how far apart in time (share of the flight). */
+  trail: number
+  trailGap: number
+  /** How soft a bird is at the height of the flight, in character widths. */
+  blot: number
+  /** Birds per character. */
+  birds: number
+  /** How far a bird strays from its neighbours mid-flight, in characters. */
+  scatter: number
+  /** How strongly waves of crowding roll through the flock, in CSS pixels, and how far apart they are. */
+  pulse: number
+  pulseLength: number
+  seed: number
+}
+
+/**
+ * How every change flies, of state or of avatar: the flock opens wide, turns and rolls in
+ * waves, smoky, with trails, and gathers into the new shape.
+ */
+export const MURMURATION: FlightStyle = { wave: 0.35, waveAngle: 0.35, swirl: 110, eddy: 240, turn: 0.45, lift: -10, sway: 0, spread: 0.32, spreadY: 0.1, wall: 75, blot: 1.5, birds: 3, scatter: 0.7, pulse: 22, pulseLength: 150, trail: 3, trailGap: 0.018, seed: 3 }
+
+/**
+ * The figures a flock flies: murmurations of the one kind (wide, smoky, with trails), each
+ * with its own shape. Every change flies the next figure, so no two flights in a row look
+ * alike.
+ */
+export const FIGURES: Record<string, FlightStyle> = {
+  /** the flock turns about its middle as it opens out */
+  swirl: MURMURATION,
+  /** it lifts like smoke, the top first, and comes down into the new shape */
+  rise: { ...MURMURATION, turn: 0.16, lift: -40, spread: 0.18, spreadY: 0.24, waveAngle: Math.PI / 2, pulse: 18 },
+  /** it streams out to one side in a long arc, the leading side first, and swings back */
+  sweep: { ...MURMURATION, turn: 0.2, sway: 58, lift: -16, spread: 0.4, spreadY: 0.05 },
+  /** it winds round a long way as it goes */
+  spiral: { ...MURMURATION, turn: 1.0, spread: 0.2, spreadY: 0.16, swirl: 85, pulse: 14 },
+  /** it opens out every way at once, like a bloom, and closes */
+  bloom: { ...MURMURATION, turn: 0.08, spread: 0.36, spreadY: 0.3, swirl: 130, eddy: 180, pulse: 12 },
+  /** it stretches into a ribbon with long waves rolling through it */
+  ribbon: { ...MURMURATION, turn: 0.26, spread: 0.36, spreadY: 0.04, pulse: 36, pulseLength: 210, wave: 0.48 },
+}
+const ORDER = ['swirl', 'rise', 'sweep', 'spiral', 'bloom', 'ribbon']
+
+/** The figure the `id`-th flight flies: the figures in turn, each pass turning and sweeping the other way, through its own current. */
+export function figure(id: number): FlightStyle {
+  const base = FIGURES[ORDER[id % ORDER.length]!]!
+  const way = (id + Math.floor(id / ORDER.length)) % 2 ? 1 : -1
+  const side = Math.floor(id / 2) % 2 ? 1 : -1
+  return {
+    ...base,
+    turn: base.turn * way,
+    sway: base.sway * side,
+    // a sweep sets off from the side it streams out to
+    waveAngle: base.sway ? (side > 0 ? Math.PI : 0) : base.waveAngle,
+    seed: base.seed + id,
+  }
+}
+
+/**
+ * The share of a flight at each end spent on the ground, where the loops play as they are: the
+ * flock takes off from the old loop's own frame at liftoff and lands on the new loop's own
+ * frame at touchdown, gathered and still in shape, so at either moment the flock and the loop
+ * are one picture, and only the motion changes.
+ */
+export const GROUND = 0.11
+
+// ---- the birds ----
+
+function cells(p: Placed) {
+  const xs: number[] = []
+  const ys: number[] = []
+  const ds: number[] = []
+  p.lines.forEach((line, r) => {
+    for (let c = 0; c < line.length; c++) {
+      const ch = line[c]!
+      if (ch === ' ') continue
+      const d = DENSITY.indexOf(ch)
+      xs.push(p.ox + (c * CW + CW / 2) * p.s)
+      ys.push(p.oy + (r * CH + CH / 2) * p.s)
+      ds.push(d < 0 ? 6 : d)
+    }
+  })
+  return { xs, ys, ds, n: xs.length }
+}
+
+/** n birds from a frame's cells: heavier cells split into more birds, each carrying its share of the shade. */
+function flock(cs: ReturnType<typeof cells>, n: number) {
+  const order = cs.ds.map((_, i) => i).sort((a, b) => cs.ds[b]! - cs.ds[a]!)
+  const per = new Int32Array(cs.n).fill(Math.floor(n / cs.n))
+  const extra = n - per.reduce((a, b) => a + b, 0)
+  for (let k = 0; k < extra; k++) per[order[k % order.length]!]!++
+  const x = new Float64Array(n)
+  const y = new Float64Array(n)
+  const w = new Float64Array(n)
+  const share = new Float64Array(n)
+  let j = 0
+  for (let i = 0; i < cs.n; i++) {
+    for (let k = 0; k < per[i]!; k++, j++) {
+      x[j] = cs.xs[i]!
+      y[j] = cs.ys[i]!
+      w[j] = cs.ds[i]! / per[i]!
+      share[j] = per[i]!
+    }
+  }
+  // where each bird is, its shade, and how many birds share its character
+  return { x, y, w, share }
+}
+
+/** Each character's shade, by its code. */
+const SHADE = (() => {
+  const t = new Int8Array(128).fill(6)
+  for (let i = 0; i < DENSITY.length; i++) t[DENSITY.charCodeAt(i)] = i
+  t[32] = 0
+  return t
+})()
+
+/** The shade of a placed frame's character in a cell (0 where it has none). */
+function shadeIn(p: Placed, r: number, c: number) {
+  const line = p.lines[r]
+  if (!line || c < 0 || c >= line.length) return 0
+  const code = line.charCodeAt(c)
+  return code < 128 ? SHADE[code]! : 6
+}
+
+/** A placed frame's shade at a point, between the four nearest characters, so it changes smoothly as the point moves. */
+function shadeAt(p: Placed, x: number, y: number) {
+  const gx = (x - p.ox) / (CW * p.s) - 0.5
+  const gy = (y - p.oy) / (CH * p.s) - 0.5
+  const c = Math.floor(gx), r = Math.floor(gy)
+  const fx = gx - c, fy = gy - r
+  return (
+    (shadeIn(p, r, c) * (1 - fx) + shadeIn(p, r, c + 1) * fx) * (1 - fy) +
+    (shadeIn(p, r + 1, c) * (1 - fx) + shadeIn(p, r + 1, c + 1) * fx) * fy
+  )
+}
+
+const IDX = 16384 // birds are numbered below this in a sort key
+
+/**
+ * Sliced optimal transport: move a copy of `a` until it has `b`'s shape, so
+ * each bird lands where its neighbours land near it. Yields between rounds.
+ */
+function* transport(ax: Float64Array, ay: Float64Array, bx: Float64Array, by: Float64Array, rounds: number) {
+  const n = ax.length
+  const xs = Float64Array.from(ax)
+  const ys = Float64Array.from(ay)
+  const keys = new Float64Array(n)
+  const pb = new Float64Array(n)
+  for (let it = 0; it < rounds; it++) {
+    const th = it * 2.399963 // the golden angle: every direction, evenly
+    const dx = Math.cos(th)
+    const dy = Math.sin(th)
+    let lo = Infinity
+    let hi = -Infinity
+    for (let i = 0; i < n; i++) {
+      const p = xs[i]! * dx + ys[i]! * dy
+      keys[i] = p
+      if (p < lo) lo = p
+      if (p > hi) hi = p
+      pb[i] = bx[i]! * dx + by[i]! * dy
+    }
+    // sort the birds by where they fall along this direction: the place, scaled to
+    // whole numbers, and the bird's number under it, in one native sort
+    const k = (2 ** 24 - 1) / Math.max(1e-9, hi - lo)
+    for (let i = 0; i < n; i++) keys[i] = Math.floor((keys[i]! - lo) * k) * IDX + i
+    keys.sort()
+    pb.sort()
+    for (let r = 0; r < n; r++) {
+      const i = keys[r]! % IDX
+      const m = pb[r]! - (xs[i]! * dx + ys[i]! * dy)
+      xs[i] = xs[i]! + dx * m
+      ys[i] = ys[i]! + dy * m
+    }
+    if (it % 16 === 15) yield
+  }
+  return { xs, ys }
+}
+
+/**
+ * Moves each bird from where the transport left it, near b's characters, onto a place of its
+ * own among `slots` (one a bird, several to a character): the nearest free one, the birds
+ * nearest a character's middle choosing first. Landed, the flock then draws b exactly, with
+ * no gaps or clumps: at touchdown it is the new loop's own frame.
+ */
+function* settleOnto(xs: Float64Array, ys: Float64Array, slots: { x: Float64Array; y: Float64Array }, p: Placed) {
+  const n = xs.length
+  const cw = CW * p.s, ch = CH * p.s
+  const colOf = (x: number) => Math.round((x - p.ox) / cw - 0.5)
+  const rowOf = (y: number) => Math.round((y - p.oy) / ch - 0.5)
+  const free = new Map<number, number>()
+  for (let j = 0; j < n; j++) {
+    const key = rowOf(slots.y[j]!) * 4096 + colOf(slots.x[j]!)
+    free.set(key, (free.get(key) ?? 0) + 1)
+  }
+  const order = new Float64Array(n)
+  for (let i = 0; i < n; i++) {
+    const dx = (xs[i]! - p.ox) / cw - 0.5 - colOf(xs[i]!)
+    const dy = (ys[i]! - p.oy) / ch - 0.5 - rowOf(ys[i]!)
+    order[i] = Math.floor(Math.min(0.999, Math.hypot(dx, dy)) * 1000) * IDX + i
+  }
+  order.sort()
+  for (let k = 0; k < n; k++) {
+    const i = order[k]! % IDX
+    const x = xs[i]!, y = ys[i]!
+    const c0 = colOf(x), r0 = rowOf(y)
+    // the nearest cell with room, ring by ring outwards
+    for (let ring = 0; ring <= 8; ring++) {
+      let best = -1, bestD = Infinity, bc = 0, br = 0
+      for (let dr = -ring; dr <= ring; dr++) {
+        for (let dc = -ring; dc <= ring; dc++) {
+          if (Math.max(Math.abs(dr), Math.abs(dc)) !== ring) continue
+          const key = (r0 + dr) * 4096 + (c0 + dc)
+          if (!free.get(key)) continue
+          const d = Math.hypot(p.ox + (c0 + dc + 0.5) * cw - x, p.oy + (r0 + dr + 0.5) * ch - y)
+          if (d < bestD) (bestD = d), (best = key), (bc = c0 + dc), (br = r0 + dr)
+        }
+      }
+      if (best < 0) continue
+      free.set(best, free.get(best)! - 1)
+      xs[i] = p.ox + (bc + 0.5) * cw
+      ys[i] = p.oy + (br + 0.5) * ch
+      break
+    }
+    if (k % 1024 === 1023) yield
+  }
+}
+
+/**
+ * How a drawing moves, at each of these birds, in CSS pixels a frame: where
+ * transport carries the birds into the drawing `frames` frames later, smoothed
+ * over the flock (a grid a few characters wide, weighted by the birds in it) so
+ * it is the motion of the shape, not of single characters. A negative `frames`
+ * reads the motion from a drawing that came before. Yields as transport does.
+ */
+function* motionOf(x: Float64Array, y: Float64Array, other: Placed, frames: number, box: Box) {
+  const n = x.length
+  const co = cells(other)
+  const vx = new Float64Array(n)
+  const vy = new Float64Array(n)
+  if (!co.n || !frames) return { vx, vy }
+  const fo = flock(co, n)
+  const moved = yield* transport(x, y, fo.x, fo.y, 40)
+  const step = Math.max(CW * other.s * 3, 8)
+  const gw = Math.ceil(box.width / step) + 2
+  const gh = Math.ceil(box.height / step) + 2
+  const sx = new Float64Array(gw * gh)
+  const sy = new Float64Array(gw * gh)
+  const sn = new Float64Array(gw * gh)
+  const at = (px: number, py: number) => {
+    const gx = Math.max(0, Math.min(gw - 1.001, px / step + 0.5))
+    const gy = Math.max(0, Math.min(gh - 1.001, py / step + 0.5))
+    return [gx, gy] as const
+  }
+  for (let i = 0; i < n; i++) {
+    const [gx, gy] = at(x[i]!, y[i]!)
+    const q = Math.floor(gy) * gw + Math.floor(gx)
+    sx[q] = sx[q]! + (moved.xs[i]! - x[i]!) / frames
+    sy[q] = sy[q]! + (moved.ys[i]! - y[i]!) / frames
+    sn[q] = sn[q]! + 1
+  }
+  // each grid point: the mean of its own and its neighbours' birds
+  const mx = new Float64Array(gw * gh)
+  const my = new Float64Array(gw * gh)
+  for (let j = 0; j < gh; j++) {
+    for (let i = 0; i < gw; i++) {
+      let ax = 0, ay = 0, an = 0
+      for (let dj = -1; dj <= 1; dj++) {
+        for (let di = -1; di <= 1; di++) {
+          const ii = i + di, jj = j + dj
+          if (ii < 0 || jj < 0 || ii >= gw || jj >= gh) continue
+          const q = jj * gw + ii
+          const k = di || dj ? 0.5 : 1
+          ax += sx[q]! * k
+          ay += sy[q]! * k
+          an += sn[q]! * k
+        }
+      }
+      mx[j * gw + i] = an ? ax / an : 0
+      my[j * gw + i] = an ? ay / an : 0
+    }
+  }
+  for (let i = 0; i < n; i++) {
+    const [gx, gy] = at(x[i]!, y[i]!)
+    const ix = Math.floor(gx), iy = Math.floor(gy)
+    const fx = gx - ix, fy = gy - iy
+    const q = iy * gw + ix
+    const w00 = (1 - fx) * (1 - fy), w10 = fx * (1 - fy), w01 = (1 - fx) * fy, w11 = fx * fy
+    vx[i] = mx[q]! * w00 + mx[q + 1]! * w10 + mx[q + gw]! * w01 + mx[q + gw + 1]! * w11
+    vy[i] = my[q]! * w00 + my[q + 1]! * w10 + my[q + gw]! * w01 + my[q + gw + 1]! * w11
+    // never faster than two characters a frame: a loop's motion, not a mismatch in transport
+    const v = Math.hypot(vx[i]!, vy[i]!)
+    if (v > step / 1.5) {
+      vx[i] = (vx[i]! * step) / 1.5 / v
+      vy[i] = (vy[i]! * step) / 1.5 / v
+    }
+  }
+  return { vx, vy }
+}
+
+// ---- a smooth swirling current (curl of 3D value noise), the same for every bird near a place ----
+
+function rand(x: number, y: number, z: number, seed: number) {
+  let h = (x * 374761393 + y * 668265263 + z * 2246822519 + seed * 3266489917) | 0
+  h = Math.imul(h ^ (h >>> 13), 1274126177)
+  h ^= h >>> 16
+  return (h >>> 0) / 4294967296
+}
+const fade = (t: number) => t * t * t * (t * (t * 6 - 15) + 10)
+function noise(x: number, y: number, z: number, seed: number) {
+  const xi = Math.floor(x), yi = Math.floor(y), zi = Math.floor(z)
+  const xf = fade(x - xi), yf = fade(y - yi), zf = fade(z - zi)
+  const l = (a: number, b: number, t: number) => a + (b - a) * t
+  const c = (dx: number, dy: number, dz: number) => rand(xi + dx, yi + dy, zi + dz, seed)
+  return l(
+    l(l(c(0, 0, 0), c(1, 0, 0), xf), l(c(0, 1, 0), c(1, 1, 0), xf), yf),
+    l(l(c(0, 0, 1), c(1, 0, 1), xf), l(c(0, 1, 1), c(1, 1, 1), xf), yf),
+    zf,
+  )
+}
+function curl(x: number, y: number, z: number, seed: number): [number, number] {
+  const e = 0.01
+  const f = (x: number, y: number) => noise(x, y, z, seed) + 0.5 * noise(x * 2.1, y * 2.1, z * 1.7, seed + 7)
+  return [(f(x, y + e) - f(x, y - e)) / (2 * e), -(f(x + e, y) - f(x - e, y)) / (2 * e)]
+}
+
+/**
+ * The current over the box at each frame's time, on a grid a fifth of an eddy
+ * apart, read between grid points: the same current as working it out for
+ * every bird, for a sliver of the time. A grid point is worked out only when a
+ * bird first comes near it. `read` leaves the current at a place in `v`.
+ */
+function currentField(box: Box, eddy: number, seed: number, times: number[]) {
+  const step = 0.2
+  const margin = 0.6 // a bird can be carried a little past the box
+  const x0 = -margin, y0 = -margin
+  const nx = Math.ceil((box.width / eddy + 2 * margin) / step) + 2
+  const ny = Math.ceil((box.height / eddy + 2 * margin) / step) + 2
+  const size = nx * ny * times.length
+  const vx = new Float32Array(size)
+  const vy = new Float32Array(size)
+  const known = new Uint8Array(size)
+  const v = { x: 0, y: 0 }
+  const read = (x: number, y: number, frame: number) => {
+    let gx = (x / eddy - x0) / step
+    let gy = (y / eddy - y0) / step
+    gx = gx < 0 ? 0 : gx > nx - 1.001 ? nx - 1.001 : gx
+    gy = gy < 0 ? 0 : gy > ny - 1.001 ? ny - 1.001 : gy
+    const i = Math.floor(gx), j = Math.floor(gy)
+    const fx = gx - i, fy = gy - j
+    const q = (frame * ny + j) * nx + i
+    if (!(known[q] && known[q + 1] && known[q + nx] && known[q + nx + 1])) {
+      const z = times[frame]! * 1.3
+      for (const [di, dj] of [[0, 0], [1, 0], [0, 1], [1, 1]] as const) {
+        const k = q + dj * nx + di
+        if (known[k]) continue
+        const [cxv, cyv] = curl(x0 + (i + di) * step, y0 + (j + dj) * step, z, seed)
+        vx[k] = cxv
+        vy[k] = cyv
+        known[k] = 1
+      }
+    }
+    const w00 = (1 - fx) * (1 - fy), w10 = fx * (1 - fy), w01 = (1 - fx) * fy, w11 = fx * fy
+    v.x = vx[q]! * w00 + vx[q + 1]! * w10 + vx[q + nx]! * w01 + vx[q + nx + 1]! * w11
+    v.y = vy[q]! * w00 + vy[q + 1]! * w10 + vy[q + nx]! * w01 + vy[q + nx + 1]! * w11
+  }
+  return { read, v }
+}
+
+const smoother = (t: number) => (t <= 0 ? 0 : t >= 1 ? 1 : t * t * t * (t * (t * 6 - 15) + 10))
+
+/** A Gaussian blur of a grid, sx columns and sy rows wide, keeping its total. */
+function blur(src: Float32Array, cols: number, rows: number, sx: number, sy: number) {
+  const kernel = (sg: number) => {
+    const r = Math.max(1, Math.ceil(sg * 2.5))
+    const k = Array.from({ length: r * 2 + 1 }, (_, i) => Math.exp(-((i - r) ** 2) / (2 * sg * sg)))
+    const sum = k.reduce((p, q) => p + q, 0)
+    return { r, k: k.map(v => v / sum) }
+  }
+  const kx = kernel(sx), ky = kernel(sy)
+  const mid = new Float32Array(src.length)
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      const v = src[r * cols + c]!
+      if (!v) continue
+      for (let i = -kx.r; i <= kx.r; i++) {
+        const cc = c + i
+        if (cc >= 0 && cc < cols) mid[r * cols + cc] = mid[r * cols + cc]! + v * kx.k[i + kx.r]!
+      }
+    }
+  }
+  const out = new Float32Array(src.length)
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      const v = mid[r * cols + c]!
+      if (!v) continue
+      for (let i = -ky.r; i <= ky.r; i++) {
+        const rr = r + i
+        if (rr >= 0 && rr < rows) out[rr * cols + c] = out[rr * cols + c]! + v * ky.k[i + ky.r]!
+      }
+    }
+  }
+  return out
+}
+
+/**
+ * The frames of a flight from `a` to `b`, `count` of them (the first is `a`, the
+ * last is `b`), drawn in `box`. A generator: it yields after each step of work
+ * (a few milliseconds each) and returns the frames.
+ *
+ * The flock moves as one body (it turns, rises and swells together, and the
+ * current carries neighbours alike), while the change of shape passes through it
+ * as a wave, one side first. In the air each bird is a soft blot of shade rather
+ * than a point, so the flock reads as smoke, thinning where it spreads. Every
+ * bird lands on a place of its own, so the landed flock draws its loop exactly.
+ *
+ * `playing`, if given, is the loop `b` belongs to as it plays up to the landing:
+ * the frame it shows `k` frames of the flight before the end (`b` at 0).
+ * `leaving`, likewise, is the loop `a` belongs to as it plays on from the
+ * takeoff: the frame it would show `k` frames in (`a` at 0). From them the
+ * flight reads how each loop is moving, and carries that motion through: every
+ * bird takes off moving the way the old drawing moves at its place (a spin goes
+ * on spinning, a twist goes on twisting) and eases off as it peels away toward
+ * where it lands, and it comes in moving the way the new drawing moves there,
+ * so the loop takes over a flock already in its motion. For the first and last
+ * GROUND of the flight the loops themselves play: the flock leaves the old one's
+ * frame at liftoff and lands on the new one's at touchdown, gathered and in shape
+ * (its spread, turn, smoke and trails all rise from nothing and die away to
+ * nothing), so neither end needs a fade, and there is no stop, no pause and no
+ * frame held still anywhere from one loop to the next.
+ */
+export function* flight(a: Placed, b: Placed, count: number, style: FlightStyle, box: Box, playing?: (k: number) => Placed, leaving?: (k: number) => Placed): Generator<void, Placed[], void> {
+  const T = count - 1
+  // frames on the ground at each end, and the loops' own frames the flock leaves and lands on
+  const up = leaving && T > 8 ? Math.round(GROUND * T) : 0
+  const down = playing && T > 8 ? Math.round(GROUND * T) : 0
+  const from = up ? leaving!(up) : a
+  const into = down ? playing!(down) : b
+  const ca = cells(from)
+  const cb = cells(into)
+  if (!ca.n || !cb.n || count < 3) return [a, b]
+  const n = Math.min(IDX - 1, Math.max(ca.n, cb.n) * style.birds)
+  const fa = flock(ca, n)
+  const fb = flock(cb, n)
+  const to = yield* transport(fa.x, fa.y, fb.x, fb.y, 160)
+  yield* settleOnto(to.xs, to.ys, fb, into)
+  // how the old loop is moving at each bird as it takes off, and the new one at each bird as it
+  // lands: the flock leaves moving the way the drawing moves and arrives moving the way the new
+  // one moves, so the motion carries through the whole change with no stop at either end
+  const look = 3 // frames over which a loop's motion is read
+  const va = leaving ? yield* motionOf(fa.x, fa.y, leaving(up + look), look, box) : null
+  const vb = playing ? yield* motionOf(to.xs, to.ys, playing(down + look), -look, box) : null
+  // a bird keeps its loop's motion for a while, easing off (a fifth of the flight's frames on)
+  const keepOn = Math.max(2, T * 0.2)
+  const carried = (frames: number) => keepOn * (1 - Math.exp(-frames / keepOn))
+  // what each bird carries when it lands: b's shade where it lands, shared by the birds landing there
+  const cellOf = (x: number, y: number) => {
+    const c = Math.round((x - into.ox) / (CW * into.s) - 0.5)
+    const r = Math.round((y - into.oy) / (CH * into.s) - 0.5)
+    return r * 4096 + c
+  }
+  const shadeB = new Map<number, number>()
+  into.lines.forEach((line, r) => {
+    for (let c = 0; c < line.length; c++) if (line[c] !== ' ') shadeB.set(r * 4096 + c, Math.max(0, DENSITY.indexOf(line[c]!)) || 6)
+  })
+  const landing = new Float64Array(n)
+  const crowd = new Map<number, number>()
+  for (let i = 0; i < n; i++) {
+    landing[i] = cellOf(to.xs[i]!, to.ys[i]!)
+    crowd.set(landing[i]!, (crowd.get(landing[i]!) ?? 0) + 1)
+  }
+  const sharing = new Float64Array(n)
+  for (let i = 0; i < n; i++) sharing[i] = crowd.get(landing[i]!)!
+  // each bird's shade on its way out: until it takes off, the old loop's shade where it stands,
+  // as that loop plays on, so the part of the flock still waiting goes on moving as the loop did
+  const wa = Float64Array.from(fa.w)
+  const wx = Math.cos(style.waveAngle), wy = Math.sin(style.waveAngle)
+  let p0 = Infinity
+  let p1 = -Infinity
+  for (let i = 0; i < n; i++) {
+    const p = fa.x[i]! * wx + fa.y[i]! * wy
+    p0 = Math.min(p0, p)
+    p1 = Math.max(p1, p)
+  }
+  // each bird: where it starts and lands, its shade at each end, when it takes off, and its own stray
+  const wb = new Float64Array(n)
+  const u = new Float64Array(n)
+  const jit = new Float64Array(n)
+  const sk = new Float64Array(n)
+  const sl = new Float64Array(n)
+  for (let i = 0; i < n; i++) {
+    wb[i] = (shadeB.get(landing[i]!) ?? 0) / crowd.get(landing[i]!)!
+    u[i] = (fa.x[i]! * wx + fa.y[i]! * wy - p0) / Math.max(1, p1 - p0)
+    jit[i] = rand(i, 0, 0, style.seed)
+    sk[i] = rand(i, 1, 0, style.seed) * 2 - 1
+    sl[i] = rand(i, 2, 0, style.seed) * 2 - 1
+  }
+  const cx = box.width / 2, cy = box.height / 2
+  const qa = style.waveAngle + 0.9
+  const qx = Math.cos(qa), qy = Math.sin(qa)
+  const span = 1 - style.wave - 0.04
+  const takeoff = new Float64Array(n)
+  for (let i = 0; i < n; i++) takeoff[i] = u[i]! * style.wave + jit[i]! * 0.04
+  const times = Array.from({ length: count }, (_, f) => f / (count - 1))
+  const field = currentField(box, style.eddy, style.seed, times)
+  const v = field.v
+  // the trail behind each bird: where it was a few frames ago, fainter the further back
+  // (as far back as `trail` steps of `trailGap`, each step fading to 0.55)
+  const dt = 1 / (count - 1)
+  const back = style.trail > 0 ? Math.max(1, Math.round((style.trail * style.trailGap) / dt)) : 0
+  const tw = Array.from({ length: back }, (_, k) => Math.pow(0.55, ((k + 1) * dt) / style.trailGap))
+  const tsum = tw.reduce((p, q) => p + q, 0)
+  const hist = Array.from({ length: back + 1 }, () => ({ x: Float32Array.from(fa.x), y: Float32Array.from(fa.y) }))
+  const k = style.wall
+  const W = box.width, H = box.height
+  const frames: Placed[] = [a]
+  // on the ground, the old loop plays on up to the liftoff, the frame the flock leaves
+  for (let f = 1; f <= up; f++) frames.push(f < up ? leaving!(f) : from)
+  for (let f = up + 1; f < T - down; f++) {
+    const was = leaving ? leaving(f) : null
+    const will = playing ? playing(T - f) : null
+    // how far through its time in the air the flock is
+    const air = (f - up) / (T - up - down)
+    const g = smoother(air)
+    // how far into the air the flock is: it rises and comes down without a jolt, and on the
+    // ground at either end the birds move only as the loops move
+    const body = Math.sin(Math.PI * air) ** 1.5
+    // this frame's grid: the character size goes from the old loop's to the new one's
+    const s = from.s + (into.s - from.s) * g
+    const gx0 = from.ox + (into.ox - from.ox) * g
+    const gy0 = from.oy + (into.oy - from.oy) * g
+    const cellW = CW * s, cellH = CH * s
+    const c0 = -Math.ceil(gx0 / cellW) - 1
+    const r0 = -Math.ceil(gy0 / cellH) - 1
+    const cols = Math.ceil(W / cellW) + 3
+    const rows = Math.ceil(H / cellH) + 3
+    let acc = new Float32Array(cols * rows)
+    const ox = gx0 / cellW + 0.5 + c0
+    const oy = gy0 / cellH + 0.5 + r0
+    const splat = (x: number, y: number, w: number) => {
+      const gx = x / cellW - ox
+      const gy = y / cellH - oy
+      const ix = Math.floor(gx), iy = Math.floor(gy)
+      const fx = gx - ix, fy = gy - iy
+      const q = iy * cols + ix
+      if (ix >= 0 && iy >= 0 && ix + 1 < cols && iy + 1 < rows) {
+        acc[q] = acc[q]! + w * (1 - fx) * (1 - fy)
+        acc[q + 1] = acc[q + 1]! + w * fx * (1 - fy)
+        acc[q + cols] = acc[q + cols]! + w * (1 - fx) * fy
+        acc[q + cols + 1] = acc[q + cols + 1]! + w * fx * fy
+      }
+    }
+    // the whole flock turns, opens out and rises together, and is carried by the current
+    const kx = 1 + style.spread * body
+    const ky = 1 + style.spreadY * body
+    const cos = Math.cos(style.turn * body), sin = Math.sin(style.turn * body)
+    const lift = style.lift * body
+    const sway = style.sway * body
+    const swirl = style.swirl * body * 0.35
+    const pulse = style.pulse * body
+    const strayX = style.scatter * cellW * body
+    const strayY = style.scatter * cellH * 0.5 * body
+    const ring = hist[f % hist.length]!
+    // a bird and its trail together weigh what the bird does. The trail grows as the flock rises
+    // and shrinks away as it comes down, so none of the shapes it flew lingers as it lands
+    const trailing = smoother(Math.min(1, body / 0.25)) / (1 + tsum)
+    const now = 1 - trailing * tsum
+    const out = carried(f - up)
+    const home = carried(T - down - f)
+    for (let i = 0; i < n; i++) {
+      let e = (air - takeoff[i]!) / span
+      e = e <= 0 ? 0 : e >= 1 ? 1 : e * e * e * (e * (e * 6 - 15) + 10)
+      // from where the old loop's motion carries it, to where the new loop's motion brings it in
+      const sx = fa.x[i]! + (va ? va.vx[i]! * out : 0)
+      const sy = fa.y[i]! + (va ? va.vy[i]! * out : 0)
+      const ex = to.xs[i]! - (vb ? vb.vx[i]! * home : 0)
+      const ey = to.ys[i]! - (vb ? vb.vy[i]! * home : 0)
+      let x = sx + (ex - sx) * e
+      let y = sy + (ey - sy) * e
+      const rx = (x - cx) * kx, ry = (y - cy) * ky
+      x = cx + rx * cos - ry * sin + sway
+      y = cy + rx * sin + ry * cos + lift
+      if (swirl) {
+        field.read(x, y, f)
+        x += v.x * swirl
+        y += v.y * swirl
+      }
+      // waves of crowding roll through the flock, as they do through a murmuration
+      if (pulse) {
+        const push = pulse * Math.sin((2 * Math.PI * (x * qx + y * qy)) / style.pulseLength - 2 * Math.PI * 1.5 * air)
+        x += qx * push
+        y += qy * push
+      }
+      // each bird keeps a little room of its own
+      x += sk[i]! * strayX
+      y += sl[i]! * strayY
+      // a soft wall at the box's edges: the flock turns back as it nears one, never cut off
+      if (k > 0) {
+        if (x > W - k) x = W - k + (k - 18) * Math.tanh((x - (W - k)) / k)
+        else if (x < k) x = k - (k - 18) * Math.tanh((k - x) / k)
+        if (y > H - k) y = H - k + (k - 18) * Math.tanh((y - (H - k)) / k)
+        else if (y < k) y = k - (k - 18) * Math.tanh((k - y) / k)
+      }
+      ring.x[i] = x
+      ring.y[i] = y
+      if (e <= 0 && was) wa[i] = shadeAt(was, sx, sy) / fa.share[i]!
+      // and on its way in, as it comes down, the new loop's where it lands, as that loop plays up
+      // to the landing, so the part of the flock already down moves as the new loop does
+      let wIn = wb[i]!
+      if (e > 0.7 && will) wIn += (shadeAt(will, ex, ey) / sharing[i]! - wIn) * smoother((e - 0.7) / 0.3)
+      const w = wa[i]! + (wIn - wa[i]!) * e
+      splat(x, y, w * now)
+      // the trail is soft anyway (it is blurred with the rest), so each point goes in its nearest cell
+      for (let j = 0; trailing > 0 && j < back; j++) {
+        const h = hist[(f - j - 1 + hist.length * 4) % hist.length]!
+        const ix = Math.floor(h.x[i]! / cellW - ox + 0.5)
+        const iy = Math.floor(h.y[i]! / cellH - oy + 0.5)
+        if (ix >= 0 && iy >= 0 && ix < cols && iy < rows) acc[iy * cols + ix] = acc[iy * cols + ix]! + w * trailing * tw[j]!
+      }
+    }
+    // aloft, the flock is soft: a blur as wide as it is high in the air (cells are twice
+    // as tall as wide, so half as many rows as columns), a point on the ground
+    const sigma = style.blot * body
+    if (sigma > 0.05) acc = blur(acc, cols, rows, sigma, sigma / 2)
+    const lines: string[] = []
+    const codes = new Uint16Array(cols)
+    for (let r = 0; r < rows; r++) {
+      let end = 0
+      for (let c = 0; c < cols; c++) {
+        const val = acc[r * cols + c]!
+        const d = val < 0.5 ? 0 : val >= 11.5 ? 12 : Math.round(val)
+        codes[c] = CODES[d]!
+        if (d) end = c + 1
+      }
+      lines.push(end ? String.fromCharCode.apply(null, codes.subarray(0, end) as unknown as number[]) : '')
+    }
+    frames.push({ s, ox: gx0 + c0 * cellW, oy: gy0 + r0 * cellH, lines })
+    yield
+  }
+  // on the ground, the flock lands on the new loop's frame at touchdown, which plays on into the landing
+  for (let f = Math.max(up + 1, T - down); f < T; f++) frames.push(f > T - down ? playing!(T - f) : into)
+  frames.push(b)
+  return frames
+}
+
+/** What a flight leaves or comes to, by the frame it shows: ms from the takeoff, or for what it comes to, ms since that began (before that, what would have led up to it). */
+export type End = (ms: number) => Placed
+
+export type Flight = {
+  /** Its frames, each `ms` long, from the takeoff on. A few at the end are the new loop's own, for the change-over. */
+  frames: Placed[]
+  ms: number
+  /** When it is over. */
+  length: number
+  /** When it touches down: the loop it comes to begins then, under it. */
+  lands: number
+  /** What is seen at a moment from the takeoff on, the loop it comes to included. */
+  at: End
+}
+
+const COUNT = 79 // 2.6 s
+const MS = 1000 / 30
+const MORE = 3
+
+/** Works out the `id`-th flight from whatever `from` shows to a loop. A generator, as `flight` is. */
+export function* murmuration(from: End, to: End, id: number, box: Box): Generator<void, Flight, void> {
+  const T = COUNT - 1
+  const down = Math.round(GROUND * T)
+  // the middle of a frame's time, so that a frame that ends or begins just then is no question
+  const leaving = (k: number) => from(k * MS + MS / 4)
+  const playing = (k: number) => to((down - k) * MS + MS / 4)
+  const frames = yield* flight(leaving(0), playing(0), COUNT, figure(id), box, playing, leaving)
+  for (let k = 1; k <= MORE; k++) frames.push(playing(-k))
+  const lands = (T - down) * MS
+  const length = (T + MORE - 1) * MS
+  return { frames, ms: MS, length, lands, at: ms => (ms < length ? frames[Math.max(0, Math.floor(ms / MS + 1e-6))]! : to(ms - lands)) }
+}
+
+/** Runs a generator to its end at once (for tests and tools). */
+export function finish<T>(g: Generator<void, T, void>): T {
+  for (;;) {
+    const r = g.next()
+    if (r.done) return r.value
+  }
+}

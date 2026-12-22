@@ -43,8 +43,8 @@ export type SkinMode = {
   ramp?: string
   /** A loop whose frames are a dance's clips, played by its rules (see dance.ts) rather than in order. */
   dance?: { clips: [number, number, number]; round: number }
-  /** Flown by the flock instead: which of its performances (see flock.ts). */
-  flock?: string
+  /** A loop that is as good begun anywhere in it, and begins somewhere else each time. */
+  anywhere?: boolean
   ink?: string
   ink2?: string
 }

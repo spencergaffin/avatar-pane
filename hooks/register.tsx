@@ -2,14 +2,12 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, RenderChildren } from 'claude-code'
 
 import type { Layer, Mode, Mood, Plain, PlainLayer, Stage, Tune } from '../types'
-import { FRAME, bestSvg, carryOver, loopDrawings, placeLoop, startedAt } from './svg'
+import { FRAME, bestSvg, carryOver, flightDrawings, loopDrawings, placeLoop, startedAt } from './svg'
 import type { Drawing, Placed, Play, SvgLook } from './svg'
 import { dance } from './dance'
 import type { Dance } from './dance'
-import { flockDrawings, groupAt } from './flock'
-import type { Performance } from './flock'
-import { DENSITY, flight } from './flight'
-import type { End, Flight } from './flight'
+import { DENSITY, murmuration } from './murmur'
+import type { End, Flight } from './murmur'
 import { defaultSkin, skins as drawnSkins } from './skins'
 import type { Skin, SkinMode } from './skins'
 
@@ -92,8 +90,8 @@ async function label($: EngineInterface) {
 /**
  * How the pane moves, on the desktop app.
  *
- * Every change, of state or of avatar, is a flight (see flight.ts): what is on screen comes apart
- * into a flock, and out of the flock comes the next thing, already playing. All of a change's
+ * Every change, of state or of avatar, is a flight (see murmur.ts): what is on screen becomes a
+ * murmuration, and out of that comes the next thing, already playing. All of a change's
  * drawings go up in one go: the loop it ends in and, over it, the flight. The app starts the
  * clocks of drawings it loads together at the same moment, so they keep step from there on by
  * themselves, whatever the app or the network is busy with.
@@ -106,10 +104,8 @@ async function label($: EngineInterface) {
  * comes, its drawings are given how long to wait for that moment (`send`). What was on screen went
  * up the same way, so both are late by the same trip, and that cancels out.
  *
- * A flight can set off from any frame of anything: from a loop, wherever it is; from the Flock
- * avatar; and from the middle of another flight, whose birds then simply turn. Only the first
- * and the last moments of a flight, when part of the avatar is still, or already, itself, are
- * waited out.
+ * A flight can set off from any frame of anything: of a loop, wherever it is, and of another
+ * flight, whose birds then simply turn.
  *
  * The app loads a drawing again, from its beginning, if anything about it changes, so nothing
  * does while it is up: its key, its place, its size, the drawing, what it says of itself. New
@@ -126,10 +122,8 @@ const UNSEEN_MS = 6000 // no fetch for so long: nobody is looking
 
 /** When a change begins, in `$.clock.now()` ms: settled as the app fetches it. */
 type When = { at: number }
-type Loop = { kind: 'loop'; skin: string; mode: Mode; film: Film; play: Play; look: SvgLook; when: When; begin: number }
-type Sky = { kind: 'sky'; skin: string; mode: Mode; performance: Performance; start: number; look: SvgLook; when: When; begin: number }
 /** What a change ends in: `begin` ms into the change it starts to play. */
-type Rest = Loop | Sky
+type Loop = { skin: string; mode: Mode; film: Film; play: Play; look: SvgLook; when: When; begin: number }
 
 type Change = {
   id: number
@@ -139,7 +133,7 @@ type Change = {
   /** How many of them are what it ends in. */
   stays: number
   flight: Flight | null
-  to: Rest
+  to: Loop
   /** The drawings as the app fetched them. */
   sent?: string[]
   fetched: Promise<void>
@@ -158,16 +152,16 @@ let wantedAt = 0
 let pumping = false
 let lastFetch = -Infinity
 /** How long a flight takes to work out, in ms, learned as they are. */
-let work = 500
+let work = 1500
 /** Whether the pane has been drawn on a surface that plays flights (see the pane's drawing). */
 let flies = false
-/** Moments of the flock flown through lately, so the next is another. */
-const flown: string[] = []
+/** Which flight is next: each figure in turn (see `figure` in murmur.ts). */
+let flown = Math.floor(Math.random() * 12)
 
-function changeOf(when: When, to: Rest, stays: Drawing[], flight: Flight | null): Change {
+function changeOf(when: When, to: Loop, stays: Drawing[], flight: Flight | null, flying: Drawing[] = []): Change {
   let fetch = () => {}
   const fetched = new Promise<void>(r => (fetch = r))
-  const change = { id: nextChange++, when, drawings: [...stays, ...(flight?.drawings ?? [])], stays: stays.length, flight, to, fetched, fetch }
+  const change = { id: nextChange++, when, drawings: [...stays, ...flying], stays: stays.length, flight, to, fetched, fetch }
   changes.set(change.id, change)
   return change
 }
@@ -179,7 +173,7 @@ let up = new Set<number>()
 
 /** Of some layers, those there is anything to see of at `t`: once a flight is up, it covers all that was there before it. */
 function inSight(layers: Layer[], t: number): Layer[] {
-  const over = layers.map(l => changes.get(l.change)).filter(c => c?.sent && (!c.flight || t > c.when.at + c.flight.covers + 60)).at(-1)
+  const over = layers.map(l => changes.get(l.change)).filter(c => c?.sent && (!c.flight || t > c.when.at + 60)).at(-1)
   return layers.filter(l => changes.has(l.change) && (!over || l.change >= over.id))
 }
 
@@ -188,7 +182,7 @@ async function opening($: EngineInterface, skin: string, mode: Mode): Promise<Ch
   const when = { at: 0 }
   const to = await restOf($, skin, mode, when, 0, null)
   if (!to) return null
-  return changeOf(when, to, to.kind === 'sky' ? flockDrawings(to.performance, to.start, to.look, { begin: 0 }) : loopDrawings(to.film.frames, to.play, to.film.ms, to.look, { begin: 0 }), null)
+  return changeOf(when, to, loopDrawings(to.film.frames, to.play, to.film.ms, to.look, { begin: 0 }), null)
 }
 
 /** The drawings of a change as the app fetches them, at `t`: the first time, that settles when it begins. */
@@ -202,46 +196,34 @@ function send(c: Change, t: number): string[] {
   return c.sent
 }
 
-/** Something new to end in, `begin` ms into a change: a loop from its beginning, or the flock from some good moment. */
-async function restOf($: EngineInterface, skin: string, mode: Mode, when: When, begin: number, from: Mode | null): Promise<Rest | null> {
+/** Something new to end in, `begin` ms into a change: a loop from its beginning, or, for one that is never the same (Flock), from anywhere in it. */
+async function restOf($: EngineInterface, skin: string, mode: Mode, when: When, begin: number, from: Mode | null): Promise<Loop | null> {
   const all = await allSkins($)
   const s = all[skin]
   if (!s) return null
   const look = lookOf(s, mode)
-  const name = s.modes[mode].flock
-  if (name) {
-    const performance = await performanceOf($, name)
-    if (!performance) return null
-    // a celebration starts with its first scene; anything else anywhere
-    const start = mode === 'done' ? 0.4 : pick(performance.moments, Math.random()) ?? 0
-    return { kind: 'sky', skin, mode, performance, start, look, when, begin }
-  }
   const film = await filmOf($, skin, s, mode)
   if (!film) return null
   // Out of running something or of writing into the dance: the first two twists go the other way.
   const play = film.dance ? dance(film.dance, Math.floor(Math.random() * 1e6), from === 'tool' || from === 'talking' ? 2 : 0) : { intro: [], loop: film.order }
-  return { kind: 'loop', skin, mode, film, play, look, when, begin }
-}
-
-const pick = <T,>(list: T[], u: number): T | undefined => list[Math.min(list.length - 1, Math.floor(u * list.length))]
-
-/** What `rest` shows from `at` on, for a flight to leave from. */
-function endAt(rest: Rest, at: number): End {
-  const since = (ms: number) => Math.max(0, at + ms - rest.when.at - rest.begin)
-  if (rest.kind === 'sky') {
-    const { performance: p, start } = rest
-    return {
-      alive: true,
-      air: ms => p.birds.flatMap((row, g) => row.map((ink, i) => ({ ...groupAt(p, g * row.length + i, start + since(ms) / 1000, since(ms) / 1000), ink }))),
-    }
+  if (s.modes[mode].anywhere) {
+    const k = Math.floor(Math.random() * play.loop.length)
+    play.loop = [...play.loop.slice(k), ...play.loop.slice(0, k)]
   }
-  return { frame: ms => frameOf(rest, since(ms)) }
+  return { skin, mode, film, play, look, when, begin }
 }
 
-/** The frame a loop shows `ms` after it began, placed in the pane. */
+/** What a change shows from `at` on, for a flight to leave from: its own flight, while that lasts, or what it ended in. */
+function endAt(c: Change, at: number): End {
+  const since = (ms: number) => at + ms - c.when.at
+  return ms => c.flight?.at(since(ms)) ?? frameOf(c.to, Math.max(0, since(ms) - c.to.begin))
+}
+
+/** The frame a loop shows `ms` after it began, placed in the pane; before that, the one that would have led up to it. */
 function frameOf({ film, play }: { film: Film; play: Play }, ms: number): Placed {
-  const k = Math.max(0, Math.floor(ms / film.ms + 1e-6))
-  const i = k < play.intro.length ? play.intro[k]! : play.loop[(k - play.intro.length) % play.loop.length]!
+  const n = play.loop.length
+  const k = Math.max(play.intro.length ? 0 : -n, Math.floor(ms / film.ms + 1e-6))
+  const i = k >= 0 && k < play.intro.length ? play.intro[k]! : play.loop[(k - play.intro.length + n) % n]!
   return film.place(film.frames[i]!)
 }
 
@@ -302,53 +284,13 @@ async function fly($: EngineInterface, want: { skin: string; mode: Mode }) {
   if (!(await within(UNSEEN_MS, was.fetched))) return afresh($)
   const started = await $.clock.now()
 
-  // ---- when: just after the next fetch; or, from the middle of a flight, when all of it is in the air ----
-  let at = Math.max(Math.max(started + work + TRIP_MS, lastFetch + FETCH_MS) + LEAD + 40, was.flight ? was.when.at + TURN_MS : 0)
-  let from: End
-  const past = at - was.when.at
-  const turns = was.flight !== null && past < was.flight.air[1]
-  if (was.flight && turns) {
-    const f = was.flight
-    const since = Math.max(past, f.air[0])
-    at = was.when.at + since
-    from = { air: ms => f.at(since + ms) }
-  } else {
-    if (was.flight) at = Math.max(at, was.when.at + was.flight.length + 60)
-    from = endAt(was.to, at)
-  }
-
+  // ---- when: just after the next fetch ----
+  const at = Math.max(Math.max(started + work + TRIP_MS, lastFetch + FETCH_MS) + LEAD + 40, was.flight ? was.when.at + TURN_MS : 0)
   // ---- where to, and through what ----
   const when = { at }
   const to = await restOf($, want.skin, want.mode, when, 0, was.to.mode)
   if (!to) throw new Error('nothing to fly to')
-  const birds = to.kind === 'sky' || was.to.kind === 'sky'
-  const names = Object.values(PERFORMANCES)
-  let through = { performance: to.kind === 'sky' ? to.performance : null, start: to.kind === 'sky' ? to.start : 0 }
-  if (to.kind === 'loop') {
-    // any performance, at any good moment that wasn't flown through lately
-    for (let n = 0; n < 12; n++) {
-      const name = pick(names, Math.random())!
-      const p = await performanceOf($, name)
-      const start = p && pick(p.moments, Math.random())
-      if (!p || typeof start !== 'number') continue
-      through = { performance: p, start: start - 1.4 }
-      const mark = `${name}/${Math.round(start / 3)}`
-      if (flown.includes(mark)) continue
-      flown.push(mark)
-      if (flown.length > 9) flown.shift()
-      break
-    }
-  }
-  const performance = through.performance
-  if (!performance) throw new Error('no flock to fly through')
-  // from one avatar to another the flock itself flies for a while in between
-  const stay = !birds && !turns && was.to.skin !== want.skin ? 1300 : 0
-  const steps = flight(from, to.kind === 'sky' ? null : { frame: ms => frameOf(to, ms) }, {
-    through: { performance, start: through.start },
-    stay,
-    seed: 1 + Math.floor(Math.random() * 1e6),
-    look: to.look,
-  })
+  const steps = murmuration(endAt(was, at), ms => frameOf(to, ms), flown++, FRAME)
   let step = steps.next()
   while (!step.done) {
     await $.clock.sleep(0) // let the session's other work run between steps
@@ -356,21 +298,20 @@ async function fly($: EngineInterface, want: { skin: string; mode: Mode }) {
     step = steps.next()
   }
   const f = step.value
-  if (to.kind === 'loop') to.begin = f.lands
-  const stays =
-    to.kind === 'sky'
-      ? flockDrawings(to.performance, to.start, to.look, { begin: 0, on: f.joins - 40, comes: f.joins, fade: 400 })
-      : loopDrawings(to.film.frames, to.play, to.film.ms, to.look, { begin: f.lands, on: f.covers + 60, letters: was.to.kind === 'sky' && !turns ? 500 : undefined })
-  if (!stays.length) throw new Error('too large to draw')
+  to.begin = f.lands
+  const stays = loopDrawings(to.film.frames, to.play, to.film.ms, to.look, { begin: f.lands, on: 60 })
+  await $.clock.sleep(0)
+  const flying = flightDrawings(f.frames, f.ms, to.look, (was.to.film.bloom + to.film.bloom) / 2, f.length)
+  if (!stays.length || !flying.length) throw new Error('too large to draw')
   const ready = await $.clock.now()
   work = Math.round(Math.max(work * 0.8, (ready - started) * 1.2 + 20))
 
   // ---- up it goes, no earlier than it must: until then another state may still be wanted. And not before the
   // flight it sets off from has covered all that was there before that: so no more than the two are ever up. ----
-  const due = was.flight ? Math.max(was.when.at + was.flight.covers + 80, at - LEAD - TRIP_MS - 200) : 0
+  const due = was.flight ? Math.max(was.when.at + 140, at - LEAD - TRIP_MS - 200) : 0
   if (ready < due) await $.clock.sleep(due - ready)
   if (wanted !== want) return
-  const change = changeOf(when, to, stays, f)
+  const change = changeOf(when, to, stays, f, flying)
   current = change
   const now = await $.clock.now()
   await update($, stage, s => ({ ...s, layers: [...inSight(s.layers.length ? s.layers : layersOf(was), now), ...layersOf(change)] }))
@@ -527,17 +468,6 @@ function bakedSkins($: EngineInterface): Promise<Record<string, Skin>> {
   return bakedList
 }
 
-/** The Flock avatar (flock/skin.json): what each state is called, which performance it flies, and a still for terminals. */
-async function flockSkin($: EngineInterface): Promise<Record<string, Skin>> {
-  const text = await $.fs.read(`${$.plugin.root}/flock/skin.json`).catch(() => null)
-  if (!text) return {}
-  try {
-    return { flock: JSON.parse(text) as Skin }
-  } catch {
-    return {}
-  }
-}
-
 // ---- one color scheme for every skin: the monkey's, kept in theme.json ----
 
 type Theme = { background: string; ink: string; ink2: string; colors: Record<Mode, string> }
@@ -573,7 +503,7 @@ async function editTheme($: EngineInterface, change: (t: Theme) => void) {
 /** Every skin, hand-drawn or baked, in the one color scheme. */
 async function allSkins($: EngineInterface): Promise<Record<string, Skin>> {
   const theme = await readTheme($)
-  const all: Record<string, Skin> = { ...drawnSkins, ...(await bakedSkins($)), ...(await flockSkin($)) }
+  const all: Record<string, Skin> = { ...drawnSkins, ...(await bakedSkins($)) }
   const themed: Record<string, Skin> = {}
   for (const [name, skin] of Object.entries(all)) {
     const modes = {} as Record<Mode, SkinMode>
@@ -599,7 +529,6 @@ function forget() {
   built.clear()
   widths.clear()
   reels.clear()
-  performances.clear()
   changes.clear()
   current = null
 }
@@ -649,7 +578,7 @@ function lookOf(skin: Skin, mode: Mode): SvgLook {
   const ink = look.ink ?? look.color
   const faint = look.ink2 ?? look.color
   const mid = '#' + rgb(faint).map((v, i) => hex((v + (rgb(ink)[i] ?? v)) / 2)).join('')
-  return { background: skin.background, ink, mid, faint, ramp: null, glow: look.ramp || look.flock ? GLOW : 0, fade: FADE_MS }
+  return { background: skin.background, ink, mid, faint, ramp: null, glow: look.ramp ? GLOW : 0, fade: FADE_MS }
 }
 
 /** The one frame size every state of a skin fits at, so a change of state keeps the same character grid. */
@@ -673,15 +602,6 @@ function svgFor($: EngineInterface, name: string, skin: Skin, mode: Mode): Promi
   if (!art) {
     const look = skin.modes[mode]
     const ms = look.msPerFrame ?? speed
-    if (look.flock) {
-      // as much of the flock as one drawing holds
-      art = performanceOf($, look.flock).then(p => {
-        const svg = p && flockDrawings(p, 0, lookOf(skin, mode), { begin: 0 }, 0.4)[0]?.(0)
-        return svg ? { svg: svg.replace('overflow:hidden', `overflow:hidden;background:${skin.background}`), frames: [], ms, count: 1 } : null
-      })
-      built.set(key, art)
-      return art
-    }
     art = Promise.all([allSizes($, mode, look), skinWidth($, name, skin)]).then(([sizes, cap]) => {
       const fitting = sizes.filter(s => s.width <= cap)
       const pool = fitting.length > 0 ? fitting : sizes
@@ -696,7 +616,7 @@ function svgFor($: EngineInterface, name: string, skin: Skin, mode: Mode): Promi
 }
 
 /** A loop as the desktop app plays it: each frame once, and the order they are shown in. */
-type Film = { frames: string[]; order: number[]; ms: number; dance: Dance | null; place: (frame: string) => Placed }
+type Film = { frames: string[]; order: number[]; ms: number; dance: Dance | null; place: (frame: string) => Placed; /** How wide its glow is, in pixels. */ bloom: number }
 
 const reels = new Map<string, Promise<Film | null>>()
 
@@ -708,32 +628,20 @@ function filmOf($: EngineInterface, name: string, skin: Skin, mode: Mode): Promi
     film = (async () => {
       const look = skin.modes[mode]
       const sizes = await allSizes($, mode, look)
-      const drawn = look.stream?.sizes.find(([size]) => size === skin.draw)?.[1] ?? (await skinWidth($, name, skin))
+      // `draw` may be a size that is only for here, too long for one drawing
+      const long = skin.draw && look.stream ? await readFrames($, `${$.plugin.root}/${look.stream.dir}/${mode}-${skin.draw}.txt`) : null
+      if (long) sizes.push({ width: -1, frames: long })
+      const drawn = long ? -1 : await skinWidth($, name, skin)
       const best = sizes.find(s => s.width === drawn) ?? sizes.filter(s => s.width <= drawn).sort((a, b) => b.width - a.width)[0] ?? sizes[0]
       if (!best?.frames.length) return null
       const frames = look.dance ? best.frames : [...new Set(best.frames)]
       const at = new Map(frames.map((f, i) => [f, i]))
-      return { frames, order: best.frames.map(f => at.get(f)!), ms: look.msPerFrame ?? speed, dance: look.dance ?? null, place: placeLoop(best.frames, FRAME) }
+      const place = placeLoop(best.frames, FRAME)
+      return { frames, order: best.frames.map(f => at.get(f)!), ms: look.msPerFrame ?? speed, dance: look.dance ?? null, place, bloom: (FRAME.width - 2 * (place('').ox - 6 * place('').s)) / 40 }
     })()
     reels.set(key, film)
   }
   return film
-}
-
-/** The flock's performances, by state (see flock/flock.json): any avatar flies through them, and the Flock avatar flies them. */
-const PERFORMANCES: Record<Mode, string> = { idle: 'idle', thinking: 'thinking', talking: 'writing', tool: 'running', done: 'done' }
-const performances = new Map<string, Promise<Performance | null>>()
-
-function performanceOf($: EngineInterface, name: string): Promise<Performance | null> {
-  let p = performances.get(name)
-  if (!p) {
-    p = $.fs.read(`${$.plugin.root}/flock/${name}.json`).then(
-      text => JSON.parse(text) as Performance,
-      () => null,
-    )
-    performances.set(name, p)
-  }
-  return p
 }
 
 const hex = (n: number) => Math.round(Math.min(255, Math.max(0, n))).toString(16).padStart(2, '0')
@@ -1064,7 +972,8 @@ export const register: Register = (on, options) => {
     const { Button, Select, Input } = elements
     const t: Tune = await read($, tune)
     const theme = await readTheme($)
-    const tunable = Object.keys(await bakedSkins($)).sort()
+    // (Flock is not baked from a model: see tools/bake-flock.mjs)
+    const tunable = Object.keys(await bakedSkins($)).filter(name => name !== 'flock').sort()
     const tSkin = tunable.includes(t.skin) ? t.skin : tunable.includes(name) ? name : tunable[0] ?? ''
     const tMode = t.mode
     const s = (tSkin && (await readSettings($, tSkin))) || null
