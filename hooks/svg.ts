@@ -127,13 +127,16 @@ export function buildSvg(frames: string[], ms: number, look: SvgLook, frame = FR
     : repeats
       ? `#s{animation:r ${loop.toFixed(4)}s step-end infinite}@keyframes r{${shown.map((at, j) => `${at.map(i => `${((i / count) * 100).toFixed(4)}%`).join(',')}{transform:translateY(-${fx(j * step, 3)}px)}`).join('')}}`
       : `#s{animation:r ${loop.toFixed(4)}s steps(${count}) infinite}@keyframes r{from{transform:translateY(0)}to{transform:translateY(-${fx(count * step, 3)}px)}}`
+  // A loop moves in steps, and with nothing else moving on screen the desktop app was seen to show
+  // only about half of them. So a speck in the background's own color, never seen, moves all the time.
+  const wake = count < 2 ? '' : '#w{animation:w 1s linear infinite alternate}@keyframes w{to{transform:translateX(4px)}}'
   const fade = look.fade ? `#f{animation:f ${look.fade}ms ease-out both}@keyframes f{from{opacity:0}to{opacity:1}}` : ''
   return (
     // data-frame: where the drawing is inside the frame, for carryOver
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${frame.width} ${frame.height}" data-frame="${x0} ${w} ${h}" width="100%" height="100%" preserveAspectRatio="xMidYMid meet" style="display:block;overflow:hidden;background:${look.background}">` +
     // font-size-adjust holds whatever font the app has to the grid's 0.6em per character;
     // white-space keeps the spaces that center each row
-    `<style>text{font:10px ui-monospace,Menlo,Consolas,"DejaVu Sans Mono",monospace;font-size-adjust:ch-width .6;white-space:pre;text-anchor:middle;fill:${look.ink}}${roll}${fade}</style>` +
+    `<style>text{font:10px ui-monospace,Menlo,Consolas,"DejaVu Sans Mono",monospace;font-size-adjust:ch-width .6;white-space:pre;text-anchor:middle;fill:${look.ink}}${roll}${wake}${fade}</style>` +
     `<defs><clipPath id="c"><rect x="${x0}" width="${w}" height="${h}"/></clipPath>${glow}</defs>` +
     `<g transform="matrix(${fx(fit, 8)} 0 0 ${fx(fit, 8)} ${fx(tx, 3)} ${fx(ty, 3)})">` +
     `<g id="f">` +
@@ -144,6 +147,7 @@ export function buildSvg(frames: string[], ms: number, look: SvgLook, frame = FR
     `<g${glow ? ' filter="url(#g)"' : ''}><g clip-path="url(#c)"><g id="s">${strip}</g></g></g>` +
     `</g>` +
     `</g>` +
+    (wake && `<rect id="w" width="2" height="2" fill="${look.background}"/>`) +
     `</svg>`
   )
 }
@@ -249,6 +253,12 @@ function flightFrame(p: FlightFrame, dy: number): string {
 
 /** How long, in ms, a change's first drawing takes to fade in over what is showing. */
 export const COME_IN = 250
+/**
+ * How long, in ms, a change's drawings are up before any of them shows. Their clocks start before
+ * the app has painted them; without this wait the first picture of a flight would come late and
+ * already half faded in.
+ */
+export const LEAD = 300
 /** At a hand-over both drawings play the same frames for twice this long, in ms: the one on top waits this long, then fades out in as long. */
 export const HAND = 100
 
@@ -258,7 +268,7 @@ export const HAND = 100
  * where their sizes even out.
  *
  * They go up together, one over another with the first on top, over the loop
- * they lead to (see underFlight). The app starts the clocks of drawings it
+ * they lead to (see underFlight), LEAD before the run begins. The app starts the clocks of drawings it
  * loads together on the same frame, so the run is timed by those clocks alone,
  * however long the drawings take to get there. Each is see-through around what it
  * draws, and shows and hides itself: the first fades in over what was showing; the
@@ -271,8 +281,9 @@ export const HAND = 100
 export function stripSvgs(items: { frame: FlightFrame; ms: number }[], until: number, look: { background: string; ink: string; glow: number; blur: [number, number] }, box: { width: number; height: number }, limit = SVG_LIMIT): string[] {
   const W = box.width
   const H = box.height
-  const starts: number[] = []
-  let t = 0
+  const starts: number[] = [] // by the drawings' own clocks
+  let t = LEAD
+  until += LEAD
   for (const it of items) {
     starts.push(t)
     t += it.ms
@@ -291,7 +302,7 @@ export function stripSvgs(items: { frame: FlightFrame; ms: number }[], until: nu
     for (let i = from; i <= to; i++) keys += `${span ? (((starts[i]! - starts[from]!) / span) * 100).toFixed(4) : 0}%{transform:translateY(-${(i - from) * H}px)}`
     const roll = to > from ? `#s{animation:r ${span.toFixed(1)}ms step-end ${starts[from]!.toFixed(1)}ms both}@keyframes r{${keys}}` : ''
     const at = (ms: number) => `${fx((ms / end) * 100, 3)}%`
-    const comes = from ? `0%,${at(COME_IN + HAND)}{opacity:0}${at(COME_IN + 2 * HAND)}` : `0%{opacity:0}${at(COME_IN)}`
+    const comes = from ? `0%,${at(LEAD + COME_IN + HAND)}{opacity:0}${at(LEAD + COME_IN + 2 * HAND)}` : `0%,${at(LEAD)}{opacity:0}${at(LEAD + COME_IN)}`
     const show = `#v{animation:v ${end.toFixed(1)}ms linear both}@keyframes v{${comes},${at(next + HAND)}{opacity:1}to{opacity:0}}`
     const glow = look.glow > 0
       ? `<filter id="g" x="-10%" y="-10%" width="120%" height="120%" color-interpolation-filters="sRGB"><feGaussianBlur in="SourceGraphic" stdDeviation="${blur.toFixed(1)}" result="b"/><feComponentTransfer in="b" result="c"><feFuncA type="linear" slope="${(look.glow * 4).toFixed(2)}"/></feComponentTransfer><feMerge><feMergeNode in="c"/><feMergeNode in="SourceGraphic"/></feMerge></filter>`
@@ -341,7 +352,7 @@ export const startedAt = (svg: string, ms: number) =>
 export const underFlight = (svg: string, ms: number) =>
   startedAt(svg, ms)
     .replace(/(<svg [^>]*?);background:[^;"]+"/, '$1"')
-    .replace(/#f\{animation:f [^}]*\}@keyframes f\{from\{opacity:0\}to\{opacity:1\}\}/, `#f{animation:f ${COME_IN + 2 * HAND}ms linear both}@keyframes f{0%{opacity:0}50%{opacity:.07}to{opacity:1}}`)
+    .replace(/#f\{animation:f [^}]*\}@keyframes f\{from\{opacity:0\}to\{opacity:1\}\}/, `#f{animation:f ${COME_IN + 2 * HAND}ms linear ${LEAD}ms both}@keyframes f{0%{opacity:0}50%{opacity:.07}to{opacity:1}}`)
 
 /** A loop's drawing that comes in at once, on its background from the first paint. */
 export const withoutFade = (svg: string) => svg.replace(/#f\{animation:f [^}]*\}/, '')

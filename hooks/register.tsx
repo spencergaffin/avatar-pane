@@ -2,7 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, RenderChildren } from 'claude-code'
 
 import type { Layer, Mode, Mood, Stage, Tune } from '../types'
-import { bestSvg, carryOver, startedAt, stripSvgs, underFlight, withoutFade } from './svg'
+import { bestSvg, carryOver, LEAD, startedAt, stripSvgs, underFlight, withoutFade } from './svg'
 import type { SvgLook } from './svg'
 import { DENSITY, GROUND, figure, flight, placeLoop } from './murmur'
 import type { Placed } from './murmur'
@@ -203,7 +203,7 @@ async function fly($: EngineInterface, skin: string, mode: Mode) {
   const kind = was.skin !== skin ? 'avatar' : 'state'
   // it sets off once worked out, and never before the flight in the air has landed
   const landed = base.kind === 'flight' ? base.at + (base.flight.frames.length - 1) * base.flight.ms : 0
-  const at = Math.max(started + estimate[kind], landed + REST_MS)
+  const at = Math.max(started + estimate[kind] + LEAD, landed + REST_MS)
   const pose = await poseAt($, base, at, box)
   if (!pose) throw new Error('no pose to fly from')
   const place = placer(art, box)
@@ -230,12 +230,12 @@ async function fly($: EngineInterface, skin: string, mode: Mode) {
   // on the ground at either end, where the flight is the loops themselves
   const ground = Math.round(GROUND * (frames.length - 1)) * ms
   const worked = await $.clock.now()
-  // It goes up as it sets off, or once it can be drawn if that is later. Then it starts that
+  // It goes up LEAD before it sets off, or once it can be drawn if that is later. Then it starts that
   // much further into its run, never replaying what has shown: up to the liftoff the run is the
   // old loop, what is on screen anyway. A flight that could only come in once the flock is in
   // the air is worked out again, from where the avatar is by then (the estimate has learned to
   // allow longer).
-  const upAt = Math.max(at, worked + drawTook)
+  const upAt = Math.max(at, worked + drawTook + LEAD)
   const late = upAt - at > ground
   const look = lookOf(all[skin]!, mode)
   const parts = late
@@ -254,7 +254,7 @@ async function fly($: EngineInterface, skin: string, mode: Mode) {
   if (!late) drawTook = Math.round(Math.max(drawTook * 0.8, (done - worked) * 1.3 + 30))
   if (late || overtaken()) return
   if (!parts.length) throw new Error('flight too large to draw')
-  if (done < upAt) await $.clock.sleep(upAt - done)
+  if (done < upAt - LEAD) await $.clock.sleep(upAt - LEAD - done)
   if (overtaken()) return
   await launch($, { id, frames, ms, parts, to: { skin, mode, start } }, upAt, at, base)
 }
@@ -273,8 +273,8 @@ function trimRun<T extends { ms: number }>(items: T[], cut: number): T[] {
 
 /**
  * Sends a worked-out flight: the loop it lands in and, over it, its drawings, the first on top,
- * all in one change of the pane, so that they start together. It set off at `at`, and goes up
- * at `upAt` (later, if it was late).
+ * all in one change of the pane, so that they start together. It set off at `at`, and shows from
+ * `upAt` (later, if it was late), LEAD from now.
  */
 async function launch($: EngineInterface, f: Flight, upAt: number, at: number, base: Showing) {
   flights.set(f.id, f)
@@ -287,10 +287,10 @@ async function launch($: EngineInterface, f: Flight, upAt: number, at: number, b
   await update($, stage, s => {
     loop = s.next
     const flying = f.parts.map((_, k) => ({ ...own, id: loop + 1 + k, flight: { id: f.id, part: last - k } }))
-    return { next: loop + 1 + f.parts.length, layers: [...s.layers, { ...own, id: loop, lands: end - upAt }, ...flying] }
+    return { next: loop + 1 + f.parts.length, layers: [...s.layers, { ...own, id: loop, lands: end - upAt + LEAD }, ...flying] }
   })
   $.clock.after(COVERED_MS, () => takeAway($, l => l.id < loop))
-  $.clock.after(end - upAt + DROP_MS, async () => {
+  $.clock.after(end - upAt + LEAD + DROP_MS, async () => {
     // if another flight has gone up since, what it covers goes with it
     if (showing?.kind !== 'flight' || showing.flight !== f) return
     showing = { kind: 'loop', ...f.to, at: end }

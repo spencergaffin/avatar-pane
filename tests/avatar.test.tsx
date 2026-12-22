@@ -1,6 +1,6 @@
 import { expect, mock, test } from 'claude-code/testing'
 import { FIGURES, GROUND, figure, finish, flight, type Placed } from '../hooks/murmur'
-import { stripSvgs } from '../hooks/svg'
+import { LEAD, stripSvgs } from '../hooks/svg'
 
 const PANE = {
   plugin: 'avatar-pane',
@@ -257,17 +257,19 @@ test('a flight\'s drawings take turns by their own clocks, and nothing shows bet
     expect(svg).not.toContain('color-scheme')
     expect(svg.length).toBeLessThanOrEqual(4500)
   }
-  for (let t = 1; t < 2700; t += 4) {
-    const due = [t - 0.5, t + 0.5].map(at => `#${Math.min(78, Math.floor(at / ms))}`)
+  for (let t = 1; t < LEAD + 2700; t += 4) {
+    const due = [t - 0.5, t + 0.5].map(at => `#${Math.max(0, Math.min(78, Math.floor((at - LEAD) / ms)))}`)
     let under = 1 // how much of what is under them shows
     for (const svg of parts) {
       const { opacity, row } = shown(svg, t)
       if (opacity * under > 0.001) expect(due).toContain(row)
       under *= 1 - opacity
     }
-    // what was showing is covered within a quarter second, and the loop is uncovered at touchdown
-    if (t >= 250 && t <= until + 100) expect(under).toBeLessThan(0.001)
-    if (t >= until + 200) expect(under).toBe(1)
+    // nothing shows until the app has had time to draw them; then what was showing is covered
+    // within a quarter second, and the loop is uncovered at touchdown
+    if (t <= LEAD) expect(under).toBe(1)
+    if (t >= LEAD + 250 && t <= LEAD + until + 100) expect(under).toBeLessThan(0.001)
+    if (t >= LEAD + until + 200) expect(under).toBe(1)
   }
 })
 
@@ -287,6 +289,9 @@ test('a change of state goes up whole, over what was showing, and nothing alread
   const first = same(await layersOf(ui))
   expect(ids(first)).toEqual(['0'])
   expect(first[0]!.svg).toContain('@keyframes f{from{opacity:0}')
+  // a speck in the background's color never stops moving, so the app keeps showing every frame
+  expect(first[0]!.svg).toContain('#w{animation:w 1s linear infinite alternate}')
+  expect(first[0]!.svg).toContain('<rect id="w" width="2" height="2" fill="#04110b"/>')
   // every drawing has the one outline, the pane's, so the app scales them all alike
   expect(first[0]!.svg).toContain('viewBox="0 0 560 462"')
 
@@ -318,20 +323,20 @@ test('a change of state goes up whole, over what was showing, and nothing alread
     expect(svg).toContain('viewBox="0 0 560 462"')
     expect(svg.length).toBeLessThanOrEqual(131072)
   }
-  // it starts on the idle loop's frame on screen as it sets off (frame 60 at 2 s, so frame 5)
-  expect(shown(parts[0]!, 0)).toEqual({ opacity: 0, row: row(5) })
-  expect(shown(parts[0]!, 250).opacity).toBeGreaterThan(0.99)
+  // it waits unseen for 300 ms, then starts on the idle loop's frame on screen (frame 69 at 2.3 s, so frame 3)
+  expect(shown(parts[0]!, 299)).toEqual({ opacity: 0, row: row(3) })
+  expect(shown(parts[0]!, 550).opacity).toBeGreaterThan(0.99)
   // it plays the 2.6 s flight at 30 frames a second up to touchdown (69 frames) and 200 ms of
   // the loop as that takes over (6); each drawing plays 200 ms (6 frames) into the next one's turn
   const keys = parts.reduce((n, svg) => n + [...svg.matchAll(/%\{transform:translateY/g)].length, 0)
   expect(keys).toBeGreaterThanOrEqual(75 + 5 * (parts.length - 1))
   expect(keys).toBeLessThanOrEqual(75 + 7 * (parts.length - 1))
-  // the loop comes in under it, on the page itself, and is in step: at 2.6 s it is on the frame
-  // the flight lands on, the one closest to where it set off from (frame 5)
+  // the loop comes in under it, on the page itself, and is in step: at 2.9 s it is on the frame
+  // the flight lands on, the one closest to where it set off from (frame 3)
   expect(loop).not.toContain('overflow:hidden;background')
   expect(loop).toContain('infinite}')
-  expect(loopFrame(loop, 2600)).toBe(5)
-  for (const at of [2360, 2410, 2460]) expect(shown(parts.at(-1)!, at).row).toBe(row(loopFrame(loop, at)))
+  expect(loopFrame(loop, 2900)).toBe(3)
+  for (const at of [2660, 2710, 2760]) expect(shown(parts.at(-1)!, at).row).toBe(row(loopFrame(loop, at)))
 
   // a file is read while it flies: the label changes, and the flight goes on untouched
   const reading = $.tool.call({ tool: 'Read', file_path: '/a' })
@@ -340,20 +345,20 @@ test('a change of state goes up whole, over what was showing, and nothing alread
   expect(ids(await until(3950))).toEqual(ids(off))
   // what it covered goes two seconds after it was sent, and nothing else until the next flight
   expect(ids(await until(4050))).toEqual(ids(off).slice(1))
-  // which sets off 300 ms after this one lands (at 4.6 s), from the loop it landed in
+  // which sets off 300 ms after this one lands (at 4.9 s), and goes up as it lands, from the loop it landed in
   expect(ids(await until(4850))).toEqual(ids(off).slice(1))
   const next = await until(4900)
   expect(ids(next).slice(0, off.length - 1)).toEqual(ids(off).slice(1))
   const on2 = next.slice(off.length - 1)
-  expect(shown(on2.at(-1)!.svg, 0).row).toBe(row(14 % 11)) // 300 ms on from frame 5
-  expect(loopFrame(on2[0]!.svg, 2600)).toBe(3)
+  expect(shown(on2.at(-1)!.svg, 300).row).toBe(row(12 % 11)) // 300 ms on from frame 3
+  expect(loopFrame(on2[0]!.svg, 2900)).toBe(1)
   const drawn = JSON.stringify(await ui.drawn())
   expect(drawn).toContain('"key":"sheet"')
 
-  // it covers all of that, which goes at 6.9 s; a second after it lands (at 7.5 s) only its loop is left
+  // it covers all of that, which goes at 6.9 s; a second after it lands (at 7.8 s) only its loop is left
   expect(ids(await until(6850))).toEqual(ids(next))
   expect(ids(await until(6950))).toEqual(ids(on2))
-  expect(ids(await until(8450))).toEqual(ids(on2))
+  expect(ids(await until(8750))).toEqual(ids(on2))
   expect(ids(await until(11050))).toEqual([on2[0]!.id])
 
   // the file is read: back to "thinking"
