@@ -240,7 +240,7 @@ async function restOf($: EngineInterface, skin: string, mode: Mode, when: When, 
     const k = Math.floor(Math.random() * play.loop.length)
     play.loop = [...play.loop.slice(k), ...play.loop.slice(0, k)]
   }
-  return { skin, mode, film, play, look, when, begin }
+  return { skin, mode, film, play, look: film.dots ? { ...look, dots: film.dots } : look, when, begin }
 }
 
 /** What a change shows from `at` on, for a flight to leave from: its own flight, while that lasts, or what it ended in. */
@@ -649,7 +649,7 @@ function svgFor($: EngineInterface, name: string, skin: Skin, mode: Mode): Promi
 }
 
 /** A loop as the desktop app plays it: each frame once, and the order they are shown in. */
-type Film = { frames: string[]; order: number[]; ms: number; dance: Dance | null; place: (frame: string) => Placed; /** How wide its glow is, in pixels. */ bloom: number }
+type Film = { frames: string[]; order: number[]; ms: number; dance: Dance | null; dots?: [number, number][]; place: (frame: string) => Placed; /** How wide its glow is, in pixels. */ bloom: number }
 
 const reels = new Map<string, Promise<Film | null>>()
 
@@ -669,8 +669,10 @@ function filmOf($: EngineInterface, name: string, skin: Skin, mode: Mode): Promi
       if (!best?.frames.length) return null
       const frames = look.dance ? best.frames : [...new Set(best.frames)]
       const at = new Map(frames.map((f, i) => [f, i]))
-      const place = placeLoop(best.frames, FRAME)
-      return { frames, order: best.frames.map(f => at.get(f)!), ms: look.msPerFrame ?? speed, dance: look.dance ?? null, place, bloom: (FRAME.width - 2 * (place('').ox - 6 * place('').s)) / 40 }
+      const dots = long ? look.dots : undefined
+      const onGrid = placeLoop(best.frames, FRAME)
+      const place = (frame: string): Placed => (dots ? { ...onGrid(frame), dots } : onGrid(frame))
+      return { frames, dots, order: best.frames.map(f => at.get(f)!), ms: look.msPerFrame ?? speed, dance: look.dance ?? null, place, bloom: (FRAME.width - 2 * (place('').ox - 6 * place('').s)) / 40 }
     })()
     reels.set(key, film)
   }

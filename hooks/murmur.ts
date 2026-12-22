@@ -30,7 +30,7 @@ const CH = 12
  * A frame of a loop also carries its loop's center column (twice it), so it is
  * drawn exactly as the loop draws it (see svg.ts).
  */
-export type Placed = { s: number; ox: number; oy: number; lines: string[]; c2?: number }
+export type Placed = { s: number; ox: number; oy: number; lines: string[]; c2?: number; dots?: [number, number][] }
 export type Box = { width: number; height: number }
 
 /** Twice the column every row of these frames is centered on (as svg.ts centers a loop). */

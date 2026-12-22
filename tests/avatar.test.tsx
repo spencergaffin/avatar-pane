@@ -535,6 +535,13 @@ test('what stands still in a loop is drawn once, and nothing is lost', () => {
   expect(moving).toEqual(['   a\n ', '   b\n ', '  cb\n '])
 })
 
+test('dots off the grid are drawn where they are, once, and not their marks', () => {
+  const look = { background: '#04110b', ink: '#bdf7c8', mid: '', faint: '', ramp: null, glow: 0, dots: [[1.5, 0.5], [2.1, 0.7]] as [number, number][] }
+  const [svg] = loopDrawings(['a\u00b7\u00b7b', 'c\u00b7\u00b7d'], { intro: [], loop: [0, 1] }, 33, look, { begin: 0 }).map(d => d(0))
+  expect(svg).not.toContain('\u00b7')
+  expect(svg!.match(/<text x="-3 0.6"[^>]*>\.\.<\/text>/g)?.length).toBe(1)
+})
+
 test('on a film strip the next frame is always near', () => {
   // round and round; there and back; and a dance, whose spin goes round within it
   const far = (n: number, shown: number[]) => {

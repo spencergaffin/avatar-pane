@@ -41,6 +41,11 @@ export type SkinMode = {
    * (faint to heavy), from `ink2` (faint) to `ink` (heavy), with a soft glow.
    */
   ramp?: string
+  /**
+   * Dots that stand still, each [column, row] in characters of the `draw` size, whole or not: a finer curve than the grid has room
+   * for. The frames have \u00b7 in the cells they lie in, for flights to take up; where the dots are drawn, those are not.
+   */
+  dots?: [number, number][]
   /** A loop whose frames are a dance's clips, played by its rules (see dance.ts) rather than in order. */
   dance?: { clips: [number, number, number]; round: number }
   /** A loop that is as good begun anywhere in it, and begins somewhere else each time. */
