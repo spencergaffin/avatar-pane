@@ -37,12 +37,15 @@ const CLOUD = (cols: number, n: number) => Array.from({ length: n }, (_, i) =>
 const LONG = CLOUD(60, 300)
 const FLOCK = { ...SKIN, draw: 64, modes: Object.fromEntries(Object.entries(SKIN.modes).map(([m, look]) => [m, { ...look, anywhere: true, stream: { dir: 'ascii/flock', sizes: [['48', 48]], count: 20 } }])) }
 
+// The black hole's done: 300 frames, begun on the 250th as it opens, and all gone 130 frames later
+const HOLE = { ...FLOCK, modes: { ...FLOCK.modes, done: { ...FLOCK.modes.done, anywhere: false, gone: { frame: 80, at: [0.5, 0.5], opens: 250 } } } }
+
 function disk(on: Parameters<Parameters<typeof test>[1]>[1], files: Record<string, string>) {
   on('fs.list', () => ({ value: ['monkey', 'flock', 'black-hole'].map(name => ({ name, kind: 'dir' as const, size: 0, mtimeMs: 0, isLink: false })) }))
   on('fs.read', (_, e) => {
     const path = String(e.path)
     if (path.endsWith('/ascii/monkey/skin.json')) return { value: JSON.stringify(SKIN) }
-    if (/\/ascii\/(flock|black-hole)\//.test(path)) return { value: path.endsWith('skin.json') ? JSON.stringify(FLOCK) : (path.endsWith('-64.txt') ? LONG : CLOUD(40, 20)).join('\f') }
+    if (/\/ascii\/(flock|black-hole)\//.test(path)) return { value: path.endsWith('skin.json') ? JSON.stringify(path.includes('black-hole') ? HOLE : FLOCK) : (path.endsWith('-64.txt') ? LONG : CLOUD(40, 20)).join('\f') }
     if (path.endsWith('.txt')) return { value: FRAMES.join('\f') }
     const name = Object.keys(files).find(f => path.endsWith(f))
     if (name) return { value: files[name]! }
@@ -173,6 +176,17 @@ test('/avatar tour plays every state of each avatar in turn, then lets go; anoth
   expect((await avatar('black hole')).text).toContain('Avatar is now "black-hole"')
   expect((await avatar('tour black hole > monkey')).text).toContain('black-hole > monkey')
   expect((await avatar('tour nobody')).text).toContain('No skin called "nobody"')
+
+  // a tour begun over another goes back to the avatar that was on before both; so does any other command
+  await avatar('tour flock')
+  await pass(4000)
+  await avatar('tour monkey')
+  await pass(60000)
+  expect((await avatar('')).text).toContain('(now: black-hole)')
+  await avatar('tour flock')
+  await pass(4000)
+  await avatar('show done')
+  expect((await avatar('')).text).toContain('(now: black-hole)')
 })
 
 test('remote surfaces get the loop as one self-playing SVG at the chosen width', async ($, on) => {
@@ -430,6 +444,36 @@ test('an avatar becomes the Flock avatar and another avatar, each change up in o
   await avatar('monkey')
   const monkey = await settled()
   expect(monkey.last.length).toBe(1)
+  await ui.unmount()
+})
+
+test('a state that comes to an end of its own is seen through to it once, then "idle" takes off there', { timeoutMs: 30000 }, async ($, on) => {
+  const clock = pane($, on)
+  on('turn.complete', () => ({ text: '' }))
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const avatar = (args: string) => $.command.run({ command: 'avatar', args, origin: { kind: 'composer' }, presentation: { isFullscreen: true, columns: 120 } })
+  let t = 0
+  const seen: { id: string; t: number }[] = []
+  const pass = async (ms: number) => {
+    for (const end = t + ms; t < end; t += 50) {
+      await clock.advance(50)
+      await clock.settle()
+      for (const id of changes(await layersOf(ui))) if (!seen.some(s => s.id === id)) seen.push({ id, t })
+    }
+  }
+  await pass(500)
+  await avatar('black-hole')
+  await pass(7000)
+  const before = seen.length
+  await $.turn.complete({ reason: 'answer', answer: 'Done.', durationMs: 1000, isAborted: false, turnId: 't1' })
+  await pass(24000)
+  const [done, idle, ...more] = seen.slice(before)
+  expect(more).toEqual([])
+  // up with it, a flight of some 2.3 s, and 130 frames to its end: the next goes up a little before that, not a round later
+  const took = idle!.t - done!.t
+  expect(took).toBeGreaterThan(5000)
+  expect(took).toBeLessThan(900 + 2300 + 130 * 33.4 + 500)
   await ui.unmount()
 })
 

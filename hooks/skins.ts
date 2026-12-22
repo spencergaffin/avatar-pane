@@ -49,9 +49,10 @@ export type SkinMode = {
   storm?: { calm: number; burst: number }
   /**
    * A loop that comes to nothing: by `frame`, all of it has gone into a hole `at` a place (as shares of its width and height).
-   * It is seen through to there before the avatar goes back to "idle", which then comes out of that hole.
+   * It is seen through to there, once, before the avatar goes back to "idle", which then comes out of that hole.
+   * `opens`: the frame it begins on, as it opens out of the hole again.
    */
-  gone?: { frame: number; at: [number, number] }
+  gone?: { frame: number; at: [number, number]; opens?: number }
   /** States whose picture is much the same as this one's: from here to there it only shifts (see `shift` in murmur.ts), and nothing flies. */
   near?: Mode[]
   ink?: string

@@ -210,6 +210,7 @@ const HOLE = (() => { const { span, cx, cy } = CALM(0); return [0.5 + cx / span,
  * way: how many trips from rim to hole have gone by; fold: how far it has folded in, 0 to 1.
  */
 const FOLDS = 0.18, GONE = 0.76, BACK = 0.83 // shares of the loop: when it begins to fold, when all of it is in, and when it comes out again
+const OPENS = 0.932 // where one comes in on it: as it opens out of the hole, already of some size
 const TRIP = 6.5 // seconds from the rim to the hole, at its slowest
 function swallow(seconds) {
   const n = 3000, pace = u => 1 + 1.1 * soft(u, FOLDS, GONE) * (1 - soft(u, GONE, 1)), sum = [0]
@@ -409,7 +410,7 @@ for (const name of names) {
 }
 const modes = Object.fromEntries(Object.entries(LABELS).map(([name, label]) => [name, {
   color: '#bdf7c8', label, ramp: RAMP.trim(), msPerFrame: 1000 / FPS, ...(STATES[name]?.storm ? { storm: { calm: CALM_S * FPS, burst: BURST * FPS } } : {}),
-  ...(STATES[name]?.swallow ? { gone: { frame: Math.ceil(GONE * STATES[name].seconds * FPS), at: HOLE } } : {}),
+  ...(STATES[name]?.swallow ? { gone: { frame: Math.ceil(GONE * STATES[name].seconds * FPS), at: HOLE, opens: Math.round(OPENS * STATES[name].seconds * FPS) } } : {}),
   ...(STATES[name]?.storm || STATES[name]?.swallow ? {} : { anywhere: true }),
   ...(name === 'idle' ? { near: ['thinking'] } : name === 'thinking' ? { near: ['idle'] } : {}), // one hole, seen from the same place
   frames: name === 'talking' ? [murmuration({ ...WRITING, fps: FPS, cols: 62, rows: 26 }).frame(60)] : made(STATES[name], 72, 30, 4, 0),

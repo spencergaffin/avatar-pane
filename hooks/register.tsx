@@ -30,6 +30,7 @@ type Options = { skin?: string; speed?: number }
 
 const FADE_MS = 300 // cross-fade between states
 const DONE_MS = 8000 // how long "done" lasts: the flight there takes the first half
+const LOOK_MS = 500 // how often it is looked whether it is up
 const GLOW = 0.25 // glow strength, as Charlight's own default
 // Every skin draws in the same box, so a tall shape and a wide one come out the same size:
 // 560 x 462 at the default width, the monkey's own shape.
@@ -58,8 +59,11 @@ async function setMood($: EngineInterface, mode: Mode, tool: string | null = nul
 }
 
 /** Back to "idle" in a while, unless something changes first. */
-function restSoon($: EngineInterface) {
-  doneTimer = $.clock.after(DONE_MS, () => void setMood($, 'idle'))
+function restSoon($: EngineInterface, waited = 0) {
+  // what comes to an end of its own is waited for by the flight back (see `fly`): so that may be asked for as soon as it is up
+  const up = current?.sent && current.to.mode === live.mode && current.to.gone !== undefined
+  if (up || waited >= DONE_MS) void setMood($, 'idle')
+  else doneTimer = $.clock.after(LOOK_MS, () => restSoon($, waited + LOOK_MS))
 }
 
 /** The words `/avatar show` takes for each state: its own name, or what the pane calls it. */
@@ -84,13 +88,17 @@ async function showMood($: EngineInterface, mode: Mode, tool: string | null = nu
 
 const TOUR = ['donut', 'flock', 'monkey', 'flock', 'donut']
 const STOP_MS = 8000 // a stop: the flight there takes about the first four seconds of it
-const ENDS_MS = 2500 // and longer for a state that comes to an end of its own
-/** Which tour is on; any other `/avatar` command ends it. */
+const NEXT_MS = 3000 // besides the time to work it out, how long before a flight takes off it has to be asked for
+const ENDS_MS = 5000 // and about so much longer for a state that comes to an end of its own
+/** Which tour is on, 0 for none; any other `/avatar` command ends it. */
 let tour = 0
+let tours = 0
+/** The avatar that was on before the tours: the one to go back to. */
+let home: string | null = null
 
 async function runTour($: EngineInterface, route: string[]) {
-  const mine = ++tour
-  const own = await currentSkin($)
+  const mine = (tour = ++tours)
+  home ??= await currentSkin($)
   for (const skin of route) {
     for (const mode of MODES) {
       const before = { skin: await currentSkin($), mode: (await read($, mood)).mode }
@@ -98,12 +106,23 @@ async function runTour($: EngineInterface, route: string[]) {
       await update($, skinName, () => skin)
       await showMood($, mode, null)
       await advance($, before)
-      await $.clock.sleep(STOP_MS + ((await allSkins($))[skin]?.modes[mode].gone ? ENDS_MS : 0))
+      await $.clock.sleep(STOP_MS)
+      // one that comes to an end is seen through to it: on we go in time for the next flight to take off there
+      const c = current
+      const over = c?.sent && c.to.skin === skin && c.to.mode === mode ? ends(c) : null
+      if (tour === mine && over !== null) await $.clock.sleep(Math.max(0, over - (await $.clock.now()) - work - NEXT_MS))
       if (tour !== mine) return
     }
   }
-  // back to the avatar that was on, and to what Claude is doing
+  await endTour($)
+}
+
+/** Ends the tour that is on: back to the avatar that was on before, and to what Claude is doing. */
+async function endTour($: EngineInterface) {
   const before = { skin: await currentSkin($), mode: (await read($, mood)).mode }
+  const own = home ?? before.skin
+  tour = 0
+  home = null
   held = null
   await update($, skinName, () => own)
   await showMood($, live.mode, live.tool)
@@ -149,6 +168,7 @@ const TRIP_MS = 130 // from a change here to the fetch it brings about, if none 
 const AFTER_MS = 500 // once a flight is down, before what it covered is taken away
 const LABEL_MS = 350 // how long the label waits for a flight to go up with
 const SETTLE_MS = 300 // a state that is over sooner than this is passed by
+const CLOSING_MS = 1200 // so shortly before all has gone into its hole, a change waits for that
 const COVERED_MS = 430 // from a flight's takeoff until, however late the app has it, it covers what was there: only then may that be taken away
 const TURN_MS = 1500 // a flight goes on for this long at least before it turns to somewhere else
 const UNSEEN_MS = 6000 // no fetch for so long: nobody is looking
@@ -156,7 +176,7 @@ const UNSEEN_MS = 6000 // no fetch for so long: nobody is looking
 /** When a change begins, in `$.clock.now()` ms: settled as the app fetches it. */
 type When = { at: number }
 /** What a change ends in: `begin` ms into the change it starts to play. */
-type Loop = { skin: string; mode: Mode; film: Film; play: Play; look: SvgLook; when: When; begin: number }
+type Loop = { skin: string; mode: Mode; film: Film; play: Play; /** How many frames into it all has gone (see `gone` in skins.ts). */ gone?: number; look: SvgLook; when: When; begin: number }
 
 type Change = {
   id: number
@@ -246,11 +266,14 @@ async function restOf($: EngineInterface, skin: string, mode: Mode, when: When, 
     const k = Math.floor(Math.random() * play.loop.length)
     play.loop = [...play.loop.slice(k), ...play.loop.slice(0, k)]
   }
-  return { skin, mode, film, play, look, when, begin }
+  const first = film.gone?.opens ?? 0
+  if (first) play.loop = [...play.loop.slice(first), ...play.loop.slice(0, first)]
+  const gone = film.gone && (film.gone.frame - first + play.loop.length) % play.loop.length
+  return { skin, mode, film, play, gone, look, when, begin }
 }
 
 /** When what a change ends in has all gone into its hole, for the first time (see `gone` in skins.ts), in `$.clock.now()` ms; null for one that goes on for ever. */
-const ends = (c: Change) => (c.to.film.gone === undefined ? null : c.when.at + c.to.begin + c.to.film.gone * c.to.film.ms)
+const ends = (c: Change) => (c.to.gone === undefined ? null : c.when.at + c.to.begin + c.to.gone * c.to.film.ms)
 
 /** What a change shows from `at` on, for a flight to leave from: its own flight, while that lasts, or what it ended in. */
 function endAt(c: Change, at: number): End {
@@ -324,14 +347,16 @@ async function fly($: EngineInterface, want: { skin: string; mode: Mode }) {
   // what is up has its own time only once the app has it
   if (!(await within(UNSEEN_MS, was.fetched))) return afresh($)
   // What comes to an end of its own is seen through to there on the way back to "idle", and on a tour: the flock lifts
-  // off just as the last of it has gone. (If it has been round since, that is the next time.)
+  // off just as the last of it has gone. (For one held on it to watch, that is the next time it has. One that can't be
+  // caught any more is left as it opens again, not seen a second time.)
   let end = -Infinity
   const over = want.skin === was.to.skin && want.mode === 'idle' || tour ? ends(was) : null
   if (over !== null) {
     const soon = () => work + TRIP_MS + FETCH_MS / 2 + LEAD + 40
     const round = was.to.play.loop.length * was.to.film.ms
     const now = await $.clock.now()
-    end = over - LIFTS + Math.max(0, Math.ceil((now + soon() - (over - LIFTS)) / round)) * round
+    const rounds = Math.ceil((now + soon() - (over - LIFTS)) / round)
+    end = rounds <= 0 ? over - LIFTS : now > over + round / 2 ? over - LIFTS + rounds * round : -Infinity
     for (let t = now; t < end - soon() - 100; t = await $.clock.now()) {
       await $.clock.sleep(Math.min(150, end - soon() - t))
       if (wanted !== want) return
@@ -340,7 +365,21 @@ async function fly($: EngineInterface, want: { skin: string; mode: Mode }) {
   const started = await $.clock.now()
 
   // ---- when: just after the next fetch ----
-  const at = Math.max(Math.max(started + work + TRIP_MS, lastFetch + FETCH_MS) + LEAD + 40, was.flight ? was.when.at + TURN_MS : 0, end)
+  let at = Math.max(Math.max(started + work + TRIP_MS, lastFetch + FETCH_MS) + LEAD + 40, was.flight ? was.when.at + TURN_MS : 0, end)
+  let births = end !== -Infinity
+  const first = ends(was)
+  if (!births && first !== null && at > first - LIFTS - CLOSING_MS) {
+    // Anything else doesn't wait for such an end. But when that has all but come, there is next to nothing left to fly with: so it, too,
+    // comes out of the hole. And as it only just opens again, it is given until there is enough of it.
+    const { ms, gone } = was.to.film
+    const n = was.to.play.loop.length
+    const past = (((at - first) % (n * ms)) + n * ms) % (n * ms) // since all was gone last
+    const next = n * ms - LIFTS - past
+    const opened = (((gone!.opens ?? 0) - gone!.frame + n) % n) * ms
+    if (next >= 0 && next < CLOSING_MS) at += next
+    else if (past > gone!.none * ms - LIFTS && past < opened) at += opened - past
+    births = next < CLOSING_MS || past <= gone!.none * ms - LIFTS
+  }
   // ---- where to, and through what ----
   const when = { at }
   const to = await restOf($, want.skin, want.mode, when, 0, was.to.mode)
@@ -357,7 +396,7 @@ async function fly($: EngineInterface, want: { skin: string; mode: Mode }) {
   // between two states that look much the same, and with nothing in the air, it only shifts
   const level = !was.flight || was.flight.shifts || at >= was.when.at + was.flight.lands
   const near = level && want.skin === was.to.skin && was.to.film.near.includes(want.mode)
-  const f = (near ? await worked(shift(from, into)) : null) ?? (wanted === want ? await worked(murmuration(from, into, flown++, FRAME, over === null ? 0 : born++)) : undefined)
+  const f = (near ? await worked(shift(from, into)) : null) ?? (wanted === want ? await worked(murmuration(from, into, flown++, FRAME, births ? born++ : 0)) : undefined)
   if (!f) return
   to.begin = f.lands
   const stays = loopDrawings(to.film.frames, to.play, to.film.ms, to.look, { begin: f.lands, on: 60 })
@@ -680,7 +719,7 @@ function svgFor($: EngineInterface, name: string, skin: Skin, mode: Mode): Promi
 }
 
 /** A loop as the desktop app plays it: each frame once, and the order they are shown in. */
-type Film = { frames: string[]; near: Mode[]; order: number[]; ms: number; dance: Dance | null; storm?: SkinMode['storm']; /** The frame, in the order they come, by which all has gone. */ gone?: number; place: (frame: string) => Placed; /** How wide its glow is, in pixels. */ bloom: number }
+type Film = { frames: string[]; near: Mode[]; order: number[]; ms: number; dance: Dance | null; storm?: SkinMode['storm']; /** The frames, in the order they come, by which all has gone and on which it begins, and for how many there is nothing. */ gone?: NonNullable<SkinMode['gone']> & { none: number }; place: (frame: string) => Placed; /** How wide its glow is, in pixels. */ bloom: number }
 
 const reels = new Map<string, Promise<Film | null>>()
 
@@ -704,10 +743,12 @@ function filmOf($: EngineInterface, name: string, skin: Skin, mode: Mode): Promi
       // baked files have every frame; shorter versions of a loop don't come to the same end
       const gone = long ? look.gone : undefined
       const nothing = gone && best.frames[gone.frame]
+      let none = 0 // for how many frames there is nothing
+      while (gone && none < best.frames.length && best.frames[(gone.frame + none) % best.frames.length] === nothing) none++
       const { ox, oy } = lay('')
       const hole = gone && { x: ox + gone.at[0] * (FRAME.width - 2 * ox), y: oy + gone.at[1] * (FRAME.height - 2 * oy) }
       const place = (frame: string): Placed => (hole && frame === nothing ? { ...lay(frame), hole } : lay(frame))
-      return { frames, near: look.near ?? [], storm: long ? look.storm : undefined, gone: gone?.frame, order: best.frames.map(f => at.get(f)!), ms: look.msPerFrame ?? speed, dance: look.dance ?? null, place, bloom: (FRAME.width - 2 * (place('').ox - 6 * place('').s)) / 40 }
+      return { frames, near: look.near ?? [], storm: long ? look.storm : undefined, gone: gone && { ...gone, none }, order: best.frames.map(f => at.get(f)!), ms: look.msPerFrame ?? speed, dance: look.dance ?? null, place, bloom: (FRAME.width - 2 * (place('').ox - 6 * place('').s)) / 40 }
     })()
     reels.set(key, film)
   }
@@ -832,20 +873,19 @@ export const register: Register = (on, options) => {
     const want = e.args.trim().toLowerCase().replace(/\bblack ?hole\b/g, 'black-hole')
     await $.ui.open({ id: PANE, title: TITLE, columns: 80 })
     const all = await allSkins($)
-    if (tour) {
-      // any other command ends a tour, and what it held
-      tour++
-      held = null
-    }
+    const touring = tour > 0
     if (want === 'tour' || want.startsWith('tour ')) {
       const route = want.slice(4).trim().split(/[\s,>]+/).filter(Boolean)
       const unknown = route.find(name => !all[name])
+      if (unknown && touring) await endTour($)
       if (unknown) return { text: `No skin called "${unknown}". Try one of: ${Object.keys(all).join(', ')}.` }
       const stops = route.length ? route : TOUR.filter(name => all[name])
       await update($, view, () => 'avatar')
       $.clock.after(0, () => runTour($, stops))
-      return { text: `Tour: ${stops.join(' > ')}, every state of each, ${Math.round((stops.length * MODES.length * STOP_MS) / 1000)} seconds. Any other /avatar command ends it.` }
+      return { text: `Tour: ${stops.join(' > ')}, every state of each, about ${Math.round(stops.reduce((ms, name) => ms + MODES.length * STOP_MS + (MODES.some(m => all[name]!.modes[m].gone) ? ENDS_MS : 0), 0) / 1000)} seconds. Any other /avatar command ends it.` }
     }
+    // any other command ends a tour
+    if (touring) await endTour($)
     if (want === 'tune') {
       await update($, view, () => 'tune')
       return { text: 'Avatar tuner opened in the pane.' }
