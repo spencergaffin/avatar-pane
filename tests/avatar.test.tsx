@@ -35,14 +35,14 @@ const SKIN = { background: '#04110b', modes: { idle: LOOK('Idle'), thinking: LOO
 const CLOUD = (cols: number, n: number) => Array.from({ length: n }, (_, i) =>
   Array.from({ length: 20 }, (_, y) => ' '.repeat((i + y) % 9) + '.~!#@!~.'.repeat(cols / 10) + String(i)).join('\n').padEnd(cols))
 const LONG = CLOUD(60, 300)
-const FLOCK = { ...SKIN, draw: 76, modes: Object.fromEntries(Object.entries(SKIN.modes).map(([m, look]) => [m, { ...look, anywhere: true, stream: { dir: 'ascii/flock', sizes: [['48', 48]], count: 20 } }])) }
+const FLOCK = { ...SKIN, draw: 64, modes: Object.fromEntries(Object.entries(SKIN.modes).map(([m, look]) => [m, { ...look, anywhere: true, stream: { dir: 'ascii/flock', sizes: [['48', 48]], count: 20 } }])) }
 
 function disk(on: Parameters<Parameters<typeof test>[1]>[1], files: Record<string, string>) {
   on('fs.list', () => ({ value: ['monkey', 'flock'].map(name => ({ name, kind: 'dir' as const, size: 0, mtimeMs: 0, isLink: false })) }))
   on('fs.read', (_, e) => {
     const path = String(e.path)
     if (path.endsWith('/ascii/monkey/skin.json')) return { value: JSON.stringify(SKIN) }
-    if (path.includes('/ascii/flock/')) return { value: path.endsWith('skin.json') ? JSON.stringify(FLOCK) : (path.endsWith('-76.txt') ? LONG : CLOUD(40, 20)).join('\f') }
+    if (path.includes('/ascii/flock/')) return { value: path.endsWith('skin.json') ? JSON.stringify(FLOCK) : (path.endsWith('-64.txt') ? LONG : CLOUD(40, 20)).join('\f') }
     if (path.endsWith('.txt')) return { value: FRAMES.join('\f') }
     const name = Object.keys(files).find(f => path.endsWith(f))
     if (name) return { value: files[name]! }

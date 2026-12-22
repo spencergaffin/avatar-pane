@@ -314,7 +314,12 @@ async function fly($: EngineInterface, want: { skin: string; mode: Mode }) {
   const change = changeOf(when, to, stays, f, flying)
   current = change
   const now = await $.clock.now()
-  await update($, stage, s => ({ ...s, layers: [...inSight(s.layers.length ? s.layers : layersOf(was), now), ...layersOf(change)] }))
+  // of a loop in many drawings, only those with a turn until it has been covered (and a while longer, should that be late)
+  const needed = (l: Layer) => {
+    const since = was.when.at + (l.part < was.stays ? was.to.begin : 0) // a flight's own are timed from its takeoff
+    return l.change !== was.id || (was.drawings[l.part]!.seen?.(now - since - 200, at - since + 1200) ?? true)
+  }
+  await update($, stage, s => ({ ...s, layers: [...inSight(s.layers.length ? s.layers : layersOf(was), now).filter(needed), ...layersOf(change)] }))
   const kept = new Set((await read($, stage)).layers.map(l => l.change))
   for (const id of changes.keys()) if (!kept.has(id)) changes.delete(id)
   await label($)

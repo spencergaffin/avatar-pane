@@ -288,7 +288,10 @@ export function placeLoop(frames: string[], box: Box) {
  * change begins. It is known only as the app fetches them (see register.tsx), so a drawing is
  * finished then: all its times are counted from that one moment.
  */
-export type Drawing = (zero: number) => string
+export type Drawing = ((zero: number) => string) & {
+  /** Whether there is anything to see of it between two moments, in ms since the loop it is a part of began. Absent: there may be. */
+  seen?: (from: number, to: number) => boolean
+}
 
 /**
  * What takes the browser time to lay out (letters, by the thousand) is left out for the first `ms`
@@ -647,7 +650,16 @@ function loopPart(f: Film, play: Play, ms: number, look: SvgLook, when: Plan, cu
     const soon = when.on === undefined ? 0 : (when.letters ?? LETTERS.loop) + 90 * p
     return Math.max(soon, cuts.length > 3 || when.end !== undefined ? at + turn * ms - SOON : 0)
   }
-  return zero => {
+  const shown = [
+    ...(intro?.turns ?? []).map(t => ({ ...t, round: false })),
+    ...loop.turns.map(t => ({ ...t, from: t.from + play.intro.length, to: t.to + play.intro.length, round: true })),
+  ].filter(t => t.part === p)
+  const seen = (from: number, to: number) =>
+    shown.some(t => {
+      const n = t.round ? Math.max(0, Math.ceil((from - t.to * ms) / length)) * length : 0
+      return t.from * ms + n <= to && t.to * ms + n >= from
+    })
+  const drawing = (zero: number) => {
     const at = zero + when.begin
     const times =
       (when.on === undefined ? (look.fade ? `#f{animation:f ${look.fade}ms ease-out both}@keyframes f{from{opacity:0}to{opacity:1}}` : '') : when.end === undefined ? faint('f', zero + when.on) : lasts('f', zero + when.on, zero + when.end)) +
@@ -655,4 +667,5 @@ function loopPart(f: Film, play: Play, ms: number, look: SvgLook, when: Plan, cu
       plays.map(({ id, once }) => (once ? `#${id}{animation:${id} ${fx(lead, 1)}ms step-end ${fx(at, 1)}ms both}` : `#${id}{animation:${id} ${fx(length, 1)}ms step-end ${fx(at + wait, 1)}ms infinite${wait ? '' : ' both'}}`)).join('')
     return root(`<style>${times}</style><style>${still}</style>`, defs, inside)
   }
+  return Object.assign(drawing, { seen })
 }

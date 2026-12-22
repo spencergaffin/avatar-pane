@@ -178,9 +178,9 @@ try {
         // the twist than below it, in a smooth step as wide as the twist
         const step = x => (x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x))
         const turn = !tw ? () => 0 : tw.bottom !== undefined ? s => tw.bottom + (tw.top - tw.bottom) * step(s) : s => tw.base + Math.PI * step((s - tw.c) / tw.w + 0.5)
-        // the ends drawn in to a slight point: narrower toward the bottom and the top
+        // the ends drawn in: narrower toward the top, to a slight point, and just a touch toward the bottom, which stays round
         const point = tw?.point ?? 0
-        const narrow = s => { const e = Math.max(0, Math.abs(2 * s - 1) - 0.42) / 0.58; return 1 - 0.46 * point * e * e * (3 - 2 * e) }
+        const narrow = s => { const e = Math.max(0, Math.abs(2 * s - 1) - 0.42) / 0.58; return 1 - (s < 0.5 ? 0.14 : 0.4) * point * e * e * (3 - 2 * e) }
         meshes.forEach((m, k) => {
           const g = m.geometry
           const pos = g.attributes.position.array, nor = g.attributes.normal?.array
@@ -260,7 +260,7 @@ try {
         const a = anim(s, 'dance')
         const shade = new Map([...RAMPS.donut].map((ch, i) => [ch.codePointAt(0), i]))
         const look = q => { DANCE.frames = [q]; current = { motion: 'dance', turns: 1, frame: 0 }; const g = r.frame(a, 0, '', [48, 24]); return Array.from(g.cp, c => (c ? (shade.get(c) ?? 6) : 0)) }
-        const ring = s.ringPace ?? 0.13, top = s.topPace ?? 0.46 // shades a character changes by in a frame, on average
+        const ring = s.ringPace ?? 0.11, top = s.topPace ?? 0.28 // shades a character changes by in a frame, on average
         const out = []
         const counts = DANCE.path.map((path, clip) => {
           const N = clip === 1 ? 60 : 160

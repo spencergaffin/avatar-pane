@@ -48,13 +48,13 @@ A preview of the selected state shows under the controls. **Apply** re-bakes the
 
 ### The donut's dance
 
-While Claude thinks, the donut winds itself into an endless eight with slightly pointed ends, spins there like a top, and unwinds slowly into the ring again (`hooks/dance.ts`). It spins one, two or three times round, one most often and never three twists alike in a row. Coming out of a tool or out of writing, the first two twists go the other way round. The pace is measured as it is baked: each frame changes the picture by about as much as the one before, so it slows into the ring instead of snapping back to it. Any ring-shaped skin can dance: `"motion": "dance"`, then bake it.
+While Claude thinks, the donut winds itself into an endless eight with a slightly pointed top, spins there like a top, and unwinds slowly into the ring again (`hooks/dance.ts`). It spins one, two or three times round, one most often and never three twists alike in a row. Coming out of a tool or out of writing, the first two twists go the other way round. The pace is measured as it is baked: each frame changes the picture by about as much as the one before, so it slows into the ring instead of snapping back to it. Any ring-shaped skin can dance: `"motion": "dance"`, then bake it.
 
 ### Flock
 
-Flock flies a murmuration of its own for each state, 20 seconds long: a cloud of characters, heavy where the flock is thick and faint where it thins out, trailing smoke. It never makes a picture of anything. The flock is stretched, bent, leaned, parted and opened, and carried by swirls and rolling waves, each wandering at its own pace, so there is always empty space somewhere and it hardly ever looks the same. The loop has no seam, and begins somewhere else each time.
+Flock flies a murmuration of its own for each state, 20 to 24 seconds long and 48 for idle: a cloud of characters, heavy where the flock is thick and faint where it thins out, trailing smoke. It never makes a picture of anything, and it always stays one flock. It is stretched, bent, leaned and opened, and carried by swirls and rolling waves, each wandering at its own pace, so there is always empty space somewhere and it hardly ever looks the same. The loop has no seam, and begins somewhere else each time.
 
-It is baked by `node tools/bake-flock.mjs`, which needs nothing but Node. How fast each state flies and how readily it opens up is in the `STATES` list there.
+It is baked by `node tools/bake-flock.mjs`, which needs nothing but Node. How long each state's loop is, how fast it flies and how readily it opens up is in the `STATES` list there.
 
 ## Transitions: a murmuration
 
