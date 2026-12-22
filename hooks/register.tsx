@@ -6,7 +6,7 @@ import { FRAME, bestSvg, carryOver, flightDrawings, loopDrawings, placeLoop, sta
 import type { Drawing, Placed, Play, SvgLook } from './svg'
 import { dance } from './dance'
 import type { Dance } from './dance'
-import { DENSITY, murmuration } from './murmur'
+import { murmuration, shadeOf } from './murmur'
 import type { End, Flight } from './murmur'
 import { defaultSkin, skins as drawnSkins } from './skins'
 import type { Skin, SkinMode } from './skins'
@@ -140,12 +140,13 @@ async function label($: EngineInterface) {
  * does while it is up: its key, its place, its size, the drawing, what it says of itself. New
  * drawings go on top; what they have covered goes in one more change once all is still.
  */
-const LEAD = 600 // the least time the app gets to load a change's drawings before the first of them shows
+const LEAD = 900 // the least time the app gets to load a change's drawings before the first of them shows. (At 600, a heavy one came on before its letters were painted: the avatar blinked.)
 const FETCH_MS = 1030 // how far apart the app's fetches are, at the least
 const TRIP_MS = 130 // from a change here to the fetch it brings about, if none was made in the last second
 const AFTER_MS = 500 // once a flight is down, before what it covered is taken away
 const LABEL_MS = 350 // how long the label waits for a flight to go up with
 const SETTLE_MS = 300 // a state that is over sooner than this is passed by
+const COVERED_MS = 430 // from a flight's takeoff until, however late the app has it, it covers what was there: only then may that be taken away
 const TURN_MS = 1500 // a flight goes on for this long at least before it turns to somewhere else
 const UNSEEN_MS = 6000 // no fetch for so long: nobody is looking
 
@@ -337,7 +338,7 @@ async function fly($: EngineInterface, want: { skin: string; mode: Mode }) {
 
   // ---- up it goes, no earlier than it must: until then another state may still be wanted. And not before the
   // flight it sets off from has covered all that was there before that: so no more than the two are ever up. ----
-  const due = was.flight ? Math.max(was.when.at + 140, at - LEAD - TRIP_MS - 200) : 0
+  const due = was.flight ? Math.max(was.when.at + COVERED_MS, at - LEAD - TRIP_MS - 200) : 0
   if (ready < due) await $.clock.sleep(due - ready)
   if (wanted !== want) return
   const change = changeOf(when, to, stays, f, flying)
@@ -428,8 +429,7 @@ function closest(pose: Placed, art: Art, place: (frame: string) => Placed): numb
     for (let c = 0; c < line.length; c++) {
       const x = c + Math.round(dc)
       if (x < 0 || x >= cols || line[c] === ' ') continue
-      const d = DENSITY.indexOf(line[c]!)
-      target[y * cols + x] = d < 0 ? 6 : d
+      target[y * cols + x] = shadeOf(line[c]!)
     }
   })
   let best = 0
@@ -458,8 +458,7 @@ function grid(art: Art): Uint8Array[] {
       const cells = new Uint8Array(lines.length * cols)
       lines.forEach((line, y) => {
         for (let x = 0; x < line.length; x++) {
-          const d = DENSITY.indexOf(line[x]!)
-          cells[y * cols + x] = d < 0 ? 6 : d
+          cells[y * cols + x] = shadeOf(line[x]!)
         }
       })
       return cells

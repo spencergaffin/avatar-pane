@@ -1,7 +1,7 @@
 import { expect, mock, test } from 'claude-code/testing'
 import { chance, dance, twist } from '../hooks/dance'
 import { DENSITY, finish, murmuration, type End } from '../hooks/murmur'
-import { arrange, loopDrawings, type Placed } from '../hooks/svg'
+import { apartStill, arrange, loopDrawings, type Placed } from '../hooks/svg'
 
 const PANE = {
   plugin: 'avatar-pane',
@@ -486,7 +486,7 @@ test('the dance: twists with one, two or three turns, the other way round first,
 })
 
 test('a loop in several drawings shows the right frame at every moment, even when they are a picture apart', () => {
-  const frames = Array.from({ length: 30 }, (_, i) => `${String.fromCharCode(97 + (i % 26))}${i}`.padEnd(40, 'x'))
+  const frames = Array.from({ length: 30 }, (_, i) => `${String.fromCharCode(97 + (i % 26))}${i}`.padEnd(40, i % 2 ? 'x' : 'y'))
   const play = dance({ clips: [10, 6, 14], round: 2 }, 3, 2, 3)
   const ms = 1000 / 30
   const look = { background: '#04110b', ink: '#bdf7c8', mid: '', faint: '', ramp: null, glow: 0.25 }
@@ -527,6 +527,12 @@ test('a loop in several drawings shows the right frame at every moment, even whe
     expect(see(t, 0)).toBe(frames[order[k]!]!)
     for (const apart of [-16, 16]) expect([order[k - 1], order[k], order[k + 1]].map(f => frames[f!]!)).toContain(see(t, apart))
   }
+})
+
+test('what stands still in a loop is drawn once, and nothing is lost', () => {
+  const { moving, still } = apartStill(['.  a\n:', '.  b\n:', '. cb\n:'])
+  expect(still).toBe('.\n:')
+  expect(moving).toEqual(['   a\n ', '   b\n ', '  cb\n '])
 })
 
 test('on a film strip the next frame is always near', () => {

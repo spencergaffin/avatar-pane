@@ -424,7 +424,7 @@ export function loopDrawings(frames: string[], play: Play, ms: number, look: Svg
 type Plan = { begin: number; on?: number; letters?: number; end?: number }
 
 function partsOf(f: Film, play: Play, ms: number, look: SvgLook, when: Plan, limit: number): Drawing[] {
-  const total = f.strips.reduce((n, x) => n + x.length + 40, 0)
+  const total = f.strips.reduce((n, x) => n + x.length + 40, 0) // (`still` goes in each, and is short)
   for (let n = Math.max(1, Math.ceil(total / limit)); n <= f.strips.length; n++) {
     const cuts = [0]
     let run = 0
@@ -514,8 +514,21 @@ export function arrange(n: number, shown: number[][]): number[] {
   return best
 }
 
-type Film = { strips: string[]; step: number; place: string; w: number; h: number; x0: number; glow: string }
+type Film = { strips: string[]; /** What is the same in every frame, drawn once. */ still?: string; step: number; place: string; w: number; h: number; x0: number; glow: string }
 const films = new WeakMap<string[], { glow: number; film: Film }>()
+
+/**
+ * A loop's frames without the characters that are the same in every one of them (specks that stand still, say), and
+ * those by themselves. Written out frame after frame they made a third of some loops' weight, and what is
+ * too heavy the app has not painted by the time it is to be seen.
+ */
+export function apartStill(frames: string[]): { moving: string[]; still: string } {
+  if (frames.length < 2) return { moving: frames, still: '' }
+  const split = frames.map(f => f.split('\n'))
+  const still = split[0]!.map((line, r) => [...line].map((ch, c) => (ch !== ' ' && split.every(rows => rows[r]?.[c] === ch) ? ch : ' ')))
+  const moving = split.map(rows => rows.map((line, r) => (still[r]?.some(ch => ch !== ' ') ? [...line].map((ch, c) => (still[r]![c] === ch ? ' ' : ch)).join('') : line)).join('\n'))
+  return { moving, still: still.map(row => row.join('').trimEnd()).join('\n') }
+}
 
 /** A loop's frames as SVG text, and how they lie in the box; worked out once. */
 function film(frames: string[], look: SvgLook): Film {
@@ -531,8 +544,11 @@ function film(frames: string[], look: SvgLook): Film {
   const fit = Math.min(FRAME.width / w, FRAME.height / h)
   const tx = (FRAME.width - w * fit) / 2 - x0 * fit
   const ty = (FRAME.height - h * fit) / 2
+  const { moving, still } = apartStill(frames)
+  const written = (f: string) => f.split('\n').map((l, y) => textLine(l, c2, pad + (y + 1) * LINE_H - 3)).join('')
   const made: Film = {
-    strips: frames.map(f => f.split('\n').map((l, y) => textLine(l, c2, pad + (y + 1) * LINE_H - 3)).join('')),
+    strips: moving.map(written),
+    still: written(still),
     // a whole number of pixels apart, so each frame lands on the same pixel grid
     step: Math.ceil(h * fit - 1e-6) / fit,
     place: `matrix(${fx(fit, 8)} 0 0 ${fx(fit, 8)} ${fx(tx, 3)} ${fx(ty, 3)})`,
@@ -641,7 +657,7 @@ function loopPart(f: Film, play: Play, ms: number, look: SvgLook, when: Plan, cu
   const defs = `<clipPath id="c"><rect x="${f.x0}" width="${f.w}" height="${f.h}"/></clipPath>${f.glow}`
   const inside =
     `<g id="z"><g id="f"><g id="a"><g id="b">${backdrop(look.background)}` +
-    `<g transform="${f.place}"><g${f.glow ? ' filter="url(#g)"' : ''}><g clip-path="url(#c)"><g id="i"><g id="r"><g class="H">${strip}</g></g></g></g></g></g>` +
+    `<g transform="${f.place}"><g${f.glow ? ' filter="url(#g)"' : ''}><g clip-path="url(#c)">${f.still ? `<g class="H">${f.still}</g>` : ''}<g id="i"><g id="r"><g class="H">${strip}</g></g></g></g></g></g>` +
     `</g></g></g></g>`
   const still = lettering(look.ink) + apart('z') + css
   // Laid out one drawing after another; of many, each a while before its first turn, which may be long after the change.

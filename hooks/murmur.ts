@@ -15,6 +15,11 @@
 // caller lets other work run between steps.
 
 export const DENSITY = ' .,-~:;=!*#$@'
+/** How dark a character is, 0 to 12: its place in DENSITY. The raised dot is as faint as the low one; any other counts as middling. */
+export const shadeOf = (ch: string) => {
+  const d = DENSITY.indexOf(ch)
+  return d >= 0 ? d : ch === '\u00b7' ? 1 : 6
+}
 const CODES = Uint16Array.from(DENSITY, ch => ch.charCodeAt(0))
 const CW = 6 // a character cell, in a loop drawing's own units: 10px font, 0.6em wide
 const CH = 12
@@ -154,10 +159,9 @@ function cells(p: Placed) {
     for (let c = 0; c < line.length; c++) {
       const ch = line[c]!
       if (ch === ' ') continue
-      const d = DENSITY.indexOf(ch)
       xs.push(p.ox + (c * CW + CW / 2) * p.s)
       ys.push(p.oy + (r * CH + CH / 2) * p.s)
-      ds.push(d < 0 ? 6 : d)
+      ds.push(shadeOf(ch))
     }
   })
   return { xs, ys, ds, n: xs.length }
@@ -188,8 +192,9 @@ function flock(cs: ReturnType<typeof cells>, n: number) {
 
 /** Each character's shade, by its code. */
 const SHADE = (() => {
-  const t = new Int8Array(128).fill(6)
+  const t = new Int8Array(256).fill(6)
   for (let i = 0; i < DENSITY.length; i++) t[DENSITY.charCodeAt(i)] = i
+  t[0xb7] = 1
   t[32] = 0
   return t
 })()
@@ -199,7 +204,7 @@ function shadeIn(p: Placed, r: number, c: number) {
   const line = p.lines[r]
   if (!line || c < 0 || c >= line.length) return 0
   const code = line.charCodeAt(c)
-  return code < 128 ? SHADE[code]! : 6
+  return code < 256 ? SHADE[code]! : 6
 }
 
 /** A placed frame's shade at a point, between the four nearest characters, so it changes smoothly as the point moves. */
@@ -540,7 +545,7 @@ export function* flight(a: Placed, b: Placed, count: number, style: FlightStyle,
   }
   const shadeB = new Map<number, number>()
   into.lines.forEach((line, r) => {
-    for (let c = 0; c < line.length; c++) if (line[c] !== ' ') shadeB.set(r * 4096 + c, Math.max(0, DENSITY.indexOf(line[c]!)) || 6)
+    for (let c = 0; c < line.length; c++) if (line[c] !== ' ') shadeB.set(r * 4096 + c, shadeOf(line[c]!))
   })
   const landing = new Float64Array(n)
   const crowd = new Map<number, number>()
