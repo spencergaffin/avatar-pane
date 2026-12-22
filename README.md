@@ -44,7 +44,7 @@ A preview of the selected state shows under the controls. **Apply** re-bakes the
 ## The avatars
 
 - **donut** and **monkey** are baked from 3D models (below).
-- **black-hole** is the donut turned into a black hole: a flat ring of dust, lit like the donut and seen along the paths light takes around one. Idle turns and sways while specks are swept up into it, thinking looks straight down into it (a vortex winding into a clear hole), a running tool brings it level to stare while the dust grinds round, writing is a murmuration, and done flares the ring of light over the hole. `node tools/bake-black-hole.mjs` bakes it, with nothing but Node; its `STATES` list holds every speed, angle and brightness.
+- **black-hole** is the donut turned into a black hole: a flat ring of dust, lit like the donut and seen along the paths light takes around one. Idle turns and sways while specks are swept up into it, thinking looks straight down into it (a vortex winding into a clear hole), a running tool brings it level to stare while the dust grinds round, writing is a murmuration, and done flares the thin ring of light. `node tools/bake-black-hole.mjs` bakes it, with nothing but Node; its `STATES` list holds every speed, angle and brightness.
 - **flock** is a murmuration and nothing else, drawn in characters shaded like Charlight's. It is never still.
 - **robot**, **cat**, **ghost** and **blob** are drawn by hand.
 

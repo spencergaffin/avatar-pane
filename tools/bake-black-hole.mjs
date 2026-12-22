@@ -23,18 +23,18 @@ const bump = (x, w) => Math.exp(-((x / w) ** 2))
 /**
  * Each state, `u` going from 0 to 1 over its loop of `seconds`:
  * view: how far above the dust the eye is (tilt) and how far it leans right (roll), in degrees; the
- *   picture's width (span) and how high the hole is in it (cy); the ring's radius R, half its breadth a and thickness b
+ *   picture's width (span) and middle (cx, cy); the ring's radius R, half its breadth a and thickness b
  * turn: how far round things have gone; dust: its streaks, and how many turns the inner and outer ones make
  *   (inner, outer); besides those it has big soft clouds, `clouds` of them, as thick as `puff`
  * look: the ring's light. beam: how much brighter the near-coming side is; mark: how deep the streaks
- *   are; ring, wide: a flare of the thin ring of light, which is drawn as a line; least: what is fainter is left out; wave: an extra glow at each place across the dust (-1 inner rim, 1 outer)
+ *   are; ring: the thin ring of light, wide: how wide; least: what is fainter is left out; wave: an extra glow at each place across the dust (-1 inner rim, 1 outer)
  */
-const CALM = u => ({ tilt: 7 + 1.1 * Math.sin(TAU * u), roll: 8 + 3.6 * Math.sin(TAU * u + 0.9), span: 21.6, cy: -0.8, R: 6.1, a: 3.9, b: 0.3 })
+const CALM = u => ({ tilt: 7 + 1.1 * Math.sin(TAU * u), roll: 8 + 3 * Math.sin(TAU * u + 0.9), span: 21.6, cx: -0.15 + 0.22 * Math.sin(TAU * u + 0.9), cy: -0.55, R: 6.1, a: 3.9, b: 0.3 })
 const STATES = {
   idle: {
     label: 'Idle', seconds: 16, anywhere: true, view: CALM, specks: 60,
     dust: { seed: 4, n: 170, long: 1.1, inner: 6, outer: 3 },
-    look: () => ({ beam: 1.9, mark: 0.88, gain: 1.45, amb: 0.1, deep: 1.6, light: [0.55, 0.75, 0.35] }),
+    look: () => ({ beam: 1.9, mark: 0.88, gain: 1.45, ring: 0.5, amb: 0.1, deep: 1.6, light: [0.55, 0.75, 0.35] }),
   },
   thinking: {
     label: 'Thinking', seconds: 10, anywhere: true, vortex: true, seed: 9, specks: 120,
@@ -46,11 +46,11 @@ const STATES = {
   },
   tool: {
     label: 'Running', seconds: 8, anywhere: true, bottom: true, specks: 0,
-    // it holds still and stares: only the dust grinds round, in slow heaves, glowing with each
+    // it holds still and stares: only the dust grinds round, in slow heaves, and the ring glares with them
     turn: u => u - (0.45 * Math.sin(3 * TAU * u)) / (3 * TAU),
-    view: () => ({ tilt: 5, roll: 0, span: 21.6, cy: -0.8, R: 6, a: 3.75, b: 0.2 }),
+    view: () => ({ tilt: 5, roll: 0, span: 20.8, cx: 0, cy: -0.42, R: 6, a: 3.75, b: 0.2 }),
     dust: { seed: 7, n: 110, long: 1.2, inner: 6, outer: 3, arms: 0.4, clouds: 11, puff: 11 },
-    look: u => ({ beam: 0.8, mark: 0.94, gain: 1.2 - 0.15 * Math.cos(3 * TAU * u - 0.7), least: 1.6, amb: 0.25, deep: 1.25, light: [0.1, 0.9, 0.5], inner: 0.9 }),
+    look: u => ({ beam: 0.8, mark: 0.94, gain: 1.15, least: 1.6, ring: 0.75 - 0.3 * Math.cos(3 * TAU * u - 0.7), amb: 0.25, deep: 1.25, light: [0.1, 0.9, 0.5], inner: 0.9 }),
   },
   done: {
     label: 'Done', seconds: 9, view: CALM, specks: 60,
@@ -58,18 +58,17 @@ const STATES = {
     // the ring flares once, and its light runs out through the dust
     look: u => {
       const t = u * 9, flare = t < 1 ? Math.sin((Math.PI / 2) * t) ** 2 : Math.exp(-(t - 1) / 0.9), out = -1.2 + (t - 0.7) * 1.1
-      return { beam: 1.9, mark: 0.88, gain: 1.45, ring: 5 * flare, amb: 0.1, deep: 1.6, light: [0.55, 0.75, 0.35], wide: 0.27 * flare, wave: p => 1.5 * bump(p - out, 0.42) * Math.max(0, 1 - t / 4.2) }
+      return { beam: 1.9, mark: 0.88, gain: 1.45, ring: 0.5 + 5 * flare, amb: 0.1, deep: 1.6, light: [0.55, 0.75, 0.35], wide: 0.14 + 0.13 * flare, wave: p => 1.5 * bump(p - out, 0.42) * Math.max(0, 1 - t / 4.2) }
     },
   },
 }
 
-const CLEAR = 3.25 // how far from the hole's middle the dust over it begins: a dark gap, for the ring's line to stand in
 /** Where every point of the picture looks: onto the ring, into the hole, or past it all. */
-function rays({ cols, rows, sub, bottom }, { tilt, roll, span, cy, R, a, b }) {
+function rays({ cols, rows, sub, bottom }, { tilt, roll, span, cx, cy, R, a, b }) {
   const S = [], D = 42, ct = Math.cos(rad(tilt)), st = Math.sin(rad(tilt)), cr = Math.cos(rad(roll)), sr = Math.sin(rad(roll)), k = span / cols
   const inside = (x, y, z) => { const q = Math.sqrt(x * x + z * z), e = q > R ? a : a * 0.8, p = (q - R) / e; return p * p + (y / b) ** 2 < 1 }
   for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) for (let j = 0; j < sub; j++) for (let i = 0; i < sub; i++) {
-    const U = (c + (i + 0.5) / sub - cols / 2) * k, V = -((r + (j + 0.5) / sub - rows / 2) * k * 2) - cy, u = U * cr - V * sr, v = U * sr + V * cr
+    const U = (c + (i + 0.5) / sub - cols / 2) * k - cx, V = -((r + (j + 0.5) / sub - rows / 2) * k * 2) - cy, u = U * cr - V * sr, v = U * sr + V * cr
     let x = u, y = D * st + v * ct, z = D * ct - v * st, vx = 0, vy = -st, vz = -ct, under = y < 0, hit = null, fell = false
     const h2 = (y * vz - z * vy) ** 2 + (z * vx - x * vz) ** 2 + (x * vy - y * vx) ** 2
     for (let n = 0; n < 1500; n++) {
@@ -93,18 +92,9 @@ function rays({ cols, rows, sub, bottom }, { tilt, roll, span, cy, R, a, b }) {
       }
       if (py > 0 !== y > 0 && Math.sqrt(x * x + z * z) > R) under = true // past the dust and below it: from there on, only its underside
     }
-    S.push({ hit: ((under || v < -1) && (!bottom || h2 < 9)) || (v > -0.3 && h2 < CLEAR * CLEAR) ? null : hit, fell, low: under || v < -0.4, b: Math.sqrt(h2) })
+    S.push({ hit: (under || v < -1) && (!bottom || h2 < 9) ? null : hit, fell, low: under || v < -0.4, b: Math.sqrt(h2) })
   }
   return S
-}
-
-/**
- * The thin ring of light over the hole, as one unbroken line: only strokes that meet end to end. It is a circle about the hole, so it
- * stays where it is however the dust sways. Its top is the lower edge of a row (see `cy`).
- */
-const LINE = {
-  72: ['     ________     ', '   _/        \\_   ', '  /            \\  ', ' /              \\ ', '|                |', '|                |'],
-  48: ['   ______   ', ' _/      \\_ ', '/          \\', '|          |'],
 }
 
 const NR = 40, NP = 512
@@ -161,10 +151,10 @@ function specks(n, seed) {
   // each comes in from far out and below, winding inward and up, and is gone into the dust; then again
   const swept = Array.from({ length: Math.round(n * 2.2) }, (_, i) => ({ t: (i * 0.618) % 1, a: R() < 0.85 ? -0.6 + 3.2 * R() : R() * TAU, h: -5.2 * R() ** 0.8, from: 11.5 + 3.5 * R(), w: 1.7 + 1.7 * R() }))
   const behind = stars(Math.round(n * 0.75), seed)
-  return (put, turned, { tilt, roll, span, cy }, cols, rows, u) => {
+  return (put, turned, { tilt, roll, span, cx, cy }, cols, rows, u) => {
     if (!n) return
     const ct = Math.cos(rad(tilt)), st = Math.sin(rad(tilt)), cr = Math.cos(rad(roll)), sr = Math.sin(rad(roll)), k = span / cols
-    const place = (q, a, h, w) => { const x = q * Math.cos(a), y = h * ct - q * Math.sin(a) * st; put((x * cr + y * sr) / k + cols / 2, -(-x * sr + y * cr + cy) / k / 2 + rows / 2, w) }
+    const place = (q, a, h, w) => { const x = q * Math.cos(a), y = h * ct - q * Math.sin(a) * st; put((x * cr + y * sr + cx) / k + cols / 2, -(-x * sr + y * cr + cy) / k / 2 + rows / 2, w) }
     for (const s of near) for (const half of [0, Math.PI]) place(s.q, s.a + half + Math.PI * 3 * turned, s.h, s.w)
     for (const s of swept) { const t = (s.t + 2 * u) % 1, q = s.from + (8.2 - s.from) * t ** 1.4; place(q, s.a + 1.9 * t ** 1.5, s.h * (1 - t) ** 1.3, s.w * Math.min(1, t * 6) * (0.75 + 0.6 * t)) }
     behind(put, cols, rows)
@@ -220,32 +210,29 @@ function vortex(state, cols, rows, seconds, still = null) {
 
 function hole(state, cols, rows, seconds, still = null) {
   const N = Math.round(seconds * FPS), sub = 4, n = sub * sub, streaks = dust(state.dust), loose = specks(Math.round((state.specks * cols * rows) / (COLS * ROWS)), state.dust.seed)
-  const line = LINE[cols] ?? LINE[72], middle = rows / 2 + (0.8 * cols) / 21.6 / 2, top = Math.round(middle - (2.598 * cols) / 21.6 / 2) - 1
   let fixed = null, was = ''
   return (still === null ? Array.from({ length: N }, (_, f) => f) : [still]).map(f => {
     const u = f / N, view = state.view(u), turned = (state.turn ?? (x => x))(u), key = JSON.stringify(view)
     const S = key === was ? fixed : rays({ cols, rows, sub, bottom: state.bottom }, view)
     fixed = S; was = key
-    const map = streaks(turned), { beam, mark, gain, ring = 0, amb, deep, light, inner = 0.5, wide = 0, least = 0.6, wave = () => 0 } = state.look(u)
-    const L = Math.hypot(...light), [lx, ly, lz] = light.map(x => x / L), g = new Float32Array(cols * rows), clear = new Float32Array(cols * rows), over = new Float32Array(cols * rows)
+    const map = streaks(turned), { beam, mark, gain, ring, amb, deep, light, inner = 0.5, wide = 0.14, least = 0.6, wave = () => 0 } = state.look(u)
+    const L = Math.hypot(...light), [lx, ly, lz] = light.map(x => x / L), g = new Float32Array(cols * rows), clear = new Float32Array(cols * rows)
     S.forEach((s, i) => {
       const cell = Math.floor(i / n), h = s.hit
       if (h) {
-        over[cell] += 1 / n
         const lit = Math.max(0, h.nx * lx + h.ny * ly + h.nz * lz)
         g[cell] += ((amb + (1 - amb) * lit ** deep) * (1 - mark + mark * Math.min(2.4, map(h.p, h.a))) * h.g ** beam * (1 + inner * Math.max(0, -h.p)) * (1 - 0.85 * Math.max(0, h.p) ** 2) * (1 + wave(h.p))) / n
         return
       }
       const o = Math.abs(s.b - 2.598)
       if (o < wide && !s.low) g[cell] += (ring * (1 - o / wide)) / n
-      else if (!s.fell && s.b > CLEAR) clear[cell] += 1 / n
+      else if (!s.fell && s.b > 3.2) clear[cell] += 1 / n
     })
     const sky = layer(cols, rows)
     loose(sky.put, turned, view, cols, rows, u)
     return Array.from({ length: rows }, (_, r) => {
       let l = ''
-      for (let c = 0; c < cols; c++) { const i = r * cols + c, v = Math.max(12 * (1 - Math.exp(-g[i] * gain * 2)), clear[i] > 0.99 ? Math.min(3, sky.g[i]) : 0), mark = line[r - top]?.[c - (cols - line[0].length) / 2] ?? ' '
-        l += mark !== ' ' && over[i] < 0.2 && v < 7 ? mark : RAMP[v < least ? 0 : Math.min(12, Math.round(v))] }
+      for (let c = 0; c < cols; c++) { const i = r * cols + c, v = Math.max(12 * (1 - Math.exp(-g[i] * gain * 2)), clear[i] > 0.99 ? Math.min(3, sky.g[i]) : 0); l += RAMP[v < least ? 0 : Math.min(12, Math.round(v))] }
       return l.trimEnd()
     }).join('\n')
   })
