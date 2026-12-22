@@ -4,7 +4,7 @@ import type { EngineInterface, Register, RenderChildren } from 'claude-code'
 import type { Layer, Mode, Mood, Stage, Tune } from '../types'
 import { bestSvg, carryOver, stripSvgs, withoutFade } from './svg'
 import type { SvgLook } from './svg'
-import { DENSITY, DRIFT, MURMURATION, flight, placeLoop } from './murmur'
+import { DENSITY, MURMURATION, flight, placeLoop } from './murmur'
 import type { Placed } from './murmur'
 import { defaultSkin, skins as drawnSkins } from './skins'
 import type { Skin, SkinMode } from './skins'
@@ -67,11 +67,11 @@ async function showMood($: EngineInterface, mode: Mode, tool: string | null = nu
 }
 
 /**
- * Changes of state and of avatar fly, like a murmuration: the avatar, as a flock of its
- * own characters, flies from the pose it is in into the new loop (see murmur.ts). A
- * change of state is a smaller murmuration that stays close (STATE_FLIGHT_S); a change of
- * avatar opens out, turns and trails smoke (AVATAR_FLIGHT_S). The flock lifts out of the
- * old loop as it plays and settles into the new one as it plays, so it never stops.
+ * Every change, of state or of avatar, flies the same way, like a murmuration: the avatar,
+ * as a flock of its own characters, flies from the pose it is in into the new loop (see
+ * murmur.ts) over FLIGHT_S, opening out, turning, rolling in waves and trailing smoke. The
+ * flock takes off moving as the old loop moves and lands moving as the new one moves, so
+ * it never stops.
  *
  * Each flight is worked out here, a step at a time so Claude's own work goes on between
  * steps, from the pose the pane will be showing when it sets off (the time it takes to
@@ -91,8 +91,7 @@ async function showMood($: EngineInterface, mode: Mode, tool: string | null = nu
  * flight can be drawn (the terminal, or no frames), the new loop cross-fades in over the
  * old one inside its own drawing (crossFade).
  */
-const STATE_FLIGHT_S = 2.0
-const AVATAR_FLIGHT_S = 2.6
+const FLIGHT_S = 2.6
 const FLIGHT_FPS = 30
 const DROP_MS = 1000
 // A new drawing's clock starts a little before its first paint: each drawing starts with this
@@ -107,7 +106,6 @@ type Flight = {
   /** The drawings, each sent `startMs` after the first. */
   parts: { startMs: number; svg: string }[]
   to: { skin: string; mode: Mode; start: number }
-  avatar: boolean
 }
 
 /** What the pane shows over time since the last change: a loop, or a flight from what showed before into a loop. */
@@ -130,9 +128,10 @@ let planned: number[] = []
 /**
  * How long a flight takes to work out, in ms, learned as they are: a flight sets off this long
  * after its change. It starts high: a flight worked out late sets off late, and replays what
- * was on screen; one that waits only runs a little behind.
+ * was on screen; one that waits only runs a little behind. Changes of state and of avatar fly
+ * alike, but are learned apart: a change of avatar may first have to load the other skin.
  */
-const estimate = { state: 1500, avatar: 2000 }
+const estimate = { state: 2000, avatar: 2000 }
 /** Whether the pane has been drawn on a surface that plays SVGs (flights are drawn only there). */
 let playsSvg = false
 
@@ -192,8 +191,7 @@ async function fly($: EngineInterface, skin: string, mode: Mode) {
   const was = destination(base)
   const fromArt = all[was.skin] ? await svgFor($, was.skin, all[was.skin]!, was.mode).catch(() => null) : null
   if (!art || !fromArt) throw new Error('no frames to fly between')
-  const avatar = was.skin !== skin
-  const kind = avatar ? 'avatar' : 'state'
+  const kind = was.skin !== skin ? 'avatar' : 'state'
   // it sets off once worked out, and never before the flight in the air has landed
   const air = base.kind === 'flight' ? base.at + (base.flight.frames.length - 1) * base.flight.ms : 0
   const at = Math.max(started + estimate[kind] + LEAD_MS, air)
@@ -203,9 +201,9 @@ async function fly($: EngineInterface, skin: string, mode: Mode) {
   const place = placer(art, box)
   const start = closest(pose, art, place)
   const id = nextFlight++
-  const kindOf = avatar ? MURMURATION : DRIFT
-  const style = { ...kindOf, turn: kindOf.turn * (id % 2 ? 1 : -1), seed: kindOf.seed + id }
-  const count = Math.round((avatar ? AVATAR_FLIGHT_S : STATE_FLIGHT_S) * FLIGHT_FPS) + 1
+  // each flight turns the other way from the last, through its own current
+  const style = { ...MURMURATION, turn: MURMURATION.turn * (id % 2 ? 1 : -1), seed: MURMURATION.seed + id }
+  const count = Math.round(FLIGHT_S * FLIGHT_FPS) + 1
   // the new loop as it plays up to the landing, k frames of the flight before it, and the
   // old one as it plays on from the takeoff: the flock settles into a loop in motion and
   // lifts out of one, never from or into a frame held still
@@ -240,7 +238,7 @@ async function fly($: EngineInterface, skin: string, mode: Mode) {
   if (done < sendAt) await $.clock.sleep(sendAt - done)
   if (overtaken()) return
   const late = Math.max(0, (await $.clock.now()) - sendAt) // worked out late: the whole flight shifts
-  await launch($, { id, frames, ms, parts, to: { skin, mode, start }, avatar }, sendAt + late, at + late, base)
+  await launch($, { id, frames, ms, parts, to: { skin, mode, start } }, sendAt + late, at + late, base)
 }
 
 /** Sends a worked-out flight: its first drawing now, the rest as each one before it ends, then the loop it lands in. */

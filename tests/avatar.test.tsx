@@ -196,7 +196,8 @@ async function layersOf(ui: { drawn: () => Promise<unknown> }) {
   return [...drawn.matchAll(/"key":"layer-(\d+)"[^]*?"source":"((?:[^"\\]|\\.)*)"/g)].map(x => ({ id: x[1]!, svg: JSON.parse(`"${x[2]!}"`) as string }))
 }
 
-test('a change of state flies from the pose on screen into the new loop, and nothing is remounted', async ($, on) => {
+// works out full murmurations, which takes a few seconds in the hooks runtime
+test('a change of state flies from the pose on screen into the new loop, and nothing is remounted', { timeoutMs: 20000 }, async ($, on) => {
   const clock = pane($, on)
   // reading a file takes until the test lets it end; anything else is done at once
   let read!: () => void
@@ -217,65 +218,72 @@ test('a change of state flies from the pose on screen into the new loop, and not
   await $.tool.call({ tool: 'Bash', command: 'ls' })
   await clock.settle()
   expect((await layersOf(ui)).map(l => l.id)).toEqual(['0'])
-  // it is sent once worked out: as long as it is expected to take, at first 1.5 s
-  await clock.advance(1400)
-  await clock.settle()
-  expect((await layersOf(ui)).map(l => l.id)).toEqual(['0'])
-  await clock.advance(100)
-  await clock.settle()
-  const off = await layersOf(ui)
-  expect(off.map(l => l.id)).toEqual(['0', '1'])
+  // the time from here on
+  let t = 0
+  const until = async (end: number) => {
+    while (t < end) {
+      const step = Math.min(500, end - t)
+      await clock.advance(step)
+      t += step
+      await clock.settle()
+    }
+    return layersOf(ui)
+  }
+  const ids = (layers: { id: string }[]) => layers.map(l => l.id)
+  // it is sent once worked out: as long as it is expected to take, at first 2 s
+  expect(ids(await until(1950))).toEqual(['0'])
+  const off = await until(2000)
+  expect(ids(off)).toEqual(['0', '1'])
   const fl = off[1]!.svg
-  expect(fl.length).toBeLessThanOrEqual(131072)
   expect(fl).toContain('viewBox="0 0 560 462"')
   // played once, each frame for its own time, holding its last frame
   expect(fl).toContain('step-end forwards')
-  // 300 ms of what is on screen (9 frames), the 2 s flight at 30 frames a second (60),
-  // and 300 ms of the loop it lands in (9)
-  expect([...fl.matchAll(/%\{transform:translateY/g)].length).toBe(78)
-  // its first frame is the idle loop's frame on screen as it comes in (frame 45 at 1.5 s; these
-  // frames repeat every 11, so frame 1), drawn as the loop draws it, on a page in the
+  // its first frame is the idle loop's frame on screen as it comes in (frame 60 at 2 s; these
+  // frames repeat every 11, so frame 5), drawn as the loop draws it, on a page in the
   // background color from the first paint
-  expect(/<g id="s"><g transform="matrix\([^)]*\)"><text y="9">([^<]*)<\/text>/.exec(fl)?.[1]).toBe(FRAMES[1]!.split('\n')[0])
+  expect(/<g id="s"><g transform="matrix\([^)]*\)"><text y="9">([^<]*)<\/text>/.exec(fl)?.[1]).toBe(FRAMES[5]!.split('\n')[0])
   expect(fl).toContain('overflow:hidden;background:#04110b')
   expect(fl).not.toContain('opacity:0')
 
-  // a file is read while it flies: the flight is not cut short, and nothing goes up meanwhile
+  // a file is read while it flies: the flight is not cut short, and only its own drawings go up
   const reading = $.tool.call({ tool: 'Read', file_path: '/a' })
   await clock.settle()
-  await clock.advance(1900)
-  await clock.settle()
-  expect((await layersOf(ui)).map(l => l.id)).toEqual(['0', '1'])
-  // the flight to "tool" sets off as the one to "thinking" lands (at 3.8 s), its first drawing
-  // going up 300 ms before then; the "thinking" loop never goes up
-  await clock.advance(200)
-  await clock.settle()
-  const next = await layersOf(ui)
-  expect(next.map(l => l.id)).toEqual(['0', '1', '2'])
-  expect(next[2]!.svg).toContain('step-end forwards')
-  await clock.advance(300)
-  await clock.settle()
-  expect((await layersOf(ui)).map(l => l.id)).toEqual(['0', '1', '2'])
+  const inAir = await until(4550)
+  const parts = inAir.slice(1).map(l => l.svg)
+  for (const svg of parts) {
+    expect(svg).toContain('step-end forwards')
+    expect(svg.length).toBeLessThanOrEqual(131072)
+  }
+  // together they play 300 ms of what was on screen (9 frames), the 2.6 s flight at 30 frames a
+  // second (78) and 300 ms of the loop it lands in (9), as a change of avatar does; each drawing
+  // runs 300 ms into the next
+  const keys = parts.reduce((n, svg) => n + [...svg.matchAll(/%\{transform:translateY/g)].length, 0)
+  expect(keys).toBeGreaterThanOrEqual(96)
+  expect(keys).toBeLessThanOrEqual(96 + 10 * (parts.length - 1))
+  // the flight to "tool" sets off as the one to "thinking" lands (at 4.9 s), its first drawing
+  // going up 300 ms before then
+  const next = await until(4650)
+  expect(ids(next).slice(0, inAir.length)).toEqual(ids(inAir))
+  expect(next.length).toBe(inAir.length + 1)
 
-  // it lands (at 5.8 s): the new loop goes on top at once (no fade), on the frame it landed on,
-  // the one closest to where it set off from (frame 10: the idle loop's frame 54 at 1.8 s)
-  await clock.advance(2000)
-  await clock.settle()
+  // it lands (at 7.5 s); the "thinking" loop never went up, only flights
+  const flying = await until(7450)
+  for (const l of flying.slice(1)) expect(l.svg).toContain('step-end forwards')
+  // the new loop goes on top at once (no fade), on the frame it landed on, the one closest to
+  // where it set off from (frame 3: the idle loop's frame 69 at 2.3 s)
+  const landed = await until(7550)
   // nothing was taken away while it flew: the idle loop is still under the flights
-  const landed = await layersOf(ui)
-  expect(landed.map(l => l.id)).toEqual(['0', '1', '2', '3'])
-  expect(landed[3]!.svg).toContain('step-end -0.3500s infinite')
-  expect(landed[3]!.svg).not.toContain('animation:f ')
+  expect(ids(landed).slice(0, flying.length)).toEqual(ids(flying))
+  expect(landed.length).toBe(flying.length + 1)
+  const loop = landed.at(-1)!.svg
+  expect(loop).toContain('step-end -0.1167s infinite')
+  expect(loop).not.toContain('animation:f ')
   const drawn = JSON.stringify(await ui.drawn())
   expect(drawn).toContain('"key":"sheet"')
 
-  // what is under the loop goes once it has been up a second (at 5.8 s)
-  await clock.advance(500)
-  await clock.settle()
-  expect((await layersOf(ui)).map(l => l.id)).toEqual(['0', '1', '2', '3'])
-  await clock.advance(3000)
-  await clock.settle()
-  expect((await layersOf(ui)).map(l => l.id)).toEqual(['3'])
+  // what is under the loop goes once it has been up a second (at 8.5 s)
+  expect(ids(await until(8050))).toEqual(ids(landed))
+  expect(ids(await until(11050))).toEqual([landed.at(-1)!.id])
 
   // the file is read: back to "thinking"
   read()
@@ -284,7 +292,8 @@ test('a change of state flies from the pose on screen into the new loop, and not
   await ui.unmount()
 })
 
-test('a change of avatar flies as a flock, in drawings played one after another', async ($, on) => {
+// works out full murmurations, which takes a few seconds in the hooks runtime
+test('a change of avatar flies as a flock, in drawings played one after another', { timeoutMs: 20000 }, async ($, on) => {
   const clock = pane($, on)
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })

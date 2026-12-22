@@ -92,10 +92,11 @@ export type FlightStyle = {
   seed: number
 }
 
-/** Between two avatars: the flock opens wide and turns, smoky, with trails. */
+/**
+ * How every change flies, of state or of avatar: the flock opens wide, turns and rolls in
+ * waves, smoky, with trails, and gathers into the new shape.
+ */
 export const MURMURATION: FlightStyle = { wave: 0.35, waveAngle: 0.35, swirl: 110, eddy: 240, turn: 0.45, lift: -10, spread: 0.32, spreadY: 0.1, wall: 75, blot: 1.5, birds: 3, scatter: 0.7, pulse: 22, pulseLength: 150, trail: 3, trailGap: 0.018, seed: 3 }
-/** Between two states of one avatar: a smaller murmuration. The flock loosens, swirls and trails a little smoke, and stays close. */
-export const DRIFT: FlightStyle = { wave: 0.3, waveAngle: 0.35, swirl: 65, eddy: 200, turn: 0.12, lift: -6, spread: 0.1, spreadY: 0.04, wall: 55, blot: 1.4, birds: 3, scatter: 0.35, pulse: 10, pulseLength: 150, trail: 2, trailGap: 0.018, seed: 5 }
 
 // ---- the birds ----
 
