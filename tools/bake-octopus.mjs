@@ -2,11 +2,11 @@
 /*
  * Bakes the octopus (`/avatar octopus`): node tools/bake-octopus.mjs [state ...]
  *
- * An octopus under water, not quite of this earth: a long swept-back head with big slanted eyes, eight arms
+ * An octopus under water, not quite of this earth: a long swept-back head with a small calm eye, eight arms
  * with a web between them, beaded with suckers. It is a model in 3D, all of it worked out here (nothing but
  * Node is needed), drawn as shaded characters like the other avatars.
  *
- * It swims in strokes: the arms open like an umbrella, close, and it glides. Each part of an arm does what
+ * It swims a round, near and far, in slow strokes. Each arm moves by itself, and each part of it does what
  * the part before it did a moment ago, and stays a little behind where the body went, as things do in water.
  * Every wave fits the loop a whole number of times, so the loop has no seam.
  *
@@ -18,7 +18,7 @@ import { fileURLToPath } from 'node:url'
 import { murmuration } from './bake-flock.mjs'
 
 const dir = join(resolve(dirname(new URL(import.meta.url).pathname), '..'), 'ascii/octopus')
-const FPS = 30, COLS = 92, ROWS = 38, W = 560, H = 462
+const FPS = 30, COLS = 88, ROWS = 36, W = 560, H = 462
 const RAMP = ' .,-~:;=!*#$@', TAU = Math.PI * 2, rad = d => (d * Math.PI) / 180
 const rng = s => () => { s = (s + 0x6d2b79f5) | 0; let t = Math.imul(s ^ (s >>> 15), 1 | s); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296 }
 const clamp = (x, a = 0, b = 1) => Math.max(a, Math.min(b, x))
@@ -37,49 +37,65 @@ const turns = n => Math.max(1, Math.round((n * SWIM.seconds) / LONG_SWIM.seconds
 const stroke = u => { const p = SWIM.strokes * u + 0.05 * Math.sin(TAU * u + 1); return p + 0.09 * Math.sin(TAU * p) }
 /** How far open the arms are, 0 to 1. */
 const open = u => 0.5 + 0.5 * Math.cos(TAU * stroke(u))
-/** Where the body is: it wanders round the box, and every stroke lifts it. */
-const place = u => [26 + SWIM.roam * (74 * Math.sin(TAU * u) + 16 * Math.sin(2 * TAU * u + 1)), SWIM.roam * 13 * Math.sin(2 * TAU * u + 0.6) + 20 * Math.cos(TAU * (stroke(u) - 0.17)) - 36, 0]
+/** Where the body is: it swims a round, toward us and big, then off along the sides and small, and every stroke lifts it. */
+const place = u => [14 + SWIM.roam * (66 * Math.sin(TAU * u) + 10 * Math.sin(2 * TAU * u + 1)), SWIM.roam * 14 * Math.sin(2 * TAU * u + 0.6) + 15 * Math.cos(TAU * (stroke(u) - 0.17)) - 40, 0]
+const near = u => 1 + SWIM.roam * (0.1 * Math.cos(TAU * u) + 0.09 * Math.cos(2 * TAU * u))
 
-const ARMS = (() => {
-  const R = rng(8)
-  return Array.from({ length: 8 }, (_, i) => ({
-    at: ((i + 0.5) / 8) * TAU + 0.16 * (R() - 0.5), long: 0.9 + 0.28 * R(), p: R() * TAU, q: R() * TAU, curl: (R() < 0.5 ? -1 : 1) * (0.7 + 0.6 * R()), lift: (R() - 0.5) * 0.35, k: 1 + (i % 2),
-  }))
+/**
+ * The arms, each with a mind of its own, as an octopus's have: how far it is raised, where it points, how it curls and rolls
+ * all wander by themselves, at their own pace, and the body's strokes only nudge them.
+ * They stand so that seen from the front no two are in line: by turns a front and a back one, evenly from left to right.
+ */
+export const ARMS = (() => {
+  const R = rng(18)
+  // something that wanders between -1 and 1: a few slow waves, each a whole number of times round the loop
+  const wander = (...times) => { const w = times.map((n, i) => [n, R() * TAU, 1 / (1 + 0.45 * i)]), all = w.reduce((n, x) => n + x[2], 0) * 0.75; return u => w.reduce((n, [k, p, a]) => n + a * Math.sin(TAU * turns(k) * u + p), 0) / all }
+  const pace = [[1, 3], [2, 3], [1, 2], [2, 3], [1, 2], [3, 1], [2, 1], [1, 2, 3]]
+  return Array.from({ length: 8 }, (_, i) => {
+    const x = -0.96 + (i * 1.92) / 7, P = pace[i], Q = pace[(i + 3) % 8]
+    return { x, at: (i % 2 ? -1 : 1) * Math.acos(x), long: 0.92 + 0.22 * R(), p: R() * TAU, raise: wander(...P), point: wander(...Q), curl: wander(...pace[(i + 5) % 8]), roll: wander(...Q), k: [2, 3, 2, 3, 3, 2, 3, 2][i], len: 0.8 + 0.5 * R(), wave: wander(...P) }
+  }).sort((a, b) => a.at - b.at)
 })()
-const LONG = 228, THICK = 17, STEPS = 54
+const LONG = 252, THICK = 15.5, STEPS = 54
 
 /** An arm's middle line at moment `u`, in the body's own frame, with how thick it is and which way its suckers face. */
-function arm(a, u, look) {
-  const pts = [], ds = (LONG * a.long) / STEPS
-  let p = [Math.cos(a.at) * 17, 26, Math.sin(a.at) * 17]
-  const here = place(u)
+export function arm(a, u) {
+  const pts = [], ds = (LONG * a.long) / STEPS, here = place(u), side = Math.sign(Math.cos(a.at)) || 1
+  const front = Math.sin(a.at) > 0 && Math.abs(a.x) < 0.9 // those would hide the face, if they rose as high as the others
+  let p = [Math.cos(a.at) * 20, 26, Math.sin(a.at) * 20]
   for (let i = 0; i <= STEPS; i++) {
-    const s = i / STEPS, then = u - (0.95 * s) / SWIM.seconds, o = 0.3 + 0.7 * open(then)
+    const s = i / STEPS, then = u - (1.5 * s) / SWIM.seconds // what the root does, the tip does a moment later
+    const up = clamp((front ? 0.36 : Math.abs(a.x) < 0.5 ? 0.3 : 0.56) + (front ? 0.3 : 0.36) * a.raise(then) + 0.14 * (2 * open(then) - 1), -0.1, 1)
     // the angle it runs at: 0 is straight out, a quarter turn straight down
-    const shut = mix(0.2, 1.6, soft(s, -0.05, 0.4)), wide = mix(-0.5, 1.95, soft(s, 0.05, 0.84))
-    const wave = 0.62 * s * Math.sin(TAU * (turns(a.k * 2) * u - 1.15 * s) + a.p) + 0.26 * s * Math.sin(TAU * (turns(5) * u - 1.9 * s) + a.q)
-    const tip = a.curl * 2.3 * s ** 4 * (0.75 + 0.45 * Math.sin(TAU * 2 * u + a.q))
-    const t = mix(shut, wide, o) + a.lift * (1 - s) + wave + tip
-    const f = a.at + 0.75 * s * Math.sin(TAU * (turns(a.k) * u - 0.7 * s) + a.q) + 0.25 * s * Math.sin(TAU * (turns(3) * u - 1.3 * s) + a.p)
+    const low = mix(0.15, 1.6, soft(s, -0.05, 0.42)), high = mix(-0.62, 1.8, soft(s, 0.05, 0.95))
+    const wave = (0.5 + 0.25 * a.wave(then)) * s * Math.sin(TAU * (turns(a.k) * u - a.len * s) + a.p)
+    const t = mix(low, high, up) + wave + 2.6 * a.curl(then) * s ** 3
+    const f = a.at + 0.2 * a.point(then) * soft(s, 0, 0.3) + 0.26 * s * s * a.point(then - 0.06) + 0.18 * s * Math.sin(TAU * (turns(a.k) * u - 0.9 * s) + a.p + 2)
     const out = [Math.cos(f), 0, Math.sin(f)], along = [out[0] * Math.cos(t), Math.sin(t), out[2] * Math.cos(t)]
-    const under = unit([-out[0] * Math.sin(t), Math.cos(t), -out[2] * Math.sin(t)]) // the side that faces in
-    const late = place(u - (1.1 * s ** 1.3) / SWIM.seconds), drag = 0.8 * s
-    pts.push({ s, p: [p[0] + (late[0] - here[0]) * drag, p[1] + (late[1] - here[1]) * drag * 0.6, p[2]], r: THICK * (1 - 0.9 * s ** 0.8) * (1 + 0.25 * bump(s, 0.0, 0.12)) + 0.9, under, along })
+    const inward = unit([-out[0] * Math.sin(t), Math.cos(t), -out[2] * Math.sin(t)]), beside = unit(cross(along, inward))
+    // it rolls over, so that its suckers come round to where they can be seen
+    const roll = (Math.sin(a.at) > 0 ? side * 1.5 : side * 0.35) * soft(s, 0.04, 0.3) + 0.7 * s * a.roll(then)
+    const under = add(inward.map(x => x * Math.cos(roll)), beside, Math.sin(roll))
+    const late = place(u - (1.2 * s ** 1.3) / SWIM.seconds), drag = 0.8 * s
+    pts.push({ s, p: [p[0] + (late[0] - here[0]) * drag, p[1] + (late[1] - here[1]) * drag * 0.6, p[2]], r: THICK * (1 - 0.88 * s ** 0.85) * (1 + 0.2 * bump(s, 0, 0.12)) + 0.9, under, along })
     p = add(p, along, ds)
   }
   return pts
 }
+/** Near the box's edge things bend away from it: nothing gets farther out than `most`, and it begins `from` before that. */
+const wall = (v, most, from) => { const a = Math.abs(v) - most + from; return a <= 0 ? v : Math.sign(v) * (most - from + from * Math.tanh(a / from)) }
 const bump = (x, m, w) => Math.exp(-(((x - m) / w) ** 2))
 
 /** Everything there is to see at moment `u`, as triangles into a picture `w` by `h` that knows how far off each point is. */
-function draw(u, w, h, look) {
-  const depth = new Float32Array(w * h).fill(-1e9), light = new Float32Array(w * h), sx = w / W, sy = h / H
-  const here = place(u), ahead = place(u + 0.35 / SWIM.seconds), behind = place(u - 0.35 / SWIM.seconds)
-  const lean = clamp((ahead[0] - behind[0]) / 90, -0.3, 0.3), yaw = look.yaw + 0.42 * SWIM.roam * Math.sin(TAU * u + 2.2), pitch = look.pitch + 0.08 * Math.sin(TAU * 2 * u)
+export function draw(u, w, h, look) {
+  const depth = new Float32Array(w * h).fill(-1e9), light = new Float32Array(w * h), whose = new Int8Array(w * h), sx = w / W, sy = h / H
+  const size = look.size * near(u), here = place(u), ahead = place(u + 0.35 / SWIM.seconds), behind = place(u - 0.35 / SWIM.seconds)
+  const lean = clamp((ahead[0] - behind[0]) / 90, -0.3, 0.3), yaw = look.yaw + 0.16 * SWIM.roam * Math.sin(TAU * u + 2.2), pitch = look.pitch + 0.08 * Math.sin(TAU * 2 * u)
   const cy = Math.cos(yaw), syw = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch), cl = Math.cos(lean), sl = Math.sin(lean)
   const turn = ([x, y, z]) => { [x, z] = [x * cy + z * syw, z * cy - x * syw]; [y, z] = [y * cp - z * sp, y * sp + z * cp]; return [x * cl - y * sl, x * sl + y * cl, z] }
-  const see = p => { const [x, y, z] = turn(p), k = look.size / (1 - z / 1100); return [(W / 2 + here[0] + x * k) * sx, (H / 2 + here[1] + y * k) * sy, z] }
+  const see = p => { const [x, y, z] = turn(p), k = size / (1 - z / 1100); return [(W / 2 + wall(here[0] + x * k, W / 2 - 14, 80)) * sx, (H / 2 + wall(here[1] + y * k, H / 2 - 12, 40)) * sy, z] }
   const L = unit([-0.6, -0.62, 0.62])
+  let who = 0 // 1 to 8: that arm; 9: the web; 10: the head
   const tri = (a, b, c, paint) => {
     const x0 = Math.max(0, Math.floor(Math.min(a.v[0], b.v[0], c.v[0]))), x1 = Math.min(w - 1, Math.ceil(Math.max(a.v[0], b.v[0], c.v[0]))), y0 = Math.max(0, Math.floor(Math.min(a.v[1], b.v[1], c.v[1]))), y1 = Math.min(h - 1, Math.ceil(Math.max(a.v[1], b.v[1], c.v[1])))
     const d = (b.v[0] - a.v[0]) * (c.v[1] - a.v[1]) - (c.v[0] - a.v[0]) * (b.v[1] - a.v[1]); if (Math.abs(d) < 1e-6) return
@@ -90,40 +106,42 @@ function draw(u, w, h, look) {
       if (z <= depth[i]) continue
       const N = unit([m * a.n[0] + n * b.n[0] + o * c.n[0], m * a.n[1] + n * b.n[1] + o * c.n[1], m * a.n[2] + n * b.n[2] + o * c.n[2]])
       const lit = paint(N, m * a.a + n * b.a + o * c.a, m * a.b + n * b.b + o * c.b)
-      depth[i] = z; light[i] = lit
+      depth[i] = z; light[i] = lit; whose[i] = who
     }
   }
   const sheet = (rowsOf, paint, round) => { for (let i = 0; i + 1 < rowsOf.length; i++) { const A = rowsOf[i], B = rowsOf[i + 1], n = A.length; for (let j = 0; j < (round ? n : n - 1); j++) { const k = (j + 1) % n, wrap = v => (round && k === 0 ? { ...v, b: v.b + TAU } : v); tri(A[j], wrap(A[k]), B[j], paint); tri(wrap(A[k]), wrap(B[k]), B[j], paint) } } }
   const shade = (N, amb, tone, rim) => { const d = Math.max(0, dot(N, L)), f = clamp(N[2]); return tone * (amb + (1 - amb) * d ** 1.5) * (0.3 + 0.7 * f ** 0.6) + rim * (1 - f) ** 3 * clamp(-N[1] + 0.3) }
 
-  const arms = ARMS.map(a => arm(a, u, look)), glow = (s, a) => bump(((((s * 0.8 - SWIM.strokes * u * 1 + a.p / TAU) % 1) + 1) % 1), 0.5, 0.13)
+  const arms = ARMS.map(a => arm(a, u)), glow = (s, a) => bump(((((s * 0.8 - SWIM.strokes * u * 1 + a.p / TAU) % 1) + 1) % 1), 0.5, 0.13)
   // the arms, and on their under sides two rows of suckers
   arms.forEach((pts, i) => {
+    who = i + 1
     const rings = pts.map(q => { const side = unit(cross(q.along, q.under)); return Array.from({ length: 12 }, (_, j) => { const t = (j / 12) * TAU, n = add([0, 0, 0].map((_, k) => q.under[k] * Math.cos(t)), side, Math.sin(t)); return { v: see(add(q.p, n, q.r)), n: turn(n), a: q.s, b: t } }) })
     sheet(rings, (N, s, t) => shade(N, 0.12, 0.8 + 0.35 * glow(s, ARMS[i]) - 0.1 * s, 0.15), true)
     let next = 0.09
     pts.forEach((q, j) => {
       while (j + 1 < pts.length && next < pts[j + 1].s && next < 0.93) {
-        const f = (next - q.s) * STEPS, b = pts[j + 1], p = q.p.map((x, k) => mix(x, b.p[k], f)), r = mix(q.r, b.r, f), side = unit(cross(q.along, q.under)), big = Math.max(1.7, r * 0.42)
+        const f = (next - q.s) * STEPS, b = pts[j + 1], p = q.p.map((x, k) => mix(x, b.p[k], f)), r = mix(q.r, b.r, f), side = unit(cross(q.along, q.under)), big = Math.max(1.9, r * 0.46)
         for (const m of [-1, 1]) bead(add(add(p, q.under, r * 0.86), side, m * r * 0.62), big, 1.05 - 0.25 * next + 0.25 * glow(next, ARMS[i]))
         next += Math.max(0.021, (r * 1.35) / (LONG * ARMS[i].long))
       }
     })
   })
   function bead(p, r, tone) {
-    const [x, y, z] = see(p), rx = r * sx * look.size, ry = r * sy * look.size
+    const [x, y, z] = see(p), rx = r * sx * size, ry = r * sy * size
     for (let Y = Math.max(0, Math.floor(y - ry)); Y <= Math.min(h - 1, y + ry); Y++) for (let X = Math.max(0, Math.floor(x - rx)); X <= Math.min(w - 1, x + rx); X++) {
       const a = (X + 0.5 - x) / rx, b = (Y + 0.5 - y) / ry, q = a * a + b * b; if (q > 1) continue
-      const c = Math.sqrt(1 - q), Z = z + r * c, i = Y * w + X; if (Z > depth[i]) { depth[i] = Z; light[i] = tone * (0.55 + 0.45 * Math.max(0, dot([a, b, c], L))) }
+      const c = Math.sqrt(1 - q), Z = z + r * c, i = Y * w + X; if (Z > depth[i]) { depth[i] = Z; whose[i] = who; light[i] = tone * (0.55 + 0.45 * Math.max(0, dot([a, b, c], L))) }
     }
   }
   // the web between them
   const n = 10, m = 16
+  who = 9
   arms.forEach((A, i) => {
     const B = arms[(i + 1) % 8], P = []
     for (let r = 0; r <= m; r++) P.push(Array.from({ length: n + 1 }, (_, c) => {
-      const v = c / n, sag = 4 * v * (1 - v), s = (r / m) * 0.62 * (1 - 0.45 * sag), f = s * STEPS, k = Math.floor(f), g = f - k, at = Q => Q[k].p.map((x, e) => mix(x, Q[k + 1].p[e], g)), a = at(A), b = at(B)
-      const p = a.map((x, e) => mix(x, b[e], v)), belly = 1 + 0.13 * sag * soft(s, 0, 0.25) * (2 * open(u - (0.9 * s) / SWIM.seconds) - 0.7)
+      const v = c / n, sag = 4 * v * (1 - v), s = (r / m) * 0.58 * (1 - 0.4 * sag), f = s * STEPS, k = Math.floor(f), g = f - k, at = Q => Q[k].p.map((x, e) => mix(x, Q[k + 1].p[e], g)), a = at(A), b = at(B)
+      const p = a.map((x, e) => mix(x, b[e], v)), belly = 1 + 0.13 * sag * soft(s, 0, 0.25) * (0.4 + 0.6 * Math.sin(TAU * (2 * u - s) + i * 2.1))
       return { p: [p[0] * belly, p[1] - 5 * sag * s, p[2] * belly], s: r / m, v }
     }))
     const g = P.map((row, r) => row.map((q, c) => { const d = (a, b) => add(P[a[0]][a[1]].p, P[b[0]][b[1]].p, -1), t = d([Math.min(m, r + 1), c], [Math.max(0, r - 1), c]), x = d([r, Math.min(n, c + 1)], [r, Math.max(0, c - 1)]); let N = turn(unit(cross(t, x))); if (N[2] < 0) N = N.map(e => -e); return { v: see(q.p), n: N, a: q.s, b: q.v } }))
@@ -136,22 +154,23 @@ function draw(u, w, h, look) {
   for (let i = 0; i <= M; i++) {
     const s = i / M, t = back * soft(s, 0, 0.62) // how far it leans back by here
     const dirn = [-Math.sin(t) * look.aside[0], -Math.cos(t), -Math.sin(t) * look.aside[1]], X = unit(cross([0, 0, 1], dirn)), Z = cross(dirn, X)
-    const r = Math.sqrt(clamp(1 - clamp((s - 0.6) / 0.4) ** 2.2)) * (28 + 25 * bump(s, 0.32, 0.16) + (40 + 5 * squeeze) * soft(s, 0.36, 0.7)) + 0.01
+    const r = Math.sqrt(clamp(1 - clamp((s - 0.6) / 0.4) ** 2.2)) * (29 + 9 * bump(s, 0.26, 0.14) + (41 + 4 * squeeze) * soft(s, 0.28, 0.68)) + 0.01
     rings.push({ p, X, Z, dirn, r, s }); p = add(p, dirn, look.head / M)
   }
   const skin = rings.map((q, i) => { const a = rings[Math.max(0, i - 1)], b = rings[Math.min(M, i + 1)], slope = (b.r - a.r) / (look.head * (b.s - a.s)); return Array.from({ length: K }, (_, j) => { const t = (j / K) * TAU, n = add(q.X.map(x => x * Math.cos(t)), q.Z, Math.sin(t)); return { v: see(add(q.p, n, q.r)), n: turn(unit(add(n, q.dirn, -clamp(slope, -6, 6)))), a: q.s, b: t } }) })
   const winks = 1 - 0.94 * bump(u, 0.42, 0.006)
+  who = 10
   sheet(skin, (N, s, t) => {
     let c = shade(N, 0.13, 1.1, 0.2) * (0.88 + 0.12 * Math.sin(5 * t + 9 * s + 2 * Math.sin(3 * t)) * Math.sin(17 * s + 2 * Math.cos(2 * t)) * soft(s, 0.35, 0.5))
+    // an eye on each side, small and calm: a bright slit in a dark hollow
     for (const [k, at] of [[1, look.eyes[0]], [-1, look.eyes[1]]]) {
-      let a = ((t - at + Math.PI * 3) % TAU) - Math.PI; a *= 52; const b = (s - 0.35) * look.head
-      const x = a * Math.cos(0.42 * k) + b * Math.sin(0.42 * k), y = (b * Math.cos(0.42 * k) - a * Math.sin(0.42 * k)) / winks, d = Math.hypot(x / 30, y / (20 * (1 - 0.35 * Math.min(1, Math.abs(x) / 31) ** 2)))
-      if (d < 1) c = Math.hypot(x / 10.5, y / 11) < 1 ? 0 : 1.7
-      else if (d < 2) c *= mix(0.12, 1, soft(d, 1.3, 2))
+      const a = (((t - at + Math.PI * 3) % TAU) - Math.PI) * 36, b = (s - 0.27) * look.head, x = a * Math.cos(0.3) + k * b * Math.sin(0.3), y = b * Math.cos(0.3) - k * a * Math.sin(0.3)
+      const d = Math.hypot(x / 10, y / (4.6 * winks))
+      c = d < 1 ? 1.1 : c * mix(0.2, 1, soft(Math.hypot(x / 12, y / 8), 0.9, 1.9))
     }
     return c
   }, true)
-  return { depth, light }
+  return { depth, light, whose }
 }
 
 /** The picture at moment `u`, in characters. */
@@ -162,11 +181,11 @@ export function octopus(u, cols, rows, look = LOOK) {
     const i = y * w + x, z = depth[i]; if (z < -1e8) continue
     // what lies behind something else is dark along its edge, and dimmer the farther off it is
     let hid = 0; reach.forEach(([a, b], k) => { const X = x + a, Y = y + b; if (X >= 0 && Y >= 0 && X < w && Y < h && depth[Y * w + X] > z + 11) hid = Math.max(hid, k < 8 ? 0.85 : 0.5) })
-    out[Math.floor(y / SY) * cols + Math.floor(x / SX)] += (light[i] * (1 - hid) * mix(0.22, 1.1, soft(z, -90, 60))) / (SX * SY)
+    out[Math.floor(y / SY) * cols + Math.floor(x / SX)] += (light[i] * (1 - hid) * mix(0.46, 1.1, soft(z, -100, 60))) / (SX * SY)
   }
   return Array.from({ length: rows }, (_, r) => { let l = ''; for (let c = 0; c < cols; c++) { const v = 12 * (1 - Math.exp(-out[r * cols + c] * look.gain)); l += RAMP[v < 0.55 ? 0 : Math.min(12, Math.round(v))] } return l.trimEnd() }).join('\n')
 }
-const LOOK = { size: 1.05, yaw: 0.3, pitch: 0.16, back: 1.0, aside: [0.95, 0.4], head: 176, eyes: [rad(52), rad(150)], web: 0.5, gain: 3.4 }
+export const LOOK = { size: 1.08, yaw: 0.1, pitch: 0.2, back: 1.0, aside: [0.95, 0.4], head: 172, eyes: [rad(70), rad(200)], web: 0.75, gain: 3.4 }
 
 const LABELS = { idle: 'Idle', thinking: 'Thinking', talking: 'Writing', tool: 'Running', done: 'Done' }
 /** How it writes: as a flock, which flies like no other avatar's (its seed is its own), broad and slow, as a shoal does. */

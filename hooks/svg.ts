@@ -358,6 +358,9 @@ export type Play = { intro: number[]; loop: number[] }
  * pictures late: at 60 there was now and then nothing at all between the two.)
  */
 const LATE = 200
+/** The same between drawings that each play for a good while: there is time for more, and with others loading meanwhile the next was once later than that. */
+const LATER = 500
+const LONG_TURN = 1500
 /** How long before the first turn of a loop, after its intro, a drawing is ready for it. */
 const READY = 60
 /** How long before its first turn one of many drawings is laid out. */
@@ -643,7 +646,7 @@ function loopPart(f: Film, play: Play, ms: number, look: SvgLook, when: Plan, cu
       // It is there for a while before it is seen, to be painted: under the one whose turn it is until then, if that covers
       // it, or off to the side. On top it then comes and goes just in time; from under another it goes a little late.
       const ahead = last ? Math.min(AHEAD, lasts(last), (from - left) / 2) : 0
-      moves.push([!last ? from : was ? Math.min(left + LATE + 10, from - ahead) : 0, order[t.from]!])
+      moves.push([!last ? from : was ? Math.min(left + (from - left > LONG_TURN ? LATER : LATE) + 10, from - ahead) : 0, order[t.from]!])
       for (let j = t.from + 1; j < t.to; j++) moves.push([j * ms, order[j]!])
       runs.push(order.slice(t.from, t.to))
       if (!last) shows.push([0, 1])
@@ -652,7 +655,7 @@ function loopPart(f: Film, play: Play, ms: number, look: SvgLook, when: Plan, cu
         shows.push([last.part < p ? from : from - ahead, 1])
       }
       if (!next && (nextPart === undefined || nextPart === p)) return
-      if (!stays(t.i)) shows.push([to + (next && next.part > p ? Math.min(LATE, lasts(next)) : 0), 0])
+      if (!stays(t.i)) shows.push([to + (next && next.part > p ? Math.min(lasts(next) > LONG_TURN ? LATER : LATE, lasts(next)) : 0), 0])
     })
     if (cyclic && turns.length === 1 && runs[0]) runs[0].push(order[0]!)
     return { turns, moves, shows, runs }
