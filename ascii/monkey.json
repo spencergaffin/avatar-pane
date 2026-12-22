@@ -2,6 +2,7 @@
   "model": "monkey.blend",
   "background": "#04110b",
   "fps": 30,
+  "draw": 72,
   "defaults": {
     "ramp": "donut",
     "light": -25,
@@ -16,7 +17,7 @@
       "loop": 4,
       "color": "#bdf7c8",
       "label": "Idle",
-      "fps": 20
+      "fps": 30
     },
     "thinking": {
       "motion": "swing",

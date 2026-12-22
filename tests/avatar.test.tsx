@@ -1,6 +1,8 @@
 import { expect, mock, test } from 'claude-code/testing'
-import { FIGURES, GROUND, figure, finish, flight, type Placed } from '../hooks/murmur'
-import { LEAD, stripSvgs } from '../hooks/svg'
+import { chance, dance, twist } from '../hooks/dance'
+import { flight, type End, type Flight, type Sprite } from '../hooks/flight'
+import { along, cut, flockDrawings, groupAt, type Performance } from '../hooks/flock'
+import { arrange, loopDrawings, type Placed } from '../hooks/svg'
 
 const PANE = {
   plugin: 'avatar-pane',
@@ -19,14 +21,25 @@ const PANE = {
 const SURFACES = ['terminal', 'desktop', 'vscode', 'mobile'] as const
 const REMOTE = ['desktop', 'vscode', 'mobile'] as const
 
-// A baked "monkey" skin on disk: its skin.json, 75 frames per state, and its settings file.
-const FRAMES = Array.from({ length: 75 }, (_, i) =>
+// A baked "monkey" skin on disk: its skin.json, 70 frames per state, and its settings file.
+// (A flight lasts no whole number of these loops, so a frame taken at the wrong moment is another frame.)
+const COUNT = 70
+const FRAMES = Array.from({ length: COUNT }, (_, i) =>
   Array.from({ length: 20 }, (_, y) => `${'$#*!=;:~-,.'[(i + y) % 11]!.repeat(40)}`).join('\n'))
 const LOOK = (label: string) => ({
   color: '#bdf7c8', label, ramp: '.,-~:;=!*#$@', ink: '#bdf7c8', ink2: '#2c6a43',
-  msPerFrame: 1000 / 30, frames: [FRAMES[0]], stream: { dir: 'ascii/monkey', sizes: [[48, 40]], count: 75 },
+  msPerFrame: 1000 / 30, frames: [FRAMES[0]], stream: { dir: 'ascii/monkey', sizes: [[48, 40]], count: COUNT },
 })
 const SKIN = { background: '#04110b', modes: { idle: LOOK('Idle'), thinking: LOOK('Thinking'), talking: LOOK('Writing'), tool: LOOK('Running'), done: LOOK('Done') } }
+
+// A small flock: eight leaders on circles of their own, two groups behind each, once round in 24 s.
+const PERFORMANCE: Performance = (() => {
+  const swing = (from: number, to: number, first: number) => [[0, (from + to) / 2, 0.36, 0.55, 0.64, 1], [first, to], [first + 12, from], [24, (from + to) / 2]]
+  const leaders = Array.from({ length: 8 }, (_, i) => ({ x: swing(110 + i * 14, 440 - i * 9, 6), y: swing(90 + i * 8, 360 - i * 12, 5 + i / 4), z: swing(-0.8, 0.9, 4 + i / 3) }))
+  const birds = [0, 1].map(g => leaders.map((_, i) => `<path d="M${g * 6} ${i - 4}q2-2 4 0M-7 5l1 2"/>`))
+  return { seconds: 24, bar: 8 / 3, lag: 0.2, leaders, birds, moments: [2, 5, 9, 14, 20] }
+})()
+const FLOCK = { background: '#04110b', modes: Object.fromEntries(['idle', 'thinking', 'talking', 'tool', 'done'].map((m, i) => [m, { color: '#bdf7c8', label: ['Idle', 'Thinking', 'Writing', 'Running', 'Done'][i], frames: ['~ v ~'], flock: ['idle', 'thinking', 'writing', 'running', 'done'][i] }])) }
 
 function disk(on: Parameters<Parameters<typeof test>[1]>[1], files: Record<string, string>) {
   on('fs.list', () => ({ value: [{ name: 'monkey', kind: 'dir', size: 0, mtimeMs: 0, isLink: false }] }))
@@ -34,6 +47,8 @@ function disk(on: Parameters<Parameters<typeof test>[1]>[1], files: Record<strin
     const path = String(e.path)
     if (path.endsWith('/ascii/monkey/skin.json')) return { value: JSON.stringify(SKIN) }
     if (path.endsWith('.txt')) return { value: FRAMES.join('\f') }
+    if (path.endsWith('/flock/skin.json')) return { value: JSON.stringify(FLOCK) }
+    if (/\/flock\/\w+\.json$/.test(path)) return { value: JSON.stringify(PERFORMANCE) }
     const name = Object.keys(files).find(f => path.endsWith(f))
     if (name) return { value: files[name]! }
     throw new Error(`no file ${path}`)
@@ -46,7 +61,7 @@ function disk(on: Parameters<Parameters<typeof test>[1]>[1], files: Record<strin
 }
 
 test('the avatar reacts to tools and switches skins, on every surface', async ($, on) => {
-  mock.clock(on)
+  const clock = mock.clock(on)
   on('command.register', () => ({ value: { command: 'avatar' } }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
@@ -59,6 +74,9 @@ test('the avatar reacts to tools and switches skins, on every surface', async ($
   disk(on, {})
   let seen = 0
   on('tool.call', async () => {
+    // the label waits a moment for a flight to go up with
+    await clock.advance(400)
+    await clock.settle()
     for (const surface of SURFACES) {
       const ui = await $.ui.mount({ ...PANE, surface })
       const running = await ui.find({ type: 'Text', text: /Running Bash/ })
@@ -76,6 +94,8 @@ test('the avatar reacts to tools and switches skins, on every surface', async ($
 
   await $.tool.call({ tool: 'Bash', command: 'ls' })
   expect(seen).toBe(4)
+  await clock.advance(400)
+  await clock.settle()
 
   await $.command.run({ command: 'avatar', args: 'cat', origin: { kind: 'composer' }, presentation: { isFullscreen: true, columns: 120 } })
   const term = await $.ui.mount({ ...PANE, surface: 'terminal' })
@@ -130,11 +150,13 @@ test('remote surfaces get the loop as one self-playing SVG at the chosen width',
     expect(sources.some(x => x.includes('fill=\\"#04110b\\"') && x.length < 400)).toBe(true)
     expect(source.length).toBeGreaterThan(1000)
     expect(source.length).toBeLessThanOrEqual(131072)
-    // a film strip played by one CSS animation: these 75 frames repeat every 11, so each of
-    // the 11 is written once, and a keyframe for each of the 75 moves the strip to its frame
-    expect(source).toContain('step-end infinite')
+    // a film strip played by one CSS animation: these 70 frames repeat every 11, so each of
+    // the 11 is written once, and a keyframe for each of the 70 moves the strip to its frame
+    expect(source).toMatch(/step-end( [\d.]+ms)? infinite/)
     expect([...source.matchAll(/\{transform:translateY/g)].length).toBe(11)
-    expect([...source.matchAll(/\d%[,{]/g)].length).toBe(75)
+    expect([...source.matchAll(/\d%[,{]/g)].length).toBe(COUNT)
+    // it plays apart from the page at any screen scaling (see `apart`)
+    expect(source).toContain('@media (resolution:1.25dppx)')
     // nothing is drawn through <use>: each copy slows the drawing's loading, and its clock
     expect(source).not.toContain('<use')
     expect(drawn).toContain('"isInteractive":true')
@@ -197,7 +219,7 @@ async function layersOf(ui: { drawn: () => Promise<unknown> }) {
   const out: { id: string; svg: string; all: string }[] = []
   const walk = (n: unknown): void => {
     const { props, children } = (n ?? {}) as { props?: Record<string, unknown>; children?: unknown[] }
-    const id = /^layer-(\d+)$/.exec(String(props?.key ?? ''))?.[1]
+    const id = /^layer-([\d-]+)$/.exec(String(props?.key ?? ''))?.[1]
     if (id) out.push({ id, svg: (children![0] as { props: { source: string } }).props.source, all: JSON.stringify(n) })
     else if (Array.isArray(children)) children.forEach(walk)
   }
@@ -206,10 +228,12 @@ async function layersOf(ui: { drawn: () => Promise<unknown> }) {
 }
 
 const ids = (layers: { id: string }[]) => layers.map(l => l.id)
+/** Which changes the layers went up with, from the bottom up. */
+const changes = (layers: { id: string }[]) => [...new Set(layers.map(l => l.id.split('-')[0]!))]
 
 /**
  * Holds each look at the pane against the one before: what is still up is in its place at the
- * bottom, drawn with exactly what it was. The app loads a drawing again, from its first frame,
+ * bottom, drawn with exactly what it was. The app loads a drawing again, from its beginning,
  * if anything about it changes.
  */
 function steady() {
@@ -223,58 +247,62 @@ function steady() {
   }
 }
 
-/** A flight's drawing `ms` after its clock starts: how much of it shows, and which frame of its strip, by its first row. */
-function shown(svg: string, ms: number) {
-  const rules = (name: string, value: RegExp) =>
-    [...new RegExp(`@keyframes ${name}\\{((?:[^{}]+\\{[^}]*\\})+)\\}`).exec(svg)![1]!.matchAll(/([^{}]+)\{([^}]*)\}/g)]
-      .flatMap(m => m[1]!.split(',').map(at => [at === 'to' ? 100 : parseFloat(at), Number(value.exec(m[2]!)![1])] as const))
-      .sort((x, y) => x[0] - y[0])
-  const within = (n: number) => Math.min(100, Math.max(0, n))
-  const [, end] = /#v\{animation:v ([\d.]+)ms linear both\}/.exec(svg)!
-  const fade = rules('v', /opacity:([\d.]+)/)
-  const p = within((ms / Number(end)) * 100)
-  const i = Math.max(1, fade.findIndex(([at]) => at >= p))
-  const [a, b] = [fade[i - 1]!, fade[i]!]
-  const [, span, wait] = /#s\{animation:r ([\d.]+)ms step-end ([\d.]+)ms both\}/.exec(svg)!
-  const y = rules('r', /translateY\(-([\d.]+)px\)/).filter(([at]) => at <= within(((ms - Number(wait)) / Number(span)) * 100) + 1e-6).at(-1)![1]
-  const rows = [...svg.matchAll(/<g transform="matrix\([^)]*\)"><text[^>]*>([^<]*)<\/text>/g)]
-  return { opacity: a[1] + ((b[1] - a[1]) * (p - a[0])) / (b[0] - a[0]), row: rows[y / 462]![1]! }
+// ---- reading a drawing as the browser plays it ----
+
+/** An animation's keyframes, each time (%) with what it says. */
+function keys(svg: string, name: string): [number, string][] {
+  const body = new RegExp(`@keyframes ${name}\\{((?:[^{}]+\\{[^}]*\\})+)\\}`).exec(svg)?.[1] ?? ''
+  return [...body.matchAll(/([^{}]+)\{([^}]*)\}/g)]
+    .flatMap(m => m[1]!.split(',').map(at => [at === 'to' ? 100 : at === 'from' ? 0 : parseFloat(at), m[2]!] as [number, string]))
+    .sort((a, b) => a[0] - b[0])
+}
+/** The one number a keyframe says: how far, or how much shows. */
+const said = (css: string) => Number(/(-?[\d.]+)(?:px\))?;?$/.exec(css)![1])
+
+/** A flight's drawing is laid out as a whole some ms after it starts, and all its animations start then. */
+const laid = (svg: string) => (svg.includes('<g class="x a') ? Number(/animation:G 1ms ([\d.]+)ms/.exec(svg)![1]) : 0)
+
+/** When something turns up or goes, in ms after its drawing starts: where what its animation says first changes. */
+function turns(svg: string, name: string): number {
+  const [, whole, how] = new RegExp(`\\{animation:${name} ([\\d.]+)ms (linear|step-end) both\\}`).exec(svg)!
+  const k = keys(svg, name)
+  const i = k.findIndex(([, css], n) => n > 0 && css !== k[n - 1]![1])
+  return laid(svg) + (k[how === 'linear' ? i - 1 : i]![0] / 100) * Number(whole)
 }
 
-/** The frame a loop is on `ms` after its clock starts (75 frames, 30 a second, that repeat every 11). */
-const loopFrame = (svg: string, ms: number) => Math.floor((ms / 1000 + Number(/step-end -([\d.]+)s infinite/.exec(svg)![1])) * 30 + 1e-6) % 75 % 11
-const row = (i: number) => FRAMES[i]!.split('\n')[0]
-
-test('a flight\'s drawings take turns by their own clocks, and nothing shows between or beside them', () => {
-  const ms = 1000 / 30
-  const frames = Array.from({ length: 79 }, (_, i) => ({ frame: { s: 1, ox: 0, oy: 0, lines: [`#${i}`] }, ms }))
-  const until = 69 * ms // where the loop under them takes over
-  const parts = stripSvgs(frames, until, { background: '#04110b', ink: '#bdf7c8', glow: 0.25, blur: [7, 9] }, { width: 560, height: 462 }, 4500)
-  expect(parts.length).toBeGreaterThan(2)
-  for (const svg of parts) {
-    // see-through around what it draws, and it never says a color scheme: that would paint the frame it is in
-    expect(svg).not.toContain('overflow:hidden;background')
-    expect(svg).not.toContain('color-scheme')
-    expect(svg.length).toBeLessThanOrEqual(4500)
-  }
-  for (let t = 1; t < LEAD + 2700; t += 4) {
-    const due = [t - 0.5, t + 0.5].map(at => `#${Math.max(0, Math.min(78, Math.floor((at - LEAD) / ms)))}`)
-    let under = 1 // how much of what is under them shows
-    for (const svg of parts) {
-      const { opacity, row } = shown(svg, t)
-      if (opacity * under > 0.001) expect(due).toContain(row)
-      under *= 1 - opacity
+/** The edge that uncovers a flight, or takes it away: which way it goes, and when (ms after the drawing starts) it passes a place in the box. */
+function edge(svg: string) {
+  const whole = Number(/\{animation:o ([\d.]+)ms linear both\}/.exec(svg)![1])
+  const marks = keys(svg, 'o').map(([at, css]) => [laid(svg) + (at / 100) * whole, said(css)] as [number, number])
+  const passes = (px: number) => {
+    // (the last time it does: one that is to uncover something is first out of the way, for that to be painted)
+    for (let i = marks.length - 1; i > 0; i--) {
+      const [[t0, a], [t1, b]] = [marks[i - 1]!, marks[i]!]
+      if (a !== b && (px - a) * (px - b) <= 0) return t0 + ((px - a) / (b - a)) * (t1 - t0)
     }
-    // nothing shows until the app has had time to draw them; then what was showing is covered
-    // within a quarter second, and the loop is uncovered at touchdown
-    if (t <= LEAD) expect(under).toBe(1)
-    if (t >= LEAD + 250 && t <= LEAD + until + 100) expect(under).toBeLessThan(0.001)
-    if (t >= LEAD + until + 200) expect(under).toBe(1)
+    return NaN
   }
-})
+  return { across: keys(svg, 'o')[0]![1].includes('translateX'), passes }
+}
 
-// works out full murmurations, which takes a few seconds in the hooks runtime
-test('a change of state goes up whole, over what was showing, and nothing already up is touched', { timeoutMs: 20000 }, async ($, on) => {
+/** The runs of a flight's drawing: which strip each is in, what it says, and where it starts and ends. */
+function runs(svg: string) {
+  const at = (cls: string) => /--a:(-?[\d.]+)px;--b:(-?[\d.]+)px/.exec(new RegExp(`\\.${cls}\\{([^}]*)\\}`).exec(svg)![1]!)!.slice(1).map(Number) as [number, number]
+  return svg.split(/<g class="w(\d+)-\d+">/).slice(1).flatMap((part, i, all) =>
+    i % 2 ? [...part.matchAll(/<g class="x (a\w+)"><g class="y (b\w+)"><g class="\w+"><text y="3">([^<]*)</g)].map(m => ({ strip: Number(all[i - 1]), x: at(m[1]!), y: at(m[2]!), text: m[3]! })) : [])
+}
+
+/** What a drawing may move or fade without the page: nothing else, and nothing that stays as it is. */
+function lively(svg: string) {
+  for (const [, name] of svg.matchAll(/@keyframes (\w+)\{/g)) {
+    if (name === 'G' || name === 'I' || name === 'E') continue // when it is laid out, and when it leaves
+    const says = keys(svg, name!).map(([, css]) => css)
+    expect(new Set(says).size).toBeGreaterThan(1)
+    for (const css of says) expect(css.replace(/animation-timing-function:[^;]*;?/, '')).toMatch(/^;?((transform:(translate[XY]|scale|rotate)\([^()]*(\(--[ab]\))?\)|opacity:[\d.]+);?)+$/)
+  }
+}
+
+test('a change of state goes up whole, takes off from the frame on screen, and touches nothing already up', { timeoutMs: 20000 }, async ($, on) => {
   const clock = pane($, on)
   // reading a file takes until the test lets it end; anything else is done at once
   let read!: () => void
@@ -286,20 +314,10 @@ test('a change of state goes up whole, over what was showing, and nothing alread
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   const same = steady()
-  const first = same(await layersOf(ui))
-  expect(ids(first)).toEqual(['0'])
-  expect(first[0]!.svg).toContain('@keyframes f{from{opacity:0}')
-  // a speck in the background's color never stops moving, so the app keeps showing every frame
-  expect(first[0]!.svg).toContain('#w{animation:w 1s linear infinite alternate}')
-  expect(first[0]!.svg).toContain('<rect id="w" width="2" height="2" fill="#04110b"/>')
-  // every drawing has the one outline, the pane's, so the app scales them all alike
-  expect(first[0]!.svg).toContain('viewBox="0 0 560 462"')
-
-  // the time from here on
   let t = 0
   const until = async (end: number) => {
     while (t < end) {
-      const step = Math.min(100, end - t)
+      const step = Math.min(50, end - t)
       await clock.advance(step)
       t += step
       await clock.settle()
@@ -307,98 +325,285 @@ test('a change of state goes up whole, over what was showing, and nothing alread
     }
     return layersOf(ui)
   }
-  // idle -> tool -> thinking at once: one flight, to "thinking", sent once worked out (as long as
-  // that is expected to take, at first 2 s). The label says so at once; the drawing up stays as it is
+  const base = same(await layersOf(ui)) // the idle loop, from 0 on
+  expect(changes(base).length).toBe(1)
+
+  // idle -> tool -> thinking at once: over before it began, the tool is passed by
+  await until(1000)
   await $.tool.call({ tool: 'Bash', command: 'ls' })
-  await clock.settle()
+  let up = await until(1250)
+  expect(ids(up)).toEqual(ids(base))
+  while (ids(up).length === base.length && t < 5000) up = await until(t + 50)
+  const wentUp = t // the app fetched it now, and its clocks start
   expect((await ui.find({ type: 'Text', text: /^Thinking/ }))?.text).toMatch(/^Thinking/)
-  expect(ids(await until(1950))).toEqual(['0'])
-  const off = await until(2000)
-  // all of it in one go: the loop it lands in, and over that its drawings, the first on top
-  expect(ids(off).slice(0, 2)).toEqual(['0', '1'])
-  const loop = off[1]!.svg
-  const parts = off.slice(2).map(l => l.svg).reverse()
-  expect(parts.length).toBeGreaterThan(0)
-  for (const svg of parts) {
-    expect(svg).toContain('viewBox="0 0 560 462"')
-    expect(svg.length).toBeLessThanOrEqual(131072)
+
+  // all of it in one go: over what was up, the loop it ends in, and over that the flight
+  expect(changes(up).length).toBe(2)
+  const fresh = up.slice(base.length)
+  for (const l of fresh) {
+    expect(l.svg).toContain('viewBox="0 0 560 462"')
+    expect(l.svg.length).toBeLessThanOrEqual(131072)
+    // see-through around what it draws, and it never says a color scheme: that would paint the frame it is in
+    expect(l.svg).not.toContain('overflow:hidden;background')
+    expect(l.svg).not.toContain('color-scheme')
+    // what flies has its place in the style sheet, never on the element
+    expect(l.svg.slice(300)).not.toContain('style="')
   }
-  // it waits unseen for 300 ms, then starts on the idle loop's frame on screen (frame 69 at 2.3 s, so frame 3)
-  expect(shown(parts[0]!, 299)).toEqual({ opacity: 0, row: row(3) })
-  expect(shown(parts[0]!, 550).opacity).toBeGreaterThan(0.99)
-  // it plays the 2.6 s flight at 30 frames a second up to touchdown (69 frames) and 200 ms of
-  // the loop as that takes over (6); each drawing plays 200 ms (6 frames) into the next one's turn
-  const keys = parts.reduce((n, svg) => n + [...svg.matchAll(/%\{transform:translateY/g)].length, 0)
-  expect(keys).toBeGreaterThanOrEqual(75 + 5 * (parts.length - 1))
-  expect(keys).toBeLessThanOrEqual(75 + 7 * (parts.length - 1))
-  // the loop comes in under it, on the page itself, and is in step: at 2.9 s it is on the frame
-  // the flight lands on, the one closest to where it set off from (frame 3)
-  expect(loop).not.toContain('overflow:hidden;background')
-  expect(loop).toContain('infinite}')
-  expect(loopFrame(loop, 2900)).toBe(3)
-  for (const at of [2660, 2710, 2760]) expect(shown(parts.at(-1)!, at).row).toBe(row(loopFrame(loop, at)))
+  fresh.forEach(l => lively(l.svg))
+  const loop = fresh[0]!.svg
+  const [land, off] = [fresh[fresh.length - 2]!.svg, fresh[fresh.length - 1]!.svg]
+  const begins = Number(/#r\{animation:r [\d.]+ms step-end ([\d.]+)ms infinite/.exec(loop)![1])
 
-  // a file is read while it flies: the label changes, and the flight goes on untouched
+  // An edge crosses the idle loop: behind it are the same characters, of the frame that is on as it
+  // passes. And one crosses the new loop as they land, once that has begun.
+  const scale = 462 / 252 // 40 x 20 characters and their margin, fitted into the box
+  const place = (across: boolean, cell: number) => (across ? (560 - 252 * scale) / 2 + 6 * scale + cell * 6 * scale : 6 * scale + cell * 12 * scale)
+  const rowAt = (y: number) => Math.round((y - 6 * scale) / (12 * scale) - 0.5)
+  const says = (frame: number, row: number) => '$#*!=;:~-,.'[((frame % COUNT) + row) % 11]!
+  const strips = (svg: string, end: 0 | 1, since: number) => {
+    const { across, passes } = edge(svg)
+    const cells = across ? 40 : 20
+    const at = Array.from({ length: 13 }, (_, i) => passes(place(across, Math.round((cells * i) / 12))))
+    const all = runs(svg)
+    for (let i = 0; i < 12; i++) {
+      const t = (at[i]! + at[i + 1]!) / 2 - since
+      const own = all.filter(q => q.strip === i)
+      expect(own.length).toBeGreaterThan(3)
+      const could = [t - 0.1, t + 0.1].map(x => Math.floor(x / (1000 / 30)))
+      for (const q of own) expect(could.map(f => says(f, rowAt(q.y[end])))).toContain(q.text.replace(/&\w+;/g, '&')[0]!)
+    }
+    return at
+  }
+  const taken = strips(off, 0, -wentUp)
+  expect(Math.min(...taken)).toBeGreaterThan(449) // the app has that long to load it
+  const landed = strips(land, 1, begins)
+  expect(Math.abs(Math.min(...landed) - begins)).toBeLessThan(0.1)
+  // the loop is there, unseen, a while before it is needed; and what was up stays until it is covered
+  expect(turns(loop, 'f')).toBeLessThan(begins - 300)
+  expect(turns(loop, 'f')).toBeGreaterThan(Math.max(...taken))
+  expect(turns(land, 'p')).toBeGreaterThan(Math.max(...taken))
+  // characters keep their size as they fly, and once it is out of sight each part leaves
+  for (const svg of [land, off]) {
+    expect(svg).not.toMatch(/@keyframes s\w*\{[^@]*scale/)
+    expect(svg).toContain('@container style(--g:1){#z{display:none}}')
+  }
+
+  // a file is read while it flies: the birds turn, and nothing already up is touched
+  await until(wentUp + Math.min(...taken) + 800)
   const reading = $.tool.call({ tool: 'Read', file_path: '/a' })
-  await clock.settle()
+  const before = await layersOf(ui)
+  let next = before
+  while (changes(next).every(c => changes(before).includes(c)) && t < wentUp + 6000) next = await until(t + 50)
   expect((await ui.find({ type: 'Text', text: /^Running/ }))?.text).toMatch(/^Running Read/)
-  expect(ids(await until(3950))).toEqual(ids(off))
-  // what it covered goes two seconds after it was sent, and nothing else until the next flight
-  expect(ids(await until(4050))).toEqual(ids(off).slice(1))
-  // which sets off 300 ms after this one lands (at 4.9 s), and goes up as it lands, from the loop it landed in
-  expect(ids(await until(4850))).toEqual(ids(off).slice(1))
-  const next = await until(4900)
-  expect(ids(next).slice(0, off.length - 1)).toEqual(ids(off).slice(1))
-  const on2 = next.slice(off.length - 1)
-  expect(shown(on2.at(-1)!.svg, 300).row).toBe(row(12 % 11)) // 300 ms on from frame 3
-  expect(loopFrame(on2[0]!.svg, 2900)).toBe(1)
-  const drawn = JSON.stringify(await ui.drawn())
-  expect(drawn).toContain('"key":"sheet"')
+  // the first loop is long covered: it goes as the new drawings come, and only the flight they set off from stays under them
+  expect(changes(next).length).toBe(2)
+  expect(changes(next)).not.toContain(changes(base)[0]!)
 
-  // it covers all of that, which goes at 6.9 s; a second after it lands (at 7.8 s) only its loop is left
-  expect(ids(await until(6850))).toEqual(ids(next))
-  expect(ids(await until(6950))).toEqual(ids(on2))
-  expect(ids(await until(8750))).toEqual(ids(on2))
-  expect(ids(await until(11050))).toEqual([on2[0]!.id])
-
-  // the file is read: back to "thinking"
+  // the file is read: back to "thinking"; once all is still only that loop is left
+  await until(t + 4000)
   read()
   await reading
-  await clock.settle()
+  await until(t + 7000)
+  const still = await layersOf(ui)
+  expect(changes(still).length).toBe(1)
+  expect(still.every(l => !l.svg.includes('class="x '))).toBe(true)
   await ui.unmount()
 })
 
-// works out full murmurations, which takes a few seconds in the hooks runtime
-test('a change of avatar flies as a flock into the other avatar\'s loop', { timeoutMs: 20000 }, async ($, on) => {
+test('an avatar becomes the Flock avatar and another avatar, each change up in one go', { timeoutMs: 20000 }, async ($, on) => {
   const clock = pane($, on)
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  await $.command.run({ command: 'avatar', args: 'cat', origin: { kind: 'composer' }, presentation: { isFullscreen: true, columns: 120 } })
-  await clock.settle()
   const same = steady()
-  const seen = new Map<string, string>()
-  let up: string[] = []
-  for (let t = 0; t < 7000; t += 50) {
-    await clock.advance(50)
-    await clock.settle()
-    const now = same(await layersOf(ui))
-    // everything new comes at once
-    const fresh = ids(now).filter(id => !seen.has(id))
-    if (fresh.length && seen.size) up = [...up, ...fresh]
-    for (const l of now) seen.set(l.id, l.svg)
-    if (fresh.length && seen.size > 1) expect(up).toEqual(fresh)
+  const avatar = (args: string) => $.command.run({ command: 'avatar', args, origin: { kind: 'composer' }, presentation: { isFullscreen: true, columns: 120 } })
+  const drawn = new Set<string>()
+  const settled = async () => {
+    const seen: string[] = changes(same(await layersOf(ui)))
+    let last = same(await layersOf(ui))
+    let most = 0
+    for (let i = 0; i < 180; i++) {
+      await clock.advance(50)
+      await clock.settle()
+      const now = same(await layersOf(ui))
+      // never two changes' worth of news at once, and never nothing at all
+      expect(now.length).toBeGreaterThan(0)
+      for (const c of changes(now)) if (!seen.includes(c)) seen.push(c)
+      most = Math.max(most, now.length)
+      for (const l of now) {
+        expect(l.svg.length).toBeLessThanOrEqual(131072)
+        if (!drawn.has(l.id)) lively(l.svg)
+        drawn.add(l.id)
+      }
+      last = now
+    }
+    return { last, most, seen }
   }
-  // the cat's loop, and over it the flight, in drawings that each fit
-  const [loop, ...parts] = up.map(id => seen.get(id)!)
-  expect(loop).toContain('infinite')
-  expect(parts.length).toBeGreaterThan(0)
-  for (const svg of parts) {
-    expect(svg).toContain('#v{animation:v ')
-    expect(svg.length).toBeLessThanOrEqual(131072)
-  }
-  // in the end only that loop is left
-  expect(ids(await layersOf(ui))).toEqual([up[0]!])
+  expect((await avatar('flock')).text).toContain('Avatar is now "flock"')
+  const flock = await settled()
+  expect(flock.seen.length).toBe(2)
+  expect(changes(flock.last).length).toBe(1)
+  // the flock is birds on their way, not pictures: every group of them, each behind its leader
+  const all = flock.last.map(l => l.svg).join('')
+  expect([...all.matchAll(/<g class="x\d+">/g)].length).toBe(16)
+  expect(all).toContain('.l1 g{animation-delay:-')
+
+  // out of it into the cat, by way of its own birds: they are in the air already
+  await avatar('cat')
+  const cat = await settled()
+  expect(cat.last.length).toBe(1)
+  expect(cat.last[0]!.svg).toContain('#r{animation:r ')
+
+  // from one avatar to another the flock itself flies in between
+  await avatar('monkey')
+  const monkey = await settled()
+  expect(monkey.most).toBeGreaterThanOrEqual(cat.last.length + 4) // the loop, down, the birds, off
+  expect(monkey.last.length).toBe(1)
   await ui.unmount()
+})
+
+test('a flight leaves from any frame and turns at any moment, without a jump', { timeoutMs: 20000 }, () => {
+  const look = { background: '#04110b', ink: '#bdf7c8', mid: '', faint: '', ramp: null, glow: 0.25 }
+  const fly = (from: End, to: End | null, seed: number, stay = 0): Flight => {
+    const steps = flight(from, to, { through: { performance: PERFORMANCE, start: 3 }, stay, seed, look })
+    for (;;) {
+      const s = steps.next()
+      if (s.done) return s.value
+    }
+  }
+  const film = (at: number): End => ({ frame: ms => ring(Math.floor((at + ms) / 33)) })
+  const far = (a: Sprite[], b: Sprite[]) => Math.max(...a.map((s, i) => Math.hypot(s.x - b[i]!.x, s.y - b[i]!.y)))
+  for (let k = 0; k < 6; k++) {
+    const f = fly(film(k * 190), film(0), k + 1, k % 2 ? 1300 : 0)
+    // off: every run is a run of the frame its strip is taken from, in its place
+    const taken = Array.from({ length: 20 }, (_, i) => ring(Math.floor((k * 190 + i * 33) / 33)))
+    for (const s of f.at(0)) {
+      const text = s.ink.replace(/<[^>]*>/g, '')
+      const g = taken[0]!
+      const row = Math.round((s.y - g.oy) / 12 - 0.5)
+      const col = Math.round((s.x - g.ox) / 6 - text.length / 2)
+      expect(taken.some(p => p.lines[row]?.slice(col, col + text.length) === text)).toBe(true)
+    }
+    // on its way nothing moves more than a few pixels from one picture to the next
+    for (let t = 16; t < f.air[1]; t += 16) {
+      const [a, b] = [f.at(t - 16), f.at(t)]
+      if (a.length === b.length && a[0]!.ink === b[0]!.ink) expect(far(a, b)).toBeLessThan(12)
+    }
+    // turning in mid-air: each goes on from where it is, as fast as it is going
+    for (let t = f.air[0]; t < f.air[1]; t += 370) {
+      const was = f.at(t)
+      const now = fly({ air: ms => f.at(t + ms) }, k % 2 ? film(0) : null, 50 + k).at(0)
+      expect(now.length).toBe(was.length)
+      expect(far(was, now)).toBeLessThan(0.01)
+      expect(Math.max(...was.map((s, i) => Math.hypot(s.vx - now[i]!.vx, s.vy - now[i]!.vy)))).toBeLessThan(0.01)
+    }
+  }
+})
+
+test('a flock flies in smooth curves, and a stretch cut out of it is the same stretch', () => {
+  // a path meets itself at each knot at the speed it had
+  const { x } = PERFORMANCE.leaders[3]!
+  for (const [at] of x.slice(1, -1) as [number][]) {
+    expect(Math.abs(along(x, at - 0.001)[0] - along(x, at + 0.001)[0])).toBeLessThan(0.1)
+    expect(Math.abs(along(x, at - 0.001)[1] - along(x, at + 0.001)[1])).toBeLessThan(2)
+  }
+  const part = cut(x, 4.3, 9.1)
+  expect(part[0]![0]).toBe(4.3)
+  expect(part[part.length - 1]![0]).toBe(9.1)
+  for (let t = 4.3; t < 9.1; t += 0.13) expect(Math.abs(along(part, t)[0] - along(x, t)[0])).toBeLessThan(0.2)
+  // the groups behind a leader come after it, on its path
+  const [lead, behind] = [groupAt(PERFORMANCE, 2, 7), groupAt(PERFORMANCE, 2 + 8, 7.2)]
+  expect(Math.hypot(lead.x - behind.x, lead.y - behind.y)).toBeLessThan(0.01)
+  // the Flock avatar fits its drawings, and as much of it as one drawing holds is one
+  const look = { background: '#04110b', ink: '#bdf7c8', mid: '', faint: '', ramp: null, glow: 0.25 }
+  for (const d of flockDrawings(PERFORMANCE, 3, look, { begin: 0 }, 1, 9000)) expect(d(0).length).toBeLessThanOrEqual(9000)
+  expect(flockDrawings(PERFORMANCE, 3, look, { begin: 0 }, 0.5).length).toBe(1)
+})
+
+test('the dance: twists with one, two or three turns, the other way round first, each frame following on the last', () => {
+  const d = { clips: [10, 6, 14] as [number, number, number], round: 2 }
+  const forward = twist(d, 2)
+  expect(forward.length).toBe(10 + 6 * 4 + 14)
+  expect(twist(d, 2, true)).toEqual([...forward].reverse())
+  const counts = new Set<number>()
+  for (let seed = 1; seed < 40; seed++) {
+    const { intro, loop } = dance(d, seed, 2)
+    // it starts at the ring and turns there: the way back to it and the way on from it are the same frame
+    expect(intro[0]).toBe(29)
+    expect(intro[intro.length - 1]).toBe(0)
+    expect(loop[0]).toBe(0)
+    expect(loop[loop.length - 1]).toBe(29)
+    // one frame after another: the next one, or round again within the spin, or on from ring to ring
+    loop.forEach((f, i) => {
+      const next = loop[(i + 1) % loop.length]!
+      expect(next === f + 1 || (f === 15 && next === 10) || (f === 29 && next === 0)).toBe(true)
+    })
+    const turns = loop.join().split(/(?:^|,)29(?:,|$)/).filter(Boolean).map(t => (t.split(',').length - 10 - 13) / 12)
+    turns.forEach(n => counts.add(n))
+    expect(turns.some((n, i) => n === turns[i + 1] && n === turns[i + 2])).toBe(false)
+    expect(dance(d, seed, 0).intro).toEqual([])
+  }
+  expect([...counts].sort()).toEqual([1, 2, 3])
+  const r = chance(7)
+  expect([r(), r(), r()]).not.toEqual([chance(8)(), chance(8)(), chance(8)()])
+})
+
+test('a loop in several drawings shows the right frame at every moment, even when they are a picture apart', () => {
+  const frames = Array.from({ length: 30 }, (_, i) => `${String.fromCharCode(97 + (i % 26))}${i}`.padEnd(40, 'x'))
+  const play = dance({ clips: [10, 6, 14], round: 2 }, 3, 2, 3)
+  const ms = 1000 / 30
+  const look = { background: '#04110b', ink: '#bdf7c8', mid: '', faint: '', ramp: null, glow: 0.25 }
+  const parts = loopDrawings(frames, play, ms, look, { begin: 200, on: 100 }, 5600).map(d => d(500))
+  expect(parts.length).toBeGreaterThan(2)
+  // each element's animation: how long, from when, and what it says when
+  const timing = (svg: string, id: string) => {
+    const m = new RegExp(`#${id}\\{animation:${id} ([\\d.]+)ms step-end ([\\d.]+)ms( infinite)?( both)?`).exec(svg)
+    return m ? { whole: Number(m[1]), from: Number(m[2]), again: !!m[3], keys: keys(svg, id) } : null
+  }
+  const says = (a: ReturnType<typeof timing>, t: number, base: string, before: boolean) => {
+    if (!a) return base
+    let u = t - a.from
+    if (u < 0) return before ? a.keys[0]![1] : base
+    if (!a.again && u >= a.whole) return a.keys[a.keys.length - 1]![1]
+    u %= a.whole
+    return a.keys.filter(([at]) => at <= (u / a.whole) * 100 + 1e-7).pop()![1]
+  }
+  const drawn = parts.map(svg => ({
+    svg,
+    own: [...svg.matchAll(/<g transform="translate\(0 ([\d.]+)\)"><text[^>]*>(\w+)/g)].map(m => ({ y: Number(m[1]), text: m[2]! })),
+    times: { i: timing(svg, 'i'), a: timing(svg, 'a'), r: timing(svg, 'r'), b: timing(svg, 'b') },
+  }))
+  const SHOWN = 'opacity:1;transform:translateX(0px)'
+  const see = (t: number, apart: number) => {
+    let top: string | undefined
+    drawn.forEach((d, k) => {
+      const at = t + (k % 2 ? apart : 0)
+      if (['a', 'b'].some(id => says(d.times[id as 'a' | 'b'], at, SHOWN, id === 'a') !== SHOWN)) return
+      const down = -said(says(d.times.i, at, 'translateY(0px)', true)) - said(says(d.times.r, at, 'translateY(0px)', false))
+      top = d.own.find(o => Math.abs(o.y - down) < 0.01)?.text ?? 'none'
+    })
+    return top
+  }
+  const order = [...play.intro, ...play.loop, ...play.loop]
+  for (let k = 1; k < order.length - 1; k += 1) {
+    const t = 700 + k * ms + 12
+    expect(see(t, 0)).toBe(frames[order[k]!]!)
+    for (const apart of [-16, 16]) expect([order[k - 1], order[k], order[k + 1]].map(f => frames[f!]!)).toContain(see(t, apart))
+  }
+})
+
+test('on a film strip the next frame is always near', () => {
+  // round and round; there and back; and a dance, whose spin goes round within it
+  const far = (n: number, shown: number[]) => {
+    const at = arrange(n, [shown])
+    expect([...at].sort((a, b) => a - b)).toEqual(Array.from({ length: n }, (_, i) => i))
+    return Math.max(...shown.slice(1).map((f, i) => Math.abs(at[f]! - at[shown[i]!]!)))
+  }
+  const up = (from: number, to: number) => Array.from({ length: to - from }, (_, i) => from + i)
+  expect(far(60, [...up(0, 60), 0])).toBeLessThanOrEqual(2)
+  expect(far(45, [...up(22, 45), ...up(0, 45).reverse(), ...up(0, 23)])).toBe(1)
+  expect(far(70, [...up(0, 30), ...up(30, 50), ...up(30, 50), ...up(50, 70)])).toBeLessThanOrEqual(3)
+  // one that is never shown has a place, too
+  expect(far(5, [0, 1, 3, 4])).toBeLessThanOrEqual(2)
 })
 
 // whether these draw a flight's drawings see-through is not known
@@ -453,7 +658,7 @@ test('when tools run side by side, the pane shows one until the last ends; "done
   await $.turn.complete({ reason: 'answer', answer: 'Done.', durationMs: 1000, isAborted: false, turnId: 't1' })
   await clock.settle()
   await label(/^Done/)
-  await clock.advance(3900)
+  await clock.advance(7900)
   await clock.settle()
   await label(/^Done/)
   await clock.advance(200)
@@ -476,50 +681,3 @@ function ring(k: number): Placed {
   })
   return { s: 1, ox: 136, oy: 87, lines }
 }
-
-// Each character's shade by its cell in the box, wherever the frame's grid starts.
-function shades(p: Placed) {
-  const out = new Map<string, number>()
-  p.lines.forEach((line, r) => {
-    for (let c = 0; c < line.length; c++) {
-      if (line[c] === ' ') continue
-      const col = Math.round((p.ox + (c + 0.5) * 6 * p.s) / (6 * p.s))
-      const row = Math.round((p.oy + (r + 0.5) * 12 * p.s) / (12 * p.s))
-      out.set(`${row},${col}`, Math.max(1, ' .,-~:;=!*#$@'.indexOf(line[c]!)))
-    }
-  })
-  return out
-}
-
-// The share of cells that two frames shade differently (by more than two steps of shade).
-function apart(p: Placed, q: Placed) {
-  const a = shades(p), b = shades(q)
-  let differ = 0
-  for (const key of new Set([...a.keys(), ...b.keys()])) if (Math.abs((a.get(key) ?? 0) - (b.get(key) ?? 0)) > 2) differ++
-  return differ / Math.max(a.size, b.size)
-}
-
-test('every flight flies the next figure, leaves the old loop\'s own frame and lands on the new one\'s', { timeoutMs: 20000 }, async () => {
-  // the figures in turn, no two flights in a row alike, and each pass round them turns the other way
-  const names = Object.keys(FIGURES)
-  expect(names.length).toBe(6)
-  for (let id = 0; id < 24; id++) expect(JSON.stringify(figure(id)) === JSON.stringify(figure(id + 1))).toBe(false)
-  expect(Math.sign(figure(0).turn)).toBe(-Math.sign(figure(names.length).turn))
-
-  const box = { width: 560, height: 462 }
-  const leaving = (k: number) => ring(k)
-  const playing = (k: number) => ring(40 - k)
-  for (let id = 0; id < names.length; id++) {
-    const frames = finish(flight(leaving(0), playing(0), 79, figure(id), box, playing, leaving))
-    expect(frames.length).toBe(79)
-    const T = 78, up = Math.round(GROUND * T)
-    // on the ground at either end, the loops themselves, frame for frame
-    for (let f = 0; f <= up; f++) expect(frames[f]!.lines).toEqual(leaving(f).lines)
-    for (let f = T - up; f <= T; f++) expect(frames[f]!.lines).toEqual(playing(T - f).lines)
-    // the flock leaves from the loop's frame and comes down onto the new one's, in shape
-    expect(apart(frames[up + 1]!, frames[up]!)).toBeLessThan(0.2)
-    expect(apart(frames[T - up - 1]!, frames[T - up]!)).toBeLessThan(0.2)
-    // and in between it flies
-    expect(apart(frames[39]!, frames[up]!)).toBeGreaterThan(0.3)
-  }
-})

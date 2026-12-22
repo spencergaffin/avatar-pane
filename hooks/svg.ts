@@ -1,11 +1,31 @@
-// Builds one self-playing SVG from a loop of ASCII frames. The app draws it in
-// a sandboxed frame where CSS animation runs, so the loop plays locally at its
-// own frame rate: no round trip to the session per frame, which matters in a
-// cloud session, where every round trip crosses the network.
+// Builds self-playing SVGs from loops of ASCII frames. The app draws one in a
+// sandboxed frame where CSS animation runs, so a loop plays locally at its own
+// frame rate: no round trip to the session per frame, which matters in a cloud
+// session, where every round trip crosses the network.
+//
+// Everything that moves here moves by CSS animations of `transform` and
+// `opacity` alone, on elements of their own, because those the browser can play
+// apart from the page's main thread, so nothing the app is busy with can hold
+// them up (see `apart`).
 
 /** The most characters an Svg's source may have. */
 const CAP = 131_072
 export const SVG_LIMIT = 130_000 // with room to spare for what is changed in a finished drawing
+
+/**
+ * The browser plays an SVG element's `transform` animation apart from the page's main thread only
+ * where the element's zoom comes to exactly 1, and on a screen scaled to 125% it is 1.25: there
+ * every picture waited its turn behind whatever else the app was doing. So the element that holds
+ * all that moves (`id`) is zoomed by just as much the other way, and the letters in it back again.
+ * Nothing changes in size: an SVG's own lengths don't zoom (in older engines letters do, hence
+ * the second half). One rule for each scaling a screen, times the app's own zoom, comes to; the
+ * factors are those whose product is 1 to the last bit.
+ */
+const SCALINGS: [number, string][] = [
+  [1.1, '.90909091'], [1.2, '.83333333'], [1.25, '.8'], [1.33333333, '.75'], [1.375, '.72727273'], [1.44, '.69444444'], [1.5, '.66666667'], [1.65, '.60606061'],
+  [1.66666667, '.6'], [1.75, '.57142857'], [1.8, '.55555556'], [1.875, '.53333334'], [2, '.5'], [2.1, '.4761905'], [2.25, '.44444444'], [2.4, '.41666667'], [2.5, '.4'], [2.75, '.36363636'], [3, '.33333333'],
+]
+export const apart = (id: string) => SCALINGS.map(([d, z]) => `@media (resolution:${d}dppx){#${id}{zoom:${z}}#${id} text{zoom:${d}}}`).join('')
 
 export type SvgLook = {
   background: string
@@ -29,16 +49,17 @@ export type SvgLook = {
  */
 export const FRAME = { width: 560, height: 462 }
 
-const CHAR_W = 6 // font-size 10, every font held to 0.6em per character (font-size-adjust below)
-const LINE_H = 12 // 1.2em: cells twice as tall as wide, as the frames are baked
-const fx = (n: number, d: number) => Number(n.toFixed(d)).toString()
-const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+export const CHAR_W = 6 // font-size 10, every font held to 0.6em per character (font-size-adjust below)
+export const LINE_H = 12 // 1.2em: cells twice as tall as wide, as the frames are baked
+/** A number in as few characters as it takes. */
+export const fx = (n: number, d: number) => Number(n.toFixed(d)).toString()
+export const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 
 /**
  * Twice the column every row of these frames is centered on: the average
  * middle of their rows, so that little padding is needed to center them.
  */
-function centerOf(frames: string[]): number {
+export function centerOf(frames: string[]): number {
   let sum = 0
   let n = 0
   for (const f of frames) {
@@ -66,6 +87,20 @@ function textLine(l: string, c2: number, y: number): string {
   const right = Math.max(e, c2 - s) - e
   return `<text y="${y}">${' '.repeat(left)}${esc(l.slice(s, e))}${' '.repeat(right)}</text>`
 }
+
+/**
+ * Charlight's glow: a wide, faint bloom under crisp characters. `over` is the area it works on, in
+ * the units of what it is put on: the whole box unless told otherwise. (By itself it is as large as
+ * what it is put on was to begin with, and what then moved out of there was cut off.)
+ */
+export const glowOf = (strength: number, blur: number, over: { x: number; y: number; w: number; h: number } = { x: -40, y: -40, w: FRAME.width + 80, h: FRAME.height + 80 }) =>
+  strength > 0
+    ? `<filter id="g" filterUnits="userSpaceOnUse" x="${fx(over.x, 1)}" y="${fx(over.y, 1)}" width="${fx(over.w, 1)}" height="${fx(over.h, 1)}" color-interpolation-filters="sRGB"><feGaussianBlur in="SourceGraphic" stdDeviation="${blur.toFixed(1)}" result="b"/><feComponentTransfer in="b" result="c"><feFuncA type="linear" slope="${(strength * 4).toFixed(2)}"/></feComponentTransfer><feMerge><feMergeNode in="c"/><feMergeNode in="SourceGraphic"/></feMerge></filter>`
+    : ''
+
+/** How every character is drawn; font-size-adjust holds whatever font the app has to the grid's 0.6em per character, white-space keeps the spaces that center each row. */
+export const lettering = (ink: string) =>
+  `text{font:10px ui-monospace,Menlo,Consolas,"DejaVu Sans Mono",monospace;font-size-adjust:ch-width .6;white-space:pre;text-anchor:middle;fill:${ink}}`
 
 /**
  * The SVG for `frames` played in a loop, each shown `ms` milliseconds.
@@ -116,10 +151,7 @@ export function buildSvg(frames: string[], ms: number, look: SvgLook, frame = FR
     shown[j]!.push(i)
   })
   const repeats = slot.size < count
-  // Charlight's glow: a wide, faint bloom under crisp characters
-  const glow = look.glow > 0
-    ? `<filter id="g" x="-10%" y="-10%" width="120%" height="120%" color-interpolation-filters="sRGB"><feGaussianBlur in="SourceGraphic" stdDeviation="${(w / 40).toFixed(1)}" result="b"/><feComponentTransfer in="b" result="c"><feFuncA type="linear" slope="${(look.glow * 4).toFixed(2)}"/></feComponentTransfer><feMerge><feMergeNode in="c"/><feMergeNode in="SourceGraphic"/></feMerge></filter>`
-    : ''
+  const glow = glowOf(look.glow, w / 40, { x: x0 - 40, y: -40, w: w + 80, h: h + 80 })
   // one frame after another: a slide of the whole strip in even steps, or, where frames come
   // back, a keyframe for each distinct frame at every moment it is shown, each held until the next
   const roll = count < 2
@@ -127,16 +159,11 @@ export function buildSvg(frames: string[], ms: number, look: SvgLook, frame = FR
     : repeats
       ? `#s{animation:r ${loop.toFixed(4)}s step-end infinite}@keyframes r{${shown.map((at, j) => `${at.map(i => `${((i / count) * 100).toFixed(4)}%`).join(',')}{transform:translateY(-${fx(j * step, 3)}px)}`).join('')}}`
       : `#s{animation:r ${loop.toFixed(4)}s steps(${count}) infinite}@keyframes r{from{transform:translateY(0)}to{transform:translateY(-${fx(count * step, 3)}px)}}`
-  // A loop moves in steps, and with nothing else moving on screen the desktop app was seen to show
-  // only about half of them. So a speck in the background's own color, never seen, moves all the time.
-  const wake = count < 2 ? '' : '#w{animation:w 1s linear infinite alternate}@keyframes w{to{transform:translateX(4px)}}'
   const fade = look.fade ? `#f{animation:f ${look.fade}ms ease-out both}@keyframes f{from{opacity:0}to{opacity:1}}` : ''
   return (
     // data-frame: where the drawing is inside the frame, for carryOver
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${frame.width} ${frame.height}" data-frame="${x0} ${w} ${h}" width="100%" height="100%" preserveAspectRatio="xMidYMid meet" style="display:block;overflow:hidden;background:${look.background}">` +
-    // font-size-adjust holds whatever font the app has to the grid's 0.6em per character;
-    // white-space keeps the spaces that center each row
-    `<style>text{font:10px ui-monospace,Menlo,Consolas,"DejaVu Sans Mono",monospace;font-size-adjust:ch-width .6;white-space:pre;text-anchor:middle;fill:${look.ink}}${roll}${wake}${fade}</style>` +
+    `<style>${lettering(look.ink)}${roll}${apart('s')}${fade}</style>` +
     `<defs><clipPath id="c"><rect x="${x0}" width="${w}" height="${h}"/></clipPath>${glow}</defs>` +
     `<g transform="matrix(${fx(fit, 8)} 0 0 ${fx(fit, 8)} ${fx(tx, 3)} ${fx(ty, 3)})">` +
     `<g id="f">` +
@@ -147,7 +174,6 @@ export function buildSvg(frames: string[], ms: number, look: SvgLook, frame = FR
     `<g${glow ? ' filter="url(#g)"' : ''}><g clip-path="url(#c)"><g id="s">${strip}</g></g></g>` +
     `</g>` +
     `</g>` +
-    (wake && `<rect id="w" width="2" height="2" fill="${look.background}"/>`) +
     `</svg>`
   )
 }
@@ -226,133 +252,398 @@ export function carryOver(into: string, from: string, frames: string[], ms: numb
   return null
 }
 
-// ---- flights: a run of frames, each on its own grid, played once ----
-
-/** A frame on screen: its lines and where its cells are (see murmur.ts); `c2` marks a loop's frame, drawn as its loop draws it. */
-export type FlightFrame = { s: number; ox: number; oy: number; lines: string[]; c2?: number }
-
-/** One frame as an SVG group, `dy` down the strip. */
-function flightFrame(p: FlightFrame, dy: number): string {
-  let rows = ''
-  let x = p.ox
-  if (p.c2 !== undefined) {
-    // a loop's own frame: every row centered on the loop's center column, exactly as the loop draws it
-    x += ((p.c2 * CHAR_W) / 2) * p.s
-    p.lines.forEach((l, r) => (rows += textLine(l, p.c2!, r * LINE_H + 9)))
-  } else {
-    // a frame in the air: each run of characters placed by its middle
-    p.lines.forEach((l, r) => {
-      for (const m of l.matchAll(/\S+(?: {1,7}\S+)*/g)) {
-        const c = m.index ?? 0
-        rows += `<text x="${(c * 2 + m[0].length) * (CHAR_W / 2)}" y="${r * LINE_H + 9}">${esc(m[0])}</text>`
-      }
-    })
-  }
-  return `<g transform="matrix(${fx(p.s, 8)} 0 0 ${fx(p.s, 8)} ${fx(x, 3)} ${fx(p.oy + dy, 3)})">${rows}</g>`
-}
-
-/** How long, in ms, a change's first drawing takes to fade in over what is showing. */
-export const COME_IN = 250
-/**
- * How long, in ms, a change's drawings are up before any of them shows. Their clocks start before
- * the app has painted them; without this wait the first picture of a flight would come late and
- * already half faded in.
- */
-export const LEAD = 300
-/** At a hand-over both drawings play the same frames for twice this long, in ms: the one on top waits this long, then fades out in as long. */
-export const HAND = 100
-
-/**
- * A run of frames, each shown for its own time, as self-playing SVGs, first to
- * last: one drawing, or as many as it takes to keep each under the cap, cut
- * where their sizes even out.
- *
- * They go up together, one over another with the first on top, over the loop
- * they lead to (see underFlight), LEAD before the run begins. The app starts the clocks of drawings it
- * loads together on the same frame, so the run is timed by those clocks alone,
- * however long the drawings take to get there. Each is see-through around what it
- * draws, and shows and hides itself: the first fades in over what was showing; the
- * others come in unseen under it, and start to play when it is their turn; and
- * each, a moment into the next one's turn, fades out from over it while both
- * play the same frames. The last gives way like that to the loop, `until` ms
- * into the run. Drawn in the box's own CSS pixels, with the loops' glow
- * (`blur`: from the first drawing's to the last's).
- */
-export function stripSvgs(items: { frame: FlightFrame; ms: number }[], until: number, look: { background: string; ink: string; glow: number; blur: [number, number] }, box: { width: number; height: number }, limit = SVG_LIMIT): string[] {
-  const W = box.width
-  const H = box.height
-  const starts: number[] = [] // by the drawings' own clocks
-  let t = LEAD
-  until += LEAD
-  for (const it of items) {
-    starts.push(t)
-    t += it.ms
-  }
-  /** The last frame that starts before a moment of the run. */
-  const before = (ms: number) => {
-    let i = 0
-    while (i < items.length - 1 && starts[i + 1]! < ms - 0.5) i++
-    return i
-  }
-  const build = (from: number, next: number, blur: number) => {
-    const end = next + 2 * HAND
-    const to = Math.max(from, before(end))
-    const span = starts[to]! - starts[from]!
-    let keys = ''
-    for (let i = from; i <= to; i++) keys += `${span ? (((starts[i]! - starts[from]!) / span) * 100).toFixed(4) : 0}%{transform:translateY(-${(i - from) * H}px)}`
-    const roll = to > from ? `#s{animation:r ${span.toFixed(1)}ms step-end ${starts[from]!.toFixed(1)}ms both}@keyframes r{${keys}}` : ''
-    const at = (ms: number) => `${fx((ms / end) * 100, 3)}%`
-    const comes = from ? `0%,${at(LEAD + COME_IN + HAND)}{opacity:0}${at(LEAD + COME_IN + 2 * HAND)}` : `0%,${at(LEAD)}{opacity:0}${at(LEAD + COME_IN)}`
-    const show = `#v{animation:v ${end.toFixed(1)}ms linear both}@keyframes v{${comes},${at(next + HAND)}{opacity:1}to{opacity:0}}`
-    const glow = look.glow > 0
-      ? `<filter id="g" x="-10%" y="-10%" width="120%" height="120%" color-interpolation-filters="sRGB"><feGaussianBlur in="SourceGraphic" stdDeviation="${blur.toFixed(1)}" result="b"/><feComponentTransfer in="b" result="c"><feFuncA type="linear" slope="${(look.glow * 4).toFixed(2)}"/></feComponentTransfer><feMerge><feMergeNode in="c"/><feMergeNode in="SourceGraphic"/></feMerge></filter>`
-      : ''
-    let strip = ''
-    for (let i = from; i <= to; i++) strip += flightFrame(items[i]!.frame, (i - from) * H)
-    return (
-      `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="100%" height="100%" preserveAspectRatio="xMidYMid meet" style="display:block;overflow:hidden">` +
-      `<style>text{font:10px ui-monospace,Menlo,Consolas,"DejaVu Sans Mono",monospace;font-size-adjust:ch-width .6;white-space:pre;text-anchor:middle;fill:${look.ink}}${roll}${show}</style>` +
-      `<defs><clipPath id="c"><rect width="${W}" height="${H}"/></clipPath>${glow}</defs>` +
-      // the background is part of what shows and hides, and wide enough to fill the box around the drawing too
-      `<g id="v"><rect x="${-W}" y="${-H}" width="${W * 3}" height="${H * 3}" fill="${look.background}"/>` +
-      `<g${glow ? ' filter="url(#g)"' : ''}><g clip-path="url(#c)"><g id="s">${strip}</g></g></g></g>` +
-      `</svg>`
-    )
-  }
-  // frames past the last hand-over are never seen
-  const sizes = items.slice(0, before(until + 2 * HAND) + 1).map(it => flightFrame(it.frame, 0).length + 40)
-  const total = sizes.reduce((a, b) => a + b, 0)
-  for (let n = 1; n <= sizes.length; n++) {
-    // cut where the running size passes each n-th of the whole
-    const cuts = [0]
-    let run = 0
-    for (let i = 0; i < sizes.length - 1 && cuts.length < n; i++) {
-      run += sizes[i]!
-      if (run >= (total * cuts.length) / n && i > cuts[cuts.length - 1]!) cuts.push(i)
-    }
-    const parts = cuts.map((from, p) => {
-      const share = cuts.length > 1 ? p / (cuts.length - 1) : 0
-      return build(from, p + 1 < cuts.length ? starts[cuts[p + 1]!]! : until, look.blur[0] + (look.blur[1] - look.blur[0]) * share)
-    })
-    if (parts.every(svg => svg.length <= limit)) return parts
-  }
-  return []
-}
-
 /** A loop's drawing, started `ms` into the loop. */
 export const startedAt = (svg: string, ms: number) =>
   svg.replace(/(#s\{animation:r [\d.]+s (?:steps\(\d+\)|step-end)) infinite\}/, `$1 -${(ms / 1000).toFixed(4)}s infinite}`)
 
-/**
- * A loop's drawing as it goes up under a flight into it (see stripSvgs), `ms` into the
- * loop as its clock starts, to be in step with the flight as it lands. See-through until
- * it has come in, which it does under the flight's first drawing: faintly at first, while
- * that one is still coming in over it.
- */
-export const underFlight = (svg: string, ms: number) =>
-  startedAt(svg, ms)
-    .replace(/(<svg [^>]*?);background:[^;"]+"/, '$1"')
-    .replace(/#f\{animation:f [^}]*\}@keyframes f\{from\{opacity:0\}to\{opacity:1\}\}/, `#f{animation:f ${COME_IN + 2 * HAND}ms linear ${LEAD}ms both}@keyframes f{0%{opacity:0}50%{opacity:.07}to{opacity:1}}`)
+// ---- where characters are ----
 
-/** A loop's drawing that comes in at once, on its background from the first paint. */
-export const withoutFade = (svg: string) => svg.replace(/#f\{animation:f [^}]*\}/, '')
+/**
+ * One frame on screen: its lines, and where its character cells are. Cell (c, r)
+ * has its top-left at ox + c*6*s, oy + r*12*s, in the pixels of the box.
+ */
+export type Placed = { s: number; ox: number; oy: number; lines: string[] }
+export type Box = { width: number; height: number }
+
+/** Where a loop's frames land in a box, as they are drawn here (fitted whole, centered, 6 units of padding). */
+export function placeLoop(frames: string[], box: Box) {
+  const rows = frames.reduce((n, f) => Math.max(n, f.split('\n').length), 1)
+  const cols = frames.reduce((n, f) => Math.max(n, ...f.split('\n').map(l => l.length)), 1)
+  const pad = 6
+  const w = cols * CHAR_W + pad * 2
+  const h = rows * LINE_H + pad * 2
+  const s = Math.min(box.width / w, box.height / h)
+  const ox = (box.width - w * s) / 2 + pad * s
+  const oy = (box.height - h * s) / 2 + pad * s
+  return (frame: string): Placed => ({ s, ox, oy, lines: frame.split('\n') })
+}
+
+// ---- drawings that share a clock ----
+
+/**
+ * One of the drawings of a change, all of which go up together. The app starts the clocks of
+ * drawings it loads together at the same moment; `zero` is how long after that, in ms, the
+ * change begins. It is known only as the app fetches them (see register.tsx), so a drawing is
+ * finished then: all its times are counted from that one moment.
+ */
+export type Drawing = (zero: number) => string
+
+/**
+ * What takes the browser time to lay out (letters, by the thousand) is left out for the first `ms`
+ * of a drawing's life: put in a group of class H. A drawing's animations start with the first
+ * picture the browser makes of it, and with all its letters to measure first, that came up to
+ * 0.3 s later for some drawings of a change than for others. Without them it comes at once, for
+ * all of them together: what must be on time is on elements around the letters, and they
+ * come in after, one drawing after another, where nothing shows yet. (A variable says whether to
+ * leave them out; an engine that can't ask for its value draws them from the start. A group that
+ * isn't displayed still has its letters measured, so they are told so themselves.)
+ */
+/** For each kind of drawing, that long: enough for all of a change's drawings to have started, then one after another, first what shows first. */
+export const LETTERS = { takeoff: 150, flock: 700, between: 1000, landing: 1100, loop: 1350 }
+/** A takeoff's come in two halves, so far apart: painting so many pieces at once, the browser fell behind with the loop still on screen. */
+export const HALVES = 170
+/**
+ * `second`: when the letters in groups of class I are laid out, if there are any. `gone`: when all of
+ * the drawing (what is in its group z) is taken out for good: once it can't be seen, it would only go
+ * on costing the browser as much as when it could.
+ *
+ * (Each is an animation that waits: while one is under way that the page itself has to play, the
+ * page has no rest.)
+ */
+export const later = (ms: number, second?: number, gone?: number) =>
+  `#G{--g:0;--h:2;animation:G 1ms ${ms}ms forwards${second === undefined ? '' : `,I 1ms ${second}ms forwards`}${gone === undefined ? '' : `,E 1ms ${fx(gone, 0)}ms forwards`}}` +
+  `@keyframes G{from,to{--h:1}}@container style(--h:2){.H,.H *,.I,.I *{display:none}}` +
+  (second === undefined ? '' : `@keyframes I{from,to{--h:0}}@container style(--h:1){.I,.I *{display:none}}`) +
+  (gone === undefined ? '' : `@keyframes E{from,to{--g:1}}@container style(--g:1){#z{display:none}}`)
+
+/**
+ * How much of something shows, over time: marks of [ms, opacity], going evenly from each to the
+ * next, and staying as it is before the first and after the last.
+ *
+ * It is one animation from the drawing's start until well after the last mark. Something that
+ * just turned up at its time, by an animation of a millisecond, was now and then missed by the
+ * browser when it was busy then, and never showed; one that is under way the whole time can't be.
+ * `until`: it is not to end before that, either (an end makes the page work).
+ */
+export function shows(selector: string, name: string, marks: [number, number][], until = 0): string {
+  const first = marks[0]!
+  const last = marks[marks.length - 1]!
+  const whole = Math.max(until, last[0] + 2500)
+  const keys = marks.map(([t, v], i) => `${i ? '' : '0%,'}${fx((Math.max(0, t) / whole) * 100, 4)}%${i === marks.length - 1 ? ',to' : ''}{opacity:${fx(v, 3)}}`)
+  return first[1] === last[1] && marks.length < 3 ? '' : `${selector}{animation:${name} ${fx(whole, 1)}ms linear both}@keyframes ${name}{${keys.join('')}}`
+}
+
+/** As good as nothing: for what is there already, but not to be seen yet (see `faint`). */
+export const FAINT = 0.001
+
+/**
+ * Something that turns up all at once `ms` after the drawing's start. Until then it is in its place
+ * all the same, too faint to make a difference to any color. For the browser that makes all the
+ * difference: before it goes over to a page with something new in it, it paints what is there to be
+ * seen, and until it has, what was on screen goes on moving. What is hidden, or see-through, it goes
+ * over to unpainted; and as that then turned up, moving, it dropped picture after picture, with all
+ * else in them, until it had it painted: for a second and more when it was busy, as it paints no
+ * more than 32 pieces at a time and a flight has hundreds. `until`: see `shows`.
+ */
+export function faint(id: string, ms: number, until = 0): string {
+  if (ms <= 0) return ''
+  const whole = Math.max(until, ms + 2500)
+  return `#${id}{animation:${id} ${fx(whole, 1)}ms step-end both}@keyframes ${id}{0%{opacity:${FAINT}}${fx((ms / whole) * 100, 4)}%,to{opacity:1}}`
+}
+
+/**
+ * One set of birds giving way to another from `t` on, for `shows`: at half time both are still well there.
+ * They are not in the same places, so each at half its brightness would look like a dip in the light.
+ */
+export const blend = (t: number, comes: boolean, ms: number): [number, number][] => [[t, comes ? FAINT : 1], [t + ms / 2, 0.76], [t + ms, comes ? 1 : 0]]
+
+/** A root that is see-through around what it draws, laid out in the pane's box. */
+export const root = (css: string, defs: string, inside: string, frame = FRAME) =>
+  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${frame.width} ${frame.height}" width="100%" height="100%" preserveAspectRatio="xMidYMid meet" style="display:block;overflow:hidden">${css}<defs>${defs}</defs><g id="G">${inside}</g></svg>`
+
+/** The background color over the whole box, and past it: the app may give a drawing a little more room than its shape. */
+export const backdrop = (color: string, frame = FRAME) =>
+  `<rect x="${-frame.width}" y="${-frame.height}" width="${frame.width * 3}" height="${frame.height * 3}" fill="${color}"/>`
+
+/** The order a loop shows its frames in: once through `intro`, then `loop` over and over. */
+export type Play = { intro: number[]; loop: number[] }
+
+/** How much later than its turn, in ms, a drawing leaves where another covers it by then. */
+const LATE = 60
+/** How long before its turn a drawing is there to be painted, at the most: out of sight, under another or off to the side. */
+const AHEAD = 400
+
+type Turn = { part: number; from: number; to: number } // places in the order, `to` not included
+/**
+ * Not its turn yet, but there to be painted: just past the edge of the box, with all it draws and the
+ * background, a frame wide, around that. (One that comes in on top while others play can't be left to
+ * wait in its place, as in `faint`: that is for what a drawing starts with.)
+ */
+const WAITS = 2
+const ASIDE = FRAME.width * 2 + 40
+
+const turnsOf = (order: number[], partOf: (frame: number) => number): Turn[] => {
+  const turns: Turn[] = []
+  order.forEach((f, i) => {
+    const part = partOf(f)
+    const last = turns[turns.length - 1]
+    if (last && last.part === part) last.to = i + 1
+    else turns.push({ part, from: i, to: i + 1 })
+  })
+  return turns
+}
+
+/**
+ * Keyframes that hold each value until the next: [ms, value] in any order, over `length` ms; what
+ * comes at the end or before the start of a loop wraps round. When it is one value all along, just
+ * that, in `still`: what doesn't change must not be an animation, for one that moves nothing is
+ * left to the page, and the page then has to draw everything, all the time.
+ */
+function held<T>(marks: [number, T][], length: number, cyclic: boolean, write: (v: T) => string, last?: T): { still?: string; keys?: string } {
+  const list = marks.map(([t, v]) => [cyclic ? ((t % length) + length) % length : Math.min(length, Math.max(0, t)), v] as [number, T])
+  list.sort((a, b) => a[0] - b[0])
+  // two at the same moment: the later one given counts
+  const at = new Map<string, T>()
+  const first = cyclic ? list[list.length - 1] : list[0]
+  if (first) at.set('0', first[1])
+  for (const [t, v] of list) at.set(fx((t / length) * 100, 4), v)
+  if (last !== undefined) at.set('100', last)
+  const byValue = new Map<string, string[]>()
+  for (const [t, v] of at) {
+    const css = write(v)
+    const times = byValue.get(css)
+    if (times) times.push(`${t}%`)
+    else byValue.set(css, [`${t}%`])
+  }
+  if (byValue.size === 1) return { still: [...byValue.keys()][0]! }
+  return { keys: [...byValue].map(([css, times]) => `${times.join(',')}{${css}}`).join('') }
+}
+
+/**
+ * A loop as drawings that share a clock: a film strip of its distinct frames, cut into as many
+ * drawings as its size takes, and one step animation that shows them in `play`'s order. However
+ * long the order, a frame is written once.
+ *
+ * The drawings lie one over another, each on its own background, and take turns. The two are
+ * drawn by separate pages that may be a picture apart, so a hand-over is never left to both at
+ * once: whichever is on top comes or goes exactly on time, and the one under it is ready a moment
+ * before, or stays a moment after, where that can't be seen.
+ *
+ * It begins `begin` ms into the change, on the first frame until then, and turns up at `on`
+ * (under what covers it); without `on` it fades in as it loads. `letters`: when it is laid out (see `later`).
+ */
+export function loopDrawings(frames: string[], play: Play, ms: number, look: SvgLook, when: { begin: number; on?: number; letters?: number }, limit = SVG_LIMIT): Drawing[] {
+  const f = film(frames, look)
+  const total = f.strips.reduce((n, x) => n + x.length + 40, 0)
+  for (let n = 1; n <= frames.length; n++) {
+    const cuts = [0]
+    let run = 0
+    for (let i = 0; i < frames.length - 1 && cuts.length < n; i++) {
+      run += f.strips[i]!.length + 40
+      if (run >= (total * cuts.length) / n) cuts.push(i + 1)
+    }
+    const parts = cuts.map((_, p) => loopPart(f, play, ms, look, when, cuts, p))
+    if (parts.every(d => d(1000).length <= limit)) return parts
+  }
+  return []
+}
+
+/**
+ * Where on a film strip each of `n` frames goes, so that from any frame to the next one shown is but
+ * a few places. The browser paints a strip some way ahead of what shows, and no further: when a
+ * strip jumps to a frame that isn't painted yet, it drops the whole picture, whatever else moves in
+ * it, and asks the page for a new one. In the order they are numbered, a loop jumped the whole
+ * strip each time it came round, and the dance at every turn.
+ *
+ * `shown` is every frame shown, in order (one that goes round ends as it begins). Frames shown one
+ * after the other are neighbours; laid out by how many neighbours apart they are from one of them (Cuthill
+ * and McKee's way with matrices), neighbours end up close. The best start of them all is taken.
+ */
+export function arrange(n: number, shown: number[][]): number[] {
+  const next = Array.from({ length: n }, () => new Set<number>())
+  for (const order of shown) {
+    for (let i = 1; i < order.length; i++) {
+      const [a, b] = [order[i - 1]!, order[i]!]
+      if (a === b) continue
+      next[a]!.add(b)
+      next[b]!.add(a)
+    }
+  }
+  const links = next.map(s => [...s].sort((a, b) => next[a]!.size - next[b]!.size || a - b))
+  let best = Array.from({ length: n }, (_, i) => i)
+  const reach = (at: number[]) => {
+    let far = 0
+    let sum = 0
+    for (let a = 0; a < n; a++) {
+      for (const b of links[a]!) {
+        const d = Math.abs(at[a]! - at[b]!)
+        if (d > far) far = d
+        sum += d
+      }
+    }
+    return far * 1e6 + sum
+  }
+  let least = reach(best)
+  for (let start = 0; start < n && least >= 2e6; start++) {
+    const at = new Array<number>(n).fill(-1)
+    const list = [start]
+    at[start] = 0
+    // what has no link to the rest (a frame never shown) goes last
+    for (let k = 0; k < n; k++) {
+      if (k === list.length) {
+        const left = at.indexOf(-1)
+        at[left] = list.length
+        list.push(left)
+      }
+      for (const b of links[list[k]!]!) {
+        if (at[b] !== -1) continue
+        at[b] = list.length
+        list.push(b)
+      }
+    }
+    const r = reach(at)
+    if (r < least) {
+      least = r
+      best = at
+    }
+  }
+  return best
+}
+
+type Film = { strips: string[]; step: number; place: string; w: number; h: number; x0: number; glow: string }
+const films = new WeakMap<string[], { glow: number; film: Film }>()
+
+/** A loop's frames as SVG text, and how they lie in the box; worked out once. */
+function film(frames: string[], look: SvgLook): Film {
+  const known = films.get(frames)
+  if (known && known.glow === look.glow) return known.film
+  const rows = frames.reduce((n, f) => Math.max(n, f.split('\n').length), 1)
+  const cols = frames.reduce((n, f) => Math.max(n, ...f.split('\n').map(l => l.length)), 1)
+  const pad = 6
+  const w = cols * CHAR_W + pad * 2
+  const h = rows * LINE_H + pad * 2
+  const c2 = centerOf(frames)
+  const x0 = -(pad + (c2 * CHAR_W) / 2)
+  const fit = Math.min(FRAME.width / w, FRAME.height / h)
+  const tx = (FRAME.width - w * fit) / 2 - x0 * fit
+  const ty = (FRAME.height - h * fit) / 2
+  const made: Film = {
+    strips: frames.map(f => f.split('\n').map((l, y) => textLine(l, c2, pad + (y + 1) * LINE_H - 3)).join('')),
+    // a whole number of pixels apart, so each frame lands on the same pixel grid
+    step: Math.ceil(h * fit - 1e-6) / fit,
+    place: `matrix(${fx(fit, 8)} 0 0 ${fx(fit, 8)} ${fx(tx, 3)} ${fx(ty, 3)})`,
+    w, h, x0,
+    glow: glowOf(look.glow, w / 40, { x: x0 - 40, y: -40, w: w + 80, h: h + 80 }),
+  }
+  films.set(frames, { glow: look.glow, film: made })
+  return made
+}
+
+function loopPart(f: Film, play: Play, ms: number, look: SvgLook, when: { begin: number; on?: number; letters?: number }, cuts: number[], p: number): Drawing {
+  const partOf = (frame: number) => {
+    let k = cuts.length - 1
+    while (k > 0 && cuts[k]! > frame) k--
+    return k
+  }
+  const first = cuts[p]!
+  const end = cuts[p + 1] ?? f.strips.length
+  let place: number[] = [] // of its frames on the strip: see `arrange`
+  /** Slides the strip to a frame; HOME, where the other of the two orders has it. */
+  const HOME = -1
+  const move = (frame: number) => `transform:translateY(${frame === HOME ? 0 : fx(-place[frame - first]! * f.step, 3)}px)`
+  const show = (on: number) => (on === WAITS ? `opacity:1;transform:translateX(${ASIDE}px)` : `opacity:${on};transform:translateX(0px)`)
+  const length = play.loop.length * ms
+  const lead = play.intro.length * ms
+
+  /** When this drawing shows what, over one of the two orders, and which of its frames follow each other while it is seen. */
+  const marks = (order: number[], cyclic: boolean, nextPart?: number) => {
+    const turns = turnsOf(order, partOf)
+    const mine = turns.map((t, i) => ({ ...t, i })).filter(t => t.part === p)
+    const moves: [number, number][] = []
+    const shows: [number, number][] = []
+    const runs: number[][] = []
+    const round = cyclic && turns.length > 1
+    const lasts = (t: Turn) => (t.to - t.from) * ms
+    /** Whether, after its `i`th turn, it may stay until the next: when that comes soon, and all that is seen until then covers it. */
+    const stays = (i: number) => {
+      let gone = 0
+      for (let j = i + 1; j < i + turns.length; j++) {
+        const t = turns[j] ?? (round ? turns[j - turns.length] : undefined)
+        if (!t) return false
+        if (t.part === p) return gone <= AHEAD + LATE
+        if (t.part < p) return false
+        gone += lasts(t)
+      }
+      return false
+    }
+    mine.forEach((t, k) => {
+      const [from, to] = [t.from * ms, t.to * ms]
+      const last = turns[t.i - 1] ?? (round ? turns[turns.length - 1] : undefined)
+      const next = turns[t.i + 1] ?? (round ? turns[0] : undefined)
+      // when it was seen before, and from then on has time to get to where it begins this time
+      const was = mine[k - 1] ?? (round ? mine[mine.length - 1] : undefined)
+      const left = was ? was.to * ms - (k ? 0 : length) : -Infinity
+      // It is there for a while before it is seen, to be painted: under the one whose turn it is until then, if that covers
+      // it, or off to the side. On top it then comes and goes just in time; from under another it goes a little late.
+      const ahead = last ? Math.min(AHEAD, lasts(last), (from - left) / 2) : 0
+      moves.push([!last ? from : was ? Math.min(left + LATE + 10, from - ahead) : 0, order[t.from]!])
+      for (let j = t.from + 1; j < t.to; j++) moves.push([j * ms, order[j]!])
+      runs.push(order.slice(t.from, t.to))
+      if (!last) shows.push([0, 1])
+      else if (!was || !stays(was.i)) {
+        if (last.part < p) shows.push([from - ahead, WAITS])
+        shows.push([last.part < p ? from : from - ahead, 1])
+      }
+      if (!next && (nextPart === undefined || nextPart === p)) return
+      if (!stays(t.i)) shows.push([to + (next && next.part > p ? Math.min(LATE, lasts(next)) : 0), 0])
+    })
+    if (cyclic && turns.length === 1 && runs[0]) runs[0].push(order[0]!)
+    return { turns, moves, shows, runs }
+  }
+
+  const loop = marks(play.loop, true)
+  const intro = play.intro.length ? marks(play.intro, false, partOf(play.loop[0]!)) : null
+  place = arrange(end - first, [...(intro?.runs ?? []), ...loop.runs].map(run => run.map(frame => frame - first)))
+  const shared = cuts.length > 1
+  const wait = lead
+  let css = ''
+  // what an element does: its keyframes, played for so long, from the start of the order or after the intro
+  const plays: { id: string; once: boolean }[] = []
+  const give = (id: string, once: boolean, h: { still?: string; keys?: string }) => {
+    if (h.keys) {
+      css += `@keyframes ${id}{${h.keys}}`
+      plays.push({ id, once })
+    } else if (h.still) css += `#${id}{${h.still}}`
+  }
+  if (intro) {
+    const next = partOf(play.loop[0]!)
+    // the loop's first drawing gets ready as the intro ends; from there on the loop's own animations rule
+    const last = intro.turns[intro.turns.length - 1]!.part
+    if (next === p && last !== p) {
+      intro.moves.push([lead - LATE, play.loop[0]!])
+      if (p < last) intro.shows.push([lead - LATE, 1])
+    }
+    if (!intro.moves.length) intro.moves.push([0, first])
+    if (!intro.shows.length || !intro.shows.some(([t]) => t <= 0)) intro.shows.push([0, 0])
+    give('i', true, held(intro.moves, lead, false, move, HOME))
+    if (shared) give('a', true, held(intro.shows, lead, false, show, 1))
+  }
+  if (play.loop.length > 1 && loop.moves.length) give('r', false, held(loop.moves, length, true, move))
+  if (shared) give('b', false, loop.shows.length ? held(loop.shows, length, true, show) : { still: show(loop.moves.length ? 1 : 0) })
+
+  let strip = ''
+  for (let i = first; i < end; i++) strip += `<g transform="translate(0 ${fx(place[i - first]! * f.step, 3)})">${f.strips[i]}</g>`
+  const defs = `<clipPath id="c"><rect x="${f.x0}" width="${f.w}" height="${f.h}"/></clipPath>${f.glow}`
+  const inside =
+    `<g id="z"><g id="f"><g id="a"><g id="b">${backdrop(look.background)}` +
+    `<g transform="${f.place}"><g${f.glow ? ' filter="url(#g)"' : ''}><g clip-path="url(#c)"><g id="i"><g id="r"><g class="H">${strip}</g></g></g></g></g></g>` +
+    `</g></g></g></g>`
+  const still = lettering(look.ink) + apart('z') + css + (when.on === undefined ? '' : later((when.letters ?? LETTERS.loop) + 90 * p))
+  return zero => {
+    const at = zero + when.begin
+    const times =
+      (when.on === undefined ? (look.fade ? `#f{animation:f ${look.fade}ms ease-out both}@keyframes f{from{opacity:0}to{opacity:1}}` : '') : faint('f', zero + when.on)) +
+      plays.map(({ id, once }) => (once ? `#${id}{animation:${id} ${fx(lead, 1)}ms step-end ${fx(at, 1)}ms both}` : `#${id}{animation:${id} ${fx(length, 1)}ms step-end ${fx(at + wait, 1)}ms infinite${wait ? '' : ' both'}}`)).join('')
+    return root(`<style>${times}</style><style>${still}</style>`, defs, inside)
+  }
+}

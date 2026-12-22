@@ -1,0 +1,56 @@
+{
+  "leaders": 56,
+  "followers": 4,
+  "birds": 5,
+  "lag": 0.17,
+  "within": 4,
+  "performances": {
+    "idle": [
+      { "scene": "cloud", "bars": 1.5, "R": 124 },
+      { "scene": "river", "bars": 1.25 },
+      { "scene": "ring", "bars": 1.5 },
+      { "scene": "bird", "bars": 1.75 },
+      { "scene": "curtain", "bars": 1.25 },
+      { "scene": "moon", "bars": 1.25, "R": 104, "x": 74, "y": -26 },
+      { "scene": "galaxy", "bars": 1.5 },
+      { "scene": "comet", "bars": 2, "w": 0.7 }
+    ],
+    "thinking": [
+      { "scene": "infinity", "bars": 1.75, "w": 0.8 },
+      { "scene": "globe", "bars": 1.5, "w": 0.7 },
+      { "scene": "helix", "bars": 1.5 },
+      { "scene": "ring", "bars": 1.25, "R": 112, "r": 40, "tilt": 0.45, "turn": 0.35, "w": -0.8, "x": -50 },
+      { "scene": "infinity", "bars": 1.5, "w": -0.8, "R": 190, "turn": 0.3 },
+      { "scene": "cloud", "bars": 1.5, "R": 88, "w": 0.9, "x": 60 }
+    ],
+    "writing": [
+      { "scene": "script", "bars": 1.75 },
+      { "scene": "river", "bars": 1.25, "w": 0.8, "Y": 95, "wide": 34 },
+      { "scene": "curtain", "bars": 1.25, "y": 40, "k": 2.1, "H": 58 },
+      { "scene": "script", "bars": 1.5, "loops": 2.2, "R": 72, "w": 1.0, "y": -10 },
+      { "scene": "geese", "bars": 1.5, "y": -84 },
+      { "scene": "comet", "bars": 1.75, "w": 0.9, "Y": 110 }
+    ],
+    "running": [
+      { "scene": "funnel", "bars": 1.5 },
+      { "scene": "carpet", "bars": 1.5 },
+      { "scene": "twins", "bars": 1.25, "w": 0.95 },
+      { "scene": "funnel", "bars": 1.25, "up": -1, "w": 1.3, "H": 300 },
+      { "scene": "ring", "bars": 1.5, "w": 1.0, "tilt": 1.2, "turn": 0.4, "R": 172, "r": 28 },
+      { "scene": "river", "bars": 2, "w": 1.0, "lag": 2.4 }
+    ],
+    "done": [
+      { "scene": "bird", "bars": 2, "y": 10 },
+      { "scene": "cloud", "bars": 1, "R": 150, "breath": 0.3 },
+      { "scene": "heart", "bars": 1.75 },
+      { "scene": "comet", "bars": 1.25, "w": 0.9 }
+    ]
+  },
+  "avatar": {
+    "idle": {"performance": "idle", "label": "Idle", "color": "#bdf7c8"},
+    "thinking": {"performance": "thinking", "label": "Thinking", "color": "#c9b3ff"},
+    "talking": {"performance": "writing", "label": "Writing", "color": "#9eecc8"},
+    "tool": {"performance": "running", "label": "Running", "color": "#ffc48a"},
+    "done": {"performance": "done", "label": "Done", "color": "#b5ef9a"}
+  }
+}

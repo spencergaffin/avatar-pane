@@ -41,6 +41,10 @@ export type SkinMode = {
    * (faint to heavy), from `ink2` (faint) to `ink` (heavy), with a soft glow.
    */
   ramp?: string
+  /** A loop whose frames are a dance's clips, played by its rules (see dance.ts) rather than in order. */
+  dance?: { clips: [number, number, number]; round: number }
+  /** Flown by the flock instead: which of its performances (see flock.ts). */
+  flock?: string
   ink?: string
   ink2?: string
 }
@@ -48,6 +52,8 @@ export type SkinMode = {
 export type Skin = {
   /** Background tint of the avatar's card. */
   background: string
+  /** Which of its baked sizes it is drawn at on the desktop app. */
+  draw?: number
   /** Per-mode frames and color. */
   modes: Record<Mode, SkinMode>
 }

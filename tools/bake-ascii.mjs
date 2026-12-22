@@ -94,7 +94,33 @@ try {
         const h00 = 2 * u ** 3 - 3 * u ** 2 + 1, h10 = u ** 3 - 2 * u ** 2 + u, h01 = -2 * u ** 3 + 3 * u ** 2, h11 = u ** 3 - u ** 2
         return h00 * knots[i] + h10 * m(i) + h01 * knots[i + 1] + h11 * m(i + 1)
       }
-      const pose = (motion, phase, turns) => {
+      // ---- the dance: a ring winds itself into an endless eight, spins like a top, and unwinds ----
+      // The bottom starts to turn and the top follows, later, until it is half a turn behind: the
+      // ring has crossed itself. Then both turn alike, leaning a little like a top, for as many
+      // turns as the dance is given (see hooks/dance.ts). Last the bottom slows and the top catches
+      // up, and it glides through the ring into the next. Everything always turns one way; played
+      // backwards it is the same dance the other way round. Three clips: winding up, spinning (half
+      // a turn for a shape that then looks the same, else a whole one), unwinding.
+      const DANCE = (() => {
+        const unit = symmetric ? Math.PI : TAU
+        const lag = 2.2 // how far the bottom turns before the top is half a turn behind it, past that half turn
+        const up = Math.PI + lag
+        const down = Math.ceil((up + Math.PI + 0.6) / unit) * unit - up // the whole of it ends on the pose it began with
+        const soft = u => u * u * (3 - 2 * u)
+        // each clip as a path, u from 0 to 1: how far the bottom has turned, and how far the top is behind
+        const path = [
+          u => ({ bottom: up * u, wound: soft(Math.min(1, u * 1.12)) }),
+          u => ({ bottom: up + unit * u, wound: 1 }),
+          u => ({ bottom: up + down * u, wound: 1 - soft(Math.max(0, (u - 0.04) / 0.96)) }),
+        ]
+        return { path, frames: null }
+      })()
+      const poseOfDance = ({ bottom, wound }) => {
+        const k = wound * wound * (3 - 2 * wound)
+        return { rx: -0.2 * k, ry: 0, rz: 0, y: 0, s: 1, twist: { bottom, top: bottom - Math.PI * wound, point: k } }
+      }
+      const pose = (motion, phase, turns, frame) => {
+        if (motion === 'dance') return poseOfDance(DANCE.frames[frame])
         const a = phase * turns * TAU
         const p = { rx: 0, ry: 0, rz: 0, y: 0, s: 1, twist: null }
         switch (motion) {
@@ -132,7 +158,7 @@ try {
         }
         return p
       }
-      const FRAMING = { flip: 'tumble', twist: 'swing', drift: 'float' }
+      const FRAMING = { flip: 'tumble', twist: 'swing', dance: 'swing', drift: 'float' }
       const HALF_TURN = new Set(['spin', 'flip', 'tumble', 'bounce', 'pulse'])
       // motions that come back the way they went (a pose at a quarter turn past the middle
       // is the pose a quarter turn before it): frame f is frame count/2 - f
@@ -145,13 +171,16 @@ try {
       const kept = meshes.map(m => ({ pos: m.geometry.attributes.position.array.slice(), nor: m.geometry.attributes.normal?.array.slice() }))
       let twisted = 'none'
       const deform = tw => {
-        const key = tw ? `${tw.c} ${tw.w} ${tw.base}` : 'none'
+        const key = tw ? JSON.stringify(tw) : 'none'
         if (key === twisted) return
         twisted = key
         // the angle each height (0 the bottom, 1 the top) is turned by: half a turn more above
         // the twist than below it, in a smooth step as wide as the twist
         const step = x => (x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x))
-        const turn = tw ? s => tw.base + Math.PI * step((s - tw.c) / tw.w + 0.5) : () => 0
+        const turn = !tw ? () => 0 : tw.bottom !== undefined ? s => tw.bottom + (tw.top - tw.bottom) * step(s) : s => tw.base + Math.PI * step((s - tw.c) / tw.w + 0.5)
+        // the ends drawn in to a slight point: narrower toward the bottom and the top
+        const point = tw?.point ?? 0
+        const narrow = s => { const e = Math.max(0, Math.abs(2 * s - 1) - 0.42) / 0.58; return 1 - 0.46 * point * e * e * (3 - 2 * e) }
         meshes.forEach((m, k) => {
           const g = m.geometry
           const pos = g.attributes.position.array, nor = g.attributes.normal?.array
@@ -166,7 +195,8 @@ try {
               const q = R + rr * Math.cos(v)
               const x0 = q * Math.cos(u), y0 = q * Math.sin(u), z0 = rr * Math.sin(v)
               const al = turn((Math.sin(u) + 1) / 2)
-              return [x0 * Math.cos(al) + z0 * Math.sin(al), y0, -x0 * Math.sin(al) + z0 * Math.cos(al)]
+              const n = narrow((y0 / (R + rr) + 1) / 2)
+              return [(x0 * Math.cos(al) + z0 * Math.sin(al)) * n, y0, (-x0 * Math.sin(al) + z0 * Math.cos(al)) * n]
             }
             const e = 1e-4
             for (let j = 0, idx = 0; j <= NV; j++) for (let i = 0; i <= NU; i++, idx++) {
@@ -184,10 +214,11 @@ try {
             let lo = Infinity, hi = -Infinity
             for (let i = 1; i < src.length; i += 3) { lo = Math.min(lo, src[i]); hi = Math.max(hi, src[i]) }
             for (let i = 0; i < src.length; i += 3) {
-              const al = turn((src[i + 1] - lo) / (hi - lo || 1))
-              pos[i] = src[i] * Math.cos(al) + src[i + 2] * Math.sin(al)
+              const h = (src[i + 1] - lo) / (hi - lo || 1)
+              const al = turn(h), n = narrow(h)
+              pos[i] = (src[i] * Math.cos(al) + src[i + 2] * Math.sin(al)) * n
               pos[i + 1] = src[i + 1]
-              pos[i + 2] = -src[i] * Math.sin(al) + src[i + 2] * Math.cos(al)
+              pos[i + 2] = (-src[i] * Math.sin(al) + src[i + 2] * Math.cos(al)) * n
             }
             if (!tw && nor && kept[k].nor) nor.set(kept[k].nor)
             else g.computeVertexNormals()
@@ -201,7 +232,7 @@ try {
       const place = r.place.bind(r)
       r.place = (a, phase) => {
         place({ ...a, motion: 'still' }, phase) // the camera rig, light and the model's own animation
-        const p = pose(current.motion, phase, current.turns)
+        const p = pose(current.motion, phase, current.turns, current.frame)
         r.spin.rotation.set(p.rx, p.ry, p.rz)
         r.spin.position.y = p.y
         r.spin.scale.setScalar(p.s)
@@ -222,8 +253,50 @@ try {
 
       const out = {}
       const ramps = {}
-      for (const { mode, s, count } of jobs) {
-        current = { motion: s.motion ?? 'spin', turns: Math.max(1, Math.round(s.turns ?? 1)) }
+      // The dance's pace is measured, not guessed: along each clip, how much the picture changes,
+      // and then frames set so that it changes slowly through the ring (but never stands still),
+      // more as it winds up, and most, and evenly, as it spins.
+      const paceDance = s => {
+        const a = anim(s, 'dance')
+        const shade = new Map([...RAMPS.donut].map((ch, i) => [ch.codePointAt(0), i]))
+        const look = q => { DANCE.frames = [q]; current = { motion: 'dance', turns: 1, frame: 0 }; const g = r.frame(a, 0, '', [48, 24]); return Array.from(g.cp, c => (c ? (shade.get(c) ?? 6) : 0)) }
+        const ring = s.ringPace ?? 0.13, top = s.topPace ?? 0.46 // shades a character changes by in a frame, on average
+        const out = []
+        const counts = DANCE.path.map((path, clip) => {
+          const N = clip === 1 ? 60 : 160
+          const run = [0]
+          let was = look(path(0))
+          for (let i = 1; i <= N; i++) { const now = look(path(i / N)); let d = 0; for (let k = 0; k < now.length; k++) d += Math.abs(now[k] - was[k]); run.push(run[i - 1] + d / now.length); was = now }
+          const whole = run[N]
+          // how fast it goes, by how much of the clip's change is behind it
+          const soft = u => (u <= 0 ? 0 : u >= 1 ? 1 : u * u * (3 - 2 * u))
+          const pace = x => ring + (top - ring) * (clip === 1 ? 1 : soft((clip === 0 ? x : whole - x) / (whole * (clip === 0 ? 0.5 : 0.62))))
+          let t = 0
+          const time = [0]
+          const M = 2000
+          for (let i = 1; i <= M; i++) time.push(time[i - 1] + whole / M / pace(((i - 0.5) / M) * whole))
+          t = time[M]
+          const n = Math.max(2, Math.round(t))
+          for (let f = 0; f < n; f++) {
+            const want = (f / n) * t
+            let i = 0
+            while (i < M && time[i + 1] < want) i++
+            const x = ((i + (want - time[i]) / (time[i + 1] - time[i])) / M) * whole
+            let k = 0
+            while (k < N - 1 && run[k + 1] < x) k++
+            out.push(path((k + (run[k + 1] > run[k] ? (x - run[k]) / (run[k + 1] - run[k]) : 0)) / N))
+          }
+          return n
+        })
+        DANCE.frames = out
+        return counts
+      }
+      const clips = {}
+      for (const job of jobs) {
+        const { mode, s } = job
+        if (s.motion === 'dance') { clips[mode] = paceDance(s); job.count = DANCE.frames.length }
+        const count = job.count
+        current = { motion: s.motion ?? 'spin', turns: Math.max(1, Math.round(s.turns ?? 1)), frame: 0 }
         const a = anim(s, current.motion)
         out[mode] = {}
         ramps[mode] = a.ramp === 'custom' ? a.chars : RAMPS[a.ramp]
@@ -238,6 +311,7 @@ try {
             if (f >= half) { frames.push(frames[f - half]); continue }
             const back = (count * 3 / 2 - f) % count
             if (retrace && back < f) { frames.push(frames[back]); continue }
+            current.frame = f
             const g = r.frame(a, (f / count) * a.duration, '', [cols, rows])
             const lines = []
             for (let y = 0; y < rows; y++) {
@@ -250,7 +324,7 @@ try {
           out[mode][cols] = frames
         }
       }
-      return { out, ramps, note: subject.note ?? null, clips: subject.clips?.length ?? 0 }
+      return { out, ramps, symmetric, dances: clips, note: subject.note ?? null, clips: subject.clips?.length ?? 0 }
     },
     {
       jobs, sizes, shape: config.shape ?? null,
@@ -289,7 +363,8 @@ try {
     }
   }
   const modes = {}
-  for (const { mode, s, rate, count } of jobs) {
+  for (const { mode, s, rate } of jobs) {
+    const count = result.out[mode][sizes[0][0]].length
     for (const [cols] of sizes) writeFileSync(join(dir, `${mode}-${cols}.txt`), cropped[mode][cols].join('\f'))
     modes[mode] = {
       color: s.color ?? '#e8ecf2',
@@ -302,11 +377,13 @@ try {
       frames: [cropped[mode][sizes[0][0]][0]],
       // each size: the name of its files, and how wide it is once cropped
       stream: { dir: `ascii/${name}`, sizes: sizes.map(([c]) => [c, widths[c]]), count },
+      // a dance: how many frames wind it up, spin it (see DANCE), and unwind it (see hooks/dance.ts)
+      ...(result.dances[mode] ? { dance: { clips: result.dances[mode], round: result.symmetric ? 2 : 1 } } : {}),
     }
     console.log(`${name}/${mode}: ${s.motion ?? 'spin'}, ${count} frames at ${rate} fps, sizes ${sizes.map(([c, r]) => `${c}x${r}`).join(' ')}`)
   }
-  // the skin's settings, read by the mod when it runs (no reload needed)
-  writeFileSync(join(dir, 'skin.json'), JSON.stringify({ background: config.background ?? '#0d0f12', modes }))
+  // the skin's settings, read by the mod when it runs (no reload needed); draw: which size to draw it at, where one drawing need not hold a whole loop
+  writeFileSync(join(dir, 'skin.json'), JSON.stringify({ background: config.background ?? '#0d0f12', ...(config.draw ? { draw: config.draw } : {}), modes }))
 } finally {
   await browser.close()
   server?.kill()
