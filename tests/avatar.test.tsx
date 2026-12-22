@@ -535,11 +535,13 @@ test('what stands still in a loop is drawn once, and nothing is lost', () => {
   expect(moving).toEqual(['   a\n ', '   b\n ', '  cb\n '])
 })
 
-test('dots off the grid are drawn where they are, once, and not their marks', () => {
-  const look = { background: '#04110b', ink: '#bdf7c8', mid: '', faint: '', ramp: null, glow: 0, dots: [[1.5, 0.5], [2.1, 0.7]] as [number, number][] }
+test('a ring of dots is written once, each frame says where it is, and its marks are not drawn', () => {
+  const ring = { dots: [[0, -0.5], [1, 0]] as [number, number][], at: (f: string): [number, number, number] => (f[0] === 'a' ? [2, 0.5, 0] : [2.5, 0.5, Math.PI / 2]) }
+  const look = { background: '#04110b', ink: '#bdf7c8', mid: '', faint: '', ramp: null, glow: 0, ring }
   const [svg] = loopDrawings(['a\u00b7\u00b7b', 'c\u00b7\u00b7d'], { intro: [], loop: [0, 1] }, 33, look, { begin: 0 }).map(d => d(0))
   expect(svg).not.toContain('\u00b7')
-  expect(svg!.match(/<text x="-3 0.6"[^>]*>\.\.<\/text>/g)?.length).toBe(1)
+  expect(svg!.match(/>\.\.<\/text>/g)?.length).toBe(1)
+  expect([...svg!.matchAll(/<use href="#o" transform="translate\((\S+) \S+\)rotate\((\S+)\)"/g)].map(m => [m[1], m[2]])).toEqual([['0', '0'], ['3', '90']])
 })
 
 test('on a film strip the next frame is always near', () => {

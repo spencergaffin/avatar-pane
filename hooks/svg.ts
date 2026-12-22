@@ -28,8 +28,8 @@ const SCALINGS: [number, string][] = [
 export const apart = (id: string) => SCALINGS.map(([d, z]) => `@media (resolution:${d}dppx){#${id}{zoom:${z}}#${id} text{zoom:${d}}}`).join('')
 
 export type SvgLook = {
-  /** Dots off the grid (see skins.ts). */
-  dots?: [number, number][]
+  /** A ring of dots off the grid (see skins.ts): each from its middle, [columns, rows], and for a frame where that is and how far round it is turned. */
+  ring?: { dots: [number, number][]; at: (frame: string) => [number, number, number] }
   background: string
   /** The characters' ink (middle and faint are kept for older callers; one ink is drawn). */
   ink: string
@@ -102,7 +102,7 @@ export const glowOf = (strength: number, blur: number, over: { x: number; y: num
     ? `<filter id="g" filterUnits="userSpaceOnUse" x="${fx(over.x, 1)}" y="${fx(over.y, 1)}" width="${fx(over.w, 1)}" height="${fx(over.h, 1)}" color-interpolation-filters="sRGB"><feGaussianBlur in="SourceGraphic" stdDeviation="${blur.toFixed(1)}" result="b"/><feComponentTransfer in="b" result="c"><feFuncA type="linear" slope="${(strength * 4).toFixed(2)}"/></feComponentTransfer><feMerge><feMergeNode in="c"/><feMergeNode in="SourceGraphic"/></feMerge></filter>`
     : ''
 
-/** Dots off the grid (see `dots` in skins.ts), as one text: a full stop at each place, which has its dot a little above the line it stands on. */
+/** Dots off the grid, as one text: a full stop at each place, which has its dot a little above the line it stands on. */
 const dotted = (dots: [number, number][], c2: number, top: number) =>
   `<text x="${dots.map(([x]) => fx(x * CHAR_W - (c2 * CHAR_W) / 2, 1)).join(' ')}" y="${dots.map(([, y]) => fx(top + y * LINE_H + 0.6, 1)).join(' ')}">${'.'.repeat(dots.length)}</text>`
 const undotted = (text: string) => text.replaceAll('\u00b7', ' ')
@@ -120,7 +120,7 @@ export const lettering = (ink: string) =>
  * A frame that comes back (a swing or a symmetric spin repeats frames) is
  * written once, and the animation's keyframes visit the strip's frames in
  * order, going back to a frame as often as it comes back, so more detail
- * fits the cap. Nothing is drawn through <use>: each <use> is a second copy
+ * fits the cap. No frame is drawn through <use>: each <use> is a second copy
  * the app builds as the drawing loads, and a drawing that loads slowly
  * starts its clock late, behind the drawing it takes over from.
  *
@@ -522,7 +522,7 @@ export function arrange(n: number, shown: number[][]): number[] {
   return best
 }
 
-type Film = { strips: string[]; /** What is the same in every frame, drawn once. */ still?: string; step: number; place: string; w: number; h: number; x0: number; glow: string }
+type Film = { strips: string[]; /** What the frames point to. */ defs?: string; /** What is the same in every frame, drawn once. */ still?: string; step: number; place: string; w: number; h: number; x0: number; glow: string }
 const films = new WeakMap<string[], { glow: number; film: Film }>()
 
 /**
@@ -552,11 +552,18 @@ function film(frames: string[], look: SvgLook): Film {
   const fit = Math.min(FRAME.width / w, FRAME.height / h)
   const tx = (FRAME.width - w * fit) / 2 - x0 * fit
   const ty = (FRAME.height - h * fit) / 2
-  const { moving, still } = apartStill(look.dots ? frames.map(undotted) : frames)
+  const { moving, still } = apartStill(look.ring ? frames.map(undotted) : frames)
   const written = (f: string) => f.split('\n').map((l, y) => textLine(l, c2, pad + (y + 1) * LINE_H - 3)).join('')
+  // The ring is written once in each drawing, and every frame only says where it is: written out each time it made the loop a fifth heavier.
+  const ringIn = (frame: string) => {
+    if (!look.ring) return ''
+    const [x, y, turn] = look.ring.at(frame)
+    return `<use href="#o" transform="translate(${fx((x - c2 / 2) * CHAR_W, 2)} ${fx(pad + y * LINE_H, 2)})rotate(${fx((turn * 180) / Math.PI, 2)})"/>`
+  }
   const made: Film = {
-    strips: moving.map(written),
-    still: written(still) + (look.dots ? dotted(look.dots, c2, pad) : ''),
+    strips: moving.map((f, i) => written(f) + ringIn(frames[i]!)),
+    defs: look.ring ? dotted(look.ring.dots, 0, 0).replace('<text', '<text id="o"') : '',
+    still: written(still),
     // a whole number of pixels apart, so each frame lands on the same pixel grid
     step: Math.ceil(h * fit - 1e-6) / fit,
     place: `matrix(${fx(fit, 8)} 0 0 ${fx(fit, 8)} ${fx(tx, 3)} ${fx(ty, 3)})`,
@@ -662,7 +669,7 @@ function loopPart(f: Film, play: Play, ms: number, look: SvgLook, when: Plan, cu
 
   let strip = ''
   for (let i = first; i < end; i++) strip += `<g transform="translate(0 ${fx(place[i - first]! * f.step, 3)})">${f.strips[i]}</g>`
-  const defs = `<clipPath id="c"><rect x="${f.x0}" width="${f.w}" height="${f.h}"/></clipPath>${f.glow}`
+  const defs = `<clipPath id="c"><rect x="${f.x0}" width="${f.w}" height="${f.h}"/></clipPath>${f.glow}${f.defs ?? ''}`
   const inside =
     `<g id="z"><g id="f"><g id="a"><g id="b">${backdrop(look.background)}` +
     `<g transform="${f.place}"><g${f.glow ? ' filter="url(#g)"' : ''}><g clip-path="url(#c)">${f.still ? `<g class="H">${f.still}</g>` : ''}<g id="i"><g id="r"><g class="H">${strip}</g></g></g></g></g></g>` +

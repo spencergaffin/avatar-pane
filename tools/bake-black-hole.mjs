@@ -29,7 +29,7 @@ const bump = (x, w) => Math.exp(-((x / w) ** 2))
  * look: the ring's light. beam: how much brighter the near-coming side is; mark: how deep the streaks
  *   are; ring: the thin ring of light, wide: how wide (in idle and done it is `dotted`, see `ringOf`, and this is only its flare); least: what is fainter is left out; wave: an extra glow at each place across the dust (-1 inner rim, 1 outer)
  */
-const CALM = u => ({ tilt: 7 + 1.1 * Math.sin(TAU * u), roll: 8 + 3 * Math.sin(TAU * u + 0.9), span: 23, cx: 0, cy: -0.55, R: 6.1, a: 3.9, b: 0.3, wing: 1 })
+const CALM = u => ({ tilt: 7 + 1.1 * Math.sin(TAU * u), roll: 8 + 3 * Math.sin(TAU * u + 0.9), span: 23, cx: 0.16 * Math.sin(TAU * u + 0.9), cy: -0.55, R: 6.1, a: 3.9, b: 0.3, wing: 1 })
 const STATES = {
   idle: {
     label: 'Idle', seconds: 16, anywhere: true, view: CALM, dotted: true, specks: 60,
@@ -100,34 +100,36 @@ function rays({ cols, rows, sub, bottom, dotted }, { tilt, roll, span, cx, cy, R
 }
 
 /**
- * The thin ring of light as evenly spaced dots that never move: it is a circle about the hole, which
- * stays put while the dust sways. Gives where they are, as [column, row], `gap` CSS pixels apart: those
- * in sight for the whole loop.
+ * The thin ring of light as evenly spaced dots, `gap` CSS pixels apart. It is a circle about the hole: it drifts
+ * with it, and leans along with the dust as that sways (LEAN times as far). Gives it as `dots` in skins.ts has it,
+ * with those dots that are in sight for the whole loop.
  */
-function ringOf(state, cols, rows, sub, gap) {
-  const { span, cx, cy } = state.view(0), k = span / cols, W = 560 / cols, H = 462 / rows, X = (cx / k + cols / 2) * W, Y = (rows / 2 - cy / k / 2) * H, A = (2.598 / k) * W, B = (2.598 / k / 2) * H
-  const hidden = new Float32Array(cols * rows)
-  for (let i = 0; i < 16; i++) rays({ cols, rows, sub, bottom: state.bottom, dotted: true }, state.view(i / 16)).forEach((s, q) => { if (s.hit || s.low) hidden[Math.floor(q / sub / sub)] += 1 / sub / sub / 16 })
-  const at = []
-  for (const side of [-1, 1]) for (let t = 0, gone = gap / 2, x0 = X, y0 = Y - B; t < Math.PI * 0.62; t += 0.001) {
-    const x = X + side * A * Math.sin(t), y = Y - B * Math.cos(t)
-    gone += Math.hypot(x - x0, y - y0); x0 = x; y0 = y
+function ringOf(state, cols, rows, sub, gap, N) {
+  const { span, roll: mid } = { ...state.view(0), roll: 8 }, k = span / cols, W = 560 / cols, H = 462 / rows, wide = 2.598 / k, high = 2.598 / k / 2
+  const at = u => { const { cx, cy, roll } = state.view(u); return [cx / k + cols / 2, rows / 2 - cy / k / 2, rad(roll - mid) * LEAN] }
+  const looks = Array.from({ length: 16 }, (_, i) => { const h = new Float32Array(cols * rows); rays({ cols, rows, sub, bottom: state.bottom, dotted: true }, state.view(i / 16)).forEach((s, q) => { if (s.hit || s.low) h[Math.floor(q / sub / sub)] += 1 / sub / sub }); return [h, at(i / 16)] })
+  const hidden = a => looks.reduce((n, [h, [x, y, t]]) => n + h[Math.floor(y - high * Math.cos(a + t)) * cols + Math.floor(x + wide * Math.sin(a + t))], 0) / looks.length
+  const angles = []
+  for (const side of [-1, 1]) for (let t = 0, gone = gap / 2; t < Math.PI * 0.62; t += 0.001) {
+    gone += Math.hypot(wide * W * Math.cos(t), high * H * Math.sin(t)) * 0.001
     if (gone < gap) continue
     gone = 0
-    if (hidden[Math.floor(y / H) * cols + Math.floor(x / W)] > 0.5) break
-    at.push([+(x / W).toFixed(2), +(y / H).toFixed(3)])
+    if (hidden(side * t) > 0.5) break
+    angles.push(+(side * t).toFixed(3))
   }
-  return at
+  return { wide: +wide.toFixed(3), high: +high.toFixed(3), angles, frames: Array.from({ length: N }, (_, f) => at(f / N).map(v => +v.toFixed(3))) }
 }
-/** Which character each cell of it has: at the size drawn on the desktop only a mark, for there the dots go where they are; at others a dot low in the row (.), higher up (\u00b7), or both (:). */
-function ringed(state, cols, rows, sub) {
-  if (!state.dotted) return new Map()
-  if (cols === COLS) return new Map(ringOf(state, cols, rows, sub, GAP).map(([x, y]) => [Math.floor(y) * cols + Math.floor(x), '\u00b7']))
-  const at = new Map()
-  for (const [x, y] of ringOf(state, cols, rows, sub, 560 / cols)) { const half = Math.round((y - 0.45) * 2), i = Math.floor(half / 2) * cols + Math.floor(x); at.set(i, (at.get(i) ?? 0) | (half % 2 ? 1 : 2)) }
-  return new Map([...at].map(([i, m]) => [i, ['', '.', '\u00b7', ':'][m]]))
+/** Which character each cell of it has in a frame: at the size drawn on the desktop only a mark, for there the dots go where they are; at others, where it stands still, a dot low in the row (.), higher up (\u00b7), or both (:). */
+function ringed(state, cols, rows, sub, N) {
+  if (!state.dotted) return () => new Map()
+  const exact = cols === COLS, ring = ringOf(state, cols, rows, sub, exact ? GAP : 560 / cols, N)
+  return f => {
+    const at = new Map(), [X, Y, turn] = exact ? ring.frames[f] : [cols / 2, ring.frames[0][1], 0]
+    for (const a of ring.angles) { const x = X + ring.wide * Math.sin(a + turn), y = Y - ring.high * Math.cos(a + turn), half = Math.round((y - 0.45) * 2), i = Math.floor(exact ? y : half / 2) * cols + Math.floor(x); at.set(i, exact ? 2 : (at.get(i) ?? 0) | (half % 2 ? 1 : 2)) }
+    return new Map([...at].map(([i, m]) => [i, exact ? '\u00b7' : ['', '.', '\u00b7', ':'][m]]))
+  }
 }
-const GAP = 4.6
+const GAP = 7.6, LEAN = 2
 
 const NR = 40, NP = 512
 /** The dust's streaks: how thick they lie at each place across the ring and round it, once things have gone `turned` round. */
@@ -242,12 +244,13 @@ function vortex(state, cols, rows, seconds, still = null) {
 
 function hole(state, cols, rows, seconds, still = null) {
   const N = Math.round(seconds * FPS), sub = 4, n = sub * sub, streaks = dust(state.dust), loose = specks(Math.round((state.specks * cols * rows) / (COLS * ROWS)), state.dust.seed)
-  const dots = ringed(state, cols, rows, sub)
+  const dotsIn = ringed(state, cols, rows, sub, N)
   let fixed = null, was = ''
   return (still === null ? Array.from({ length: N }, (_, f) => f) : [still]).map(f => {
     const u = f / N, view = state.view(u), turned = (state.turn ?? (x => x))(u), key = JSON.stringify(view)
     const S = key === was ? fixed : rays({ cols, rows, sub, bottom: state.bottom, dotted: state.dotted }, view)
     fixed = S; was = key
+    const dots = dotsIn(f)
     const map = streaks(turned), { beam, mark, gain, ring = 0, amb, deep, light, inner = 0.5, wide = 0.14, least = 0.6, wave = () => 0 } = state.look(u)
     const L = Math.hypot(...light), [lx, ly, lz] = light.map(x => x / L), g = new Float32Array(cols * rows), clear = new Float32Array(cols * rows)
     S.forEach((s, i) => {
@@ -290,7 +293,7 @@ for (const name of names) {
   console.log(`${name}: ${long.length} frames, ${Math.round(long.reduce((n, f) => n + f.replace(/ /g, '').length, 0) / long.length)} characters each; small ${Math.round(small.join('').length / 1000)}K`)
 }
 const modes = Object.fromEntries(Object.entries(LABELS).map(([name, label]) => [name, {
-  color: '#bdf7c8', label, ramp: RAMP.trim(), msPerFrame: 1000 / FPS, ...(name === 'done' ? {} : { anywhere: true }), ...(STATES[name]?.dotted ? { dots: ringOf(STATES[name], COLS, ROWS, 4, GAP) } : {}),
+  color: '#bdf7c8', label, ramp: RAMP.trim(), msPerFrame: 1000 / FPS, ...(name === 'done' ? {} : { anywhere: true }), ...(STATES[name]?.dotted ? { dots: ringOf(STATES[name], COLS, ROWS, 4, GAP, Math.round(STATES[name].seconds * FPS)) } : {}),
   frames: name === 'talking' ? [murmuration({ ...WRITING, fps: FPS, cols: 62, rows: 26 }).frame(60)] : made(STATES[name], 72, 30, 4, 0),
   stream: { dir: 'ascii/black-hole', sizes: [['48', 48]], count: 4 * FPS },
 }]))
