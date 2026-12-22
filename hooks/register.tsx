@@ -6,7 +6,7 @@ import { FRAME, bestSvg, carryOver, flightDrawings, shiftDrawings, loopDrawings,
 import type { Drawing, Placed, Play, SvgLook } from './svg'
 import { dance, storm } from './dance'
 import type { Dance } from './dance'
-import { LIFTS, murmuration, shadeOf, shift } from './murmur'
+import { COMES, LONG, LONGER, murmuration, shadeOf, shift } from './murmur'
 import type { End, Flight } from './murmur'
 import { defaultSkin, skins as drawnSkins } from './skins'
 import type { Skin, SkinMode } from './skins'
@@ -110,7 +110,7 @@ async function runTour($: EngineInterface, route: string[]) {
       // one that comes to an end is seen through to it: on we go in time for the next flight to take off there
       const c = current
       const over = c?.sent && c.to.skin === skin && c.to.mode === mode ? ends(c) : null
-      if (tour === mine && over !== null) await $.clock.sleep(Math.max(0, over - (await $.clock.now()) - work - NEXT_MS))
+      if (tour === mine && over !== null) await $.clock.sleep(Math.max(0, over - (await $.clock.now()) - work * LONGER - NEXT_MS))
       if (tour !== mine) return
     }
   }
@@ -169,8 +169,8 @@ const AFTER_MS = 500 // once a flight is down, before what it covered is taken a
 const LABEL_MS = 350 // how long the label waits for a flight to go up with
 const SETTLE_MS = 300 // a state that is over sooner than this is passed by
 const CLOSING_MS = 1200 // so shortly before all has gone into its hole, a change waits for that
-const COVERED_MS = 430 // from a flight's takeoff until, however late the app has it, it covers what was there: only then may that be taken away
-const TURN_MS = 1500 // a flight goes on for this long at least before it turns to somewhere else
+const COVERED_MS = 900 // from a flight's takeoff until, however late the app has it, it covers what was there: only then may that be taken away
+const TURN_MS = 2000 // a flight goes on for this long at least before it turns to somewhere else: the next can go up only once the first has COVERED_MS behind it, and then has to load
 const UNSEEN_MS = 6000 // no fetch for so long: nobody is looking
 
 /** When a change begins, in `$.clock.now()` ms: settled as the app fetches it. */
@@ -350,13 +350,16 @@ async function fly($: EngineInterface, want: { skin: string; mode: Mode }) {
   // off just as the last of it has gone. (For one held on it to watch, that is the next time it has. One that can't be
   // caught any more is left as it opens again, not seen a second time.)
   let end = -Infinity
+  // the flight from there to "idle" is a longer one, and takes longer to work out
+  const home = want.mode === 'idle' && ends(was) !== null
+  const need = () => (home ? work * LONGER : work)
   const over = want.skin === was.to.skin && want.mode === 'idle' || tour ? ends(was) : null
   if (over !== null) {
-    const soon = () => work + TRIP_MS + FETCH_MS / 2 + LEAD + 40
+    const soon = () => need() + TRIP_MS + FETCH_MS / 2 + LEAD + 40
     const round = was.to.play.loop.length * was.to.film.ms
     const now = await $.clock.now()
-    const rounds = Math.ceil((now + soon() - (over - LIFTS)) / round)
-    end = rounds <= 0 ? over - LIFTS : now > over + round / 2 ? over - LIFTS + rounds * round : -Infinity
+    const rounds = Math.ceil((now + soon() - over) / round)
+    end = rounds <= 0 ? over : now > over + round / 2 ? over + rounds * round : -Infinity
     for (let t = now; t < end - soon() - 100; t = await $.clock.now()) {
       await $.clock.sleep(Math.min(150, end - soon() - t))
       if (wanted !== want) return
@@ -365,20 +368,20 @@ async function fly($: EngineInterface, want: { skin: string; mode: Mode }) {
   const started = await $.clock.now()
 
   // ---- when: just after the next fetch ----
-  let at = Math.max(Math.max(started + work + TRIP_MS, lastFetch + FETCH_MS) + LEAD + 40, was.flight ? was.when.at + TURN_MS : 0, end)
+  let at = Math.max(Math.max(started + need() + TRIP_MS, lastFetch + FETCH_MS) + LEAD + 40, was.flight ? was.when.at + TURN_MS : 0, end)
   let births = end !== -Infinity
   const first = ends(was)
-  if (!births && first !== null && at > first - LIFTS - CLOSING_MS) {
+  if (!births && first !== null && at > first - CLOSING_MS) {
     // Anything else doesn't wait for such an end. But when that has all but come, there is next to nothing left to fly with: so it, too,
     // comes out of the hole. And as it only just opens again, it is given until there is enough of it.
     const { ms, gone } = was.to.film
     const n = was.to.play.loop.length
     const past = (((at - first) % (n * ms)) + n * ms) % (n * ms) // since all was gone last
-    const next = n * ms - LIFTS - past
+    const next = n * ms - past
     const opened = (((gone!.opens ?? 0) - gone!.frame + n) % n) * ms
     if (next >= 0 && next < CLOSING_MS) at += next
-    else if (past > gone!.none * ms - LIFTS && past < opened) at += opened - past
-    births = next < CLOSING_MS || past <= gone!.none * ms - LIFTS
+    else if (past > gone!.none * ms - COMES && past < opened) at += opened - past
+    births = next < CLOSING_MS || past <= gone!.none * ms - COMES
   }
   // ---- where to, and through what ----
   const when = { at }
@@ -396,7 +399,7 @@ async function fly($: EngineInterface, want: { skin: string; mode: Mode }) {
   // between two states that look much the same, and with nothing in the air, it only shifts
   const level = !was.flight || was.flight.shifts || at >= was.when.at + was.flight.lands
   const near = level && want.skin === was.to.skin && was.to.film.near.includes(want.mode)
-  const f = (near ? await worked(shift(from, into)) : null) ?? (wanted === want ? await worked(murmuration(from, into, flown++, FRAME, births ? born++ : 0)) : undefined)
+  const f = (near ? await worked(shift(from, into)) : null) ?? (wanted === want ? await worked(murmuration(from, into, flown++, FRAME, births ? born++ : 0, births && home ? LONG : undefined)) : undefined)
   if (!f) return
   to.begin = f.lands
   const stays = loopDrawings(to.film.frames, to.play, to.film.ms, to.look, { begin: f.lands, on: 60 })
@@ -404,7 +407,7 @@ async function fly($: EngineInterface, want: { skin: string; mode: Mode }) {
   const flying = f.shifts ? shiftDrawings(f.frames, f.ms, to.look, f.length) : flightDrawings(f.frames, f.ms, to.look, (was.to.film.bloom + to.film.bloom) / 2, f.length)
   if (!stays.length || !flying.length) throw new Error('too large to draw')
   const ready = await $.clock.now()
-  work = Math.round(Math.max(work * 0.8, (ready - started) * 1.2 + 20))
+  work = Math.round(Math.max(work * 0.8, ((ready - started) / (births && home ? LONGER : 1)) * 1.2 + 20))
 
   // ---- up it goes, no earlier than it must: until then another state may still be wanted. And not before the
   // flight it sets off from has covered all that was there before that: so no more than the two are ever up. ----

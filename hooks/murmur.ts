@@ -579,8 +579,8 @@ function blur(src: Float32Array, cols: number, rows: number, sx: number, sy: num
 export function* flight(a: Placed, b: Placed, count: number, style: FlightStyle, box: Box, playing?: (k: number) => Placed, leaving?: (k: number) => Placed, born: Birth = birth(0)): Generator<void, Placed[], void> {
   const T = count - 1
   // frames on the ground at each end, and the loops' own frames the flock leaves and lands on
-  const up = leaving && T > 8 ? Math.round(GROUND * T) : 0
-  const down = playing && T > 8 ? Math.round(GROUND * T) : 0
+  const up = leaving && T > 8 ? (a.hole ? OUT : grounded(T)) : 0
+  const down = playing && T > 8 ? grounded(T) : 0
   const from = up ? leaving!(up) : a
   const into = down ? playing!(down) : b
   const hole = from.hole
@@ -854,20 +854,31 @@ export type Flight = {
 }
 
 const COUNT = 79 // 2.6 s
+/** A longer one: out of the hole that "done" went into, back to "idle". Nothing waits for that. */
+export const LONG = 121 // 4 s
+/** How much more there is to work out for a longer one. */
+export const LONGER = LONG / COUNT
 const MS = 1000 / 30
 const MORE = 3
 
-/** How long a flight goes on with what it leaves, in ms, before the flock is off. */
-export const LIFTS = Math.round(GROUND * (COUNT - 1)) * MS
+/**
+ * Out of a hole that all has just gone into, that is next to nothing. The app has what is up and the flight over it a little out of step,
+ * by how long each was on its way: a flight that began with the last of what goes in showed it shrink, and then again.
+ */
+const OUT = 2 // frames
+/** How long it is before the first of the flock comes out, in ms. */
+export const COMES = OUT * MS
+/** The frames on the ground at each end of a flight that is `T` frames long: a longer one has no more of them, it is longer in the air. */
+const grounded = (T: number) => Math.round(GROUND * Math.min(T, COUNT - 1))
 
 /** Works out the `id`-th flight from whatever `from` shows to a loop; out of a hole, it is the `births`-th birth. A generator, as `flight` is. */
-export function* murmuration(from: End, to: End, id: number, box: Box, births = id): Generator<void, Flight, void> {
-  const T = COUNT - 1
-  const down = Math.round(GROUND * T)
+export function* murmuration(from: End, to: End, id: number, box: Box, births = id, count = COUNT): Generator<void, Flight, void> {
+  const T = count - 1
+  const down = grounded(T)
   // the middle of a frame's time, so that a frame that ends or begins just then is no question
   const leaving = (k: number) => from(k * MS + MS / 4)
   const playing = (k: number) => to((down - k) * MS + MS / 4)
-  const frames = yield* flight(leaving(0), playing(0), COUNT, figure(id), box, playing, leaving, birth(births))
+  const frames = yield* flight(leaving(0), playing(0), count, figure(id), box, playing, leaving, birth(births))
   for (let k = 1; k <= MORE; k++) frames.push(playing(-k))
   const lands = (T - down) * MS
   const length = (T + MORE - 1) * MS

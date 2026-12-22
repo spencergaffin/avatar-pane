@@ -350,8 +350,13 @@ export const backdrop = (color: string, frame = FRAME) =>
 /** The order a loop shows its frames in: once through `intro`, then `loop` over and over. */
 export type Play = { intro: number[]; loop: number[] }
 
-/** How much later than its turn, in ms, a drawing leaves where another covers it by then. */
-const LATE = 60
+/**
+ * How much later than its turn, in ms, a drawing leaves where another covers it by then. (On a busy page that one may be some
+ * pictures late: at 60 there was now and then nothing at all between the two.)
+ */
+const LATE = 200
+/** How long before the first turn of a loop, after its intro, a drawing is ready for it. */
+const READY = 60
 /** How long before its first turn one of many drawings is laid out. */
 const SOON = 1100
 /** How long before its turn a drawing is there to be painted, at the most: out of sight, under another or off to the side. */
@@ -659,8 +664,8 @@ function loopPart(f: Film, play: Play, ms: number, look: SvgLook, when: Plan, cu
     // the loop's first drawing gets ready as the intro ends; from there on the loop's own animations rule
     const last = intro.turns[intro.turns.length - 1]!.part
     if (next === p && last !== p) {
-      intro.moves.push([lead - LATE, play.loop[0]!])
-      if (p < last) intro.shows.push([lead - LATE, 1])
+      intro.moves.push([lead - READY, play.loop[0]!])
+      if (p < last) intro.shows.push([lead - READY, 1])
     }
     if (!intro.moves.length) intro.moves.push([0, first])
     if (!intro.shows.length || !intro.shows.some(([t]) => t <= 0)) intro.shows.push([0, 0])
@@ -674,8 +679,10 @@ function loopPart(f: Film, play: Play, ms: number, look: SvgLook, when: Plan, cu
   let strip = ''
   for (let i = first; i < end; i++) strip += `<g transform="translate(0 ${fx(place[i - first]! * f.step, 3)})">${f.strips[i]}</g>`
   const defs = `<clipPath id="c"><rect x="${f.x0}" width="${f.w}" height="${f.h}"/></clipPath>${f.glow}`
+  // The background comes in with the letters, not before them: when a busy page is late with those, what is under this shows a
+  // little longer, and not an empty box. (Too faint to see, it is there from the start: what fades and moves has to have something in it.)
   const inside =
-    `<g id="z"><g id="f"><g id="a"><g id="b">${backdrop(look.background)}` +
+    `<g id="z"><g id="f"><g id="a"><g id="b"><g fill-opacity="${FAINT}">${backdrop(look.background)}</g><g class="H">${backdrop(look.background)}</g>` +
     `<g transform="${f.place}"><g${f.glow ? ' filter="url(#g)"' : ''}><g clip-path="url(#c)">${f.still ? `<g class="H">${f.still}</g>` : ''}<g id="i"><g id="r"><g class="H">${strip}</g></g></g></g></g></g>` +
     `</g></g></g></g>`
   const still = lettering(look.ink) + apart('z') + css

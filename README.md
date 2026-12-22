@@ -46,7 +46,7 @@ A preview of the selected state shows under the controls. **Apply** re-bakes the
 - **donut** and **monkey** are baked from 3D models (below).
 - **black-hole** is the donut turned into a black hole: a flat ring of dust, lit like the donut and seen along the paths light takes around one. Idle turns and sways while specks are swept up into it, under a thin ring of light: a line of dots that stand still. A running tool brings it level to stare while the dust grinds round. Writing is a murmuration.
   - **Thinking** is a storm. It turns slowly, and every few rounds it pulls in a lot of dust, faster and faster, and blows it out of both poles as thin, winding strands of smoke. How many rounds go by in between varies.
-  - **Done** looks straight down into a slow swirl, which opens out of the hole and is seen once. Its rim folds over onto it, sweeping round, and slides down into the hole until all of it has gone in. Idle then comes back out of that point as a murmuration, in one of five ways (spiral, fountain, burst, stream, bloom), the next each time.
+  - **Done** looks straight down into a slow swirl, which opens out of the hole and is seen once. Its rim folds over onto it, sweeping round, and slides down into the hole until all of it has gone in. Idle then comes back out of that point as a longer murmuration, of four seconds, in one of five ways (spiral, fountain, burst, stream, bloom), the next each time.
   - Between idle and thinking nothing flies: it is the same hole seen from the same place, so the dust turns from calm to storm, and back, patch by patch where it is (`near` in `skin.json`, `shift` in `hooks/murmur.ts`).
   - `node tools/bake-black-hole.mjs swirl` bakes a swirl that goes on for ever, kept for later; no state shows it.
   - `node tools/bake-black-hole.mjs` bakes it, with nothing but Node; its `STATES` list holds every speed, angle and brightness.
@@ -69,7 +69,7 @@ Every change, of state or of avatar, is one flight (`hooks/murmur.ts`), except b
 
 - **From any frame.** It can set off from any frame of any loop, and from the middle of another flight. The flock leaves with the motion the avatar had, and arrives with the motion of the loop it comes to.
 - **No seams.** At either end the flight shows the loops' own frames, so there is nothing to see of the change-over. The background is one color at every moment.
-- **Always to the latest state.** One that comes and goes within 0.3 s is passed by. If Claude moves on while the flock is in the air, it turns toward the new state, though not before it has flown for 1.5 s. So the avatar may run a little behind Claude, but its motion never breaks; the label under it keeps up.
+- **Always to the latest state.** One that comes and goes within 0.3 s is passed by. If Claude moves on while the flock is in the air, it turns toward the new state, though not before it has flown for 2 s. So the avatar may run a little behind Claude, but its motion never breaks; the label under it keeps up.
 - **An ending is seen through.** A state that comes to an end of its own (the black hole's done) plays to it before idle takes over. Something new for Claude to do doesn't wait for that.
 
 ## How it stays smooth
@@ -78,6 +78,7 @@ The mod runs in the session, which may be in the cloud, and the app shows what i
 
 - **Apart from the page.** The browser can play `transform` and `opacity` animations without the page's main thread, so nothing the app is busy with holds them up. In an SVG it does that only where the zoom is exactly 1, and on a screen scaled to 125% it is not. So everything that moves is zoomed back by as much (`apart` in `hooks/svg.ts`).
 - **Painted before it shows.** The browser doesn't paint what is hidden. If something turns up unpainted while it moves, the browser drops the whole picture, whatever else is in it, until it has caught up. So everything new waits in its place, too faint to change any color (`faint`). The browser paints that before it moves on to it, and what was on screen plays on meanwhile.
+- **Nothing covered too soon.** A drawing's background comes in only with its characters. On a busy page those can be late, and then what is under it shows a little longer, never an empty box.
 - **No long jumps.** A loop is a strip of frames that slides from one to the next. The browser paints it some way ahead, no further. So the frames are laid out with the next one always near (`arrange`), and a loop that is too large for one drawing is handed from one to the next only once that is painted.
 - **No more than needed.** A change's drawings go up together, but are laid out one after another, each a while before it is needed. No more than two changes are ever up at once, and a flight takes itself out once it is over.
 - **On time.** The app fetches the pane at most about once a second, whenever that suits it. The mod sees the fetch, and only then settles when the flight begins, so it takes off from exactly what is on screen.

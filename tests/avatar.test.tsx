@@ -1,7 +1,7 @@
 import { expect, mock, test } from 'claude-code/testing'
 import { chance, dance, storm, twist } from '../hooks/dance'
-import { DENSITY, finish, LIFTS, murmuration, shadeOf, shift, type End } from '../hooks/murmur'
-import { apartStill, arrange, loopDrawings, type Placed } from '../hooks/svg'
+import { COMES, DENSITY, finish, LONG as LONG_FLIGHT, murmuration, shadeOf, shift, type End } from '../hooks/murmur'
+import { apartStill, arrange, flightDrawings, loopDrawings, type Placed } from '../hooks/svg'
 
 const PANE = {
   plugin: 'avatar-pane',
@@ -610,7 +610,7 @@ test('out of the hole: a flock is born at one point, never the same way twice ru
   const from: End = () => ({ ...place(speck), hole })
   const to: End = () => place(full)
   const flights = [0, 1, 2, 3, 4].map(n => finish(murmuration(from, to, 3, box, n)))
-  const up = Math.round(LIFTS / (1000 / 30))
+  const up = Math.round(COMES / (1000 / 30))
   const text = (p: Placed) => p.lines.map(l => l.trimEnd()).join('\n').trimEnd()
   for (const { frames } of flights) {
     expect(text(frames[0]!)).toBe(text(place(speck)))
@@ -625,6 +625,23 @@ test('out of the hole: a flock is born at one point, never the same way twice ru
     }))
   }
   expect(new Set(flights.map(f => text(f.frames[35]!))).size).toBe(5)
+  // the longer one, back to idle, is as long on the ground, and all of the rest in the air
+  const long = finish(murmuration(from, to, 3, box, 0, LONG_FLIGHT))
+  expect(Math.abs(long.length - flights[0]!.length - ((LONG_FLIGHT - 79) * 1000) / 30)).toBeLessThan(1)
+  expect(Math.abs(long.length - long.lands - (flights[0]!.length - flights[0]!.lands))).toBeLessThan(1)
+  expect(text(long.frames[long.frames.length - 1]!)).toBe(text(place(full)))
+})
+
+test('a drawing covers what is under it only once its letters are in', () => {
+  const look = { background: '#04110b', ink: '#bdf7c8', glow: 0 } as Parameters<typeof flightDrawings>[2]
+  const frames = Array.from({ length: 6 }, (_, i): Placed => ({ s: 1, ox: 100, oy: 100, lines: [`${'#'.repeat(10 + i)}`] }))
+  for (const svg of [flightDrawings(frames, 33, look, 4, 200)[0]!(900), loopDrawings(FRAMES, { intro: [], loop: FRAMES.map((_, i) => i) }, 33, look, { begin: 0, on: 60 })[0]!(900)]) {
+    // the letters come after the drawing has begun, and the background is told to wait with them
+    expect(svg).toContain('@container style(--h:1){.H,.H *{display:none}}')
+    const grounds = [...svg.matchAll(/<g ([^>]*)><rect [^>]*fill="#04110b"\/>/g)].map(m => m[1])
+    expect(grounds).toEqual(['fill-opacity="0.001"', 'class="H"'])
+    expect(svg.match(/<rect [^>]*fill="#04110b"/g)!.length).toBe(2)
+  }
 })
 
 test('on a film strip the next frame is always near', () => {
