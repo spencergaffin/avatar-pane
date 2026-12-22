@@ -28,7 +28,7 @@ const bump = (x, w) => Math.exp(-((x / w) ** 2))
  * turn: how far round things have gone; dust: its streaks, and how many turns the inner and outer ones make
  *   (inner, outer); besides those it has big soft clouds, `clouds` of them, as thick as `puff`
  * specks: how many go round it, and in; stars: how many stand still far behind (these cost next to nothing: they are drawn once); sky: which ones (idle and the storm have the same)
- * flow: how many times a loop the specks in front are swept in; faint: no speck is brighter than this
+ * flow: how many times a loop the specks in front are swept in; drift: instead, each goes its own way at its own pace (see `drifting`); faint: no speck is brighter than this
  * look: the ring's light. beam: how much brighter the near-coming side is; mark: how deep the streaks
  *   are; ring: the thin ring of light, wide: how wide (in idle and done it is `dotted`, see `dots`, and this is only its flare); least: what is fainter is left out; wave: an extra glow at each place across the dust (-1 inner rim, 1 outer)
  */
@@ -36,6 +36,22 @@ const CALM = u => ({ tilt: 7 + 1.1 * Math.sin(TAU * u), roll: 8 + 3 * Math.sin(T
 const soft = (x, a, b) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t) }
 /** The storm's view: how it sways, and how it swells as it surges (`surge` 0 to 1). */
 const STORM = surge => u => ({ tilt: 9.5 + 0.6 * Math.sin(TAU * u), roll: 8 + 1.6 * Math.sin(TAU * u), span: 21.6, cx: -0.15, cy: -0.55, R: 6.1, a: 3.8 + 0.15 * surge, b: 0.3 + 0.2 * surge, wing: 0.4 })
+/**
+ * Heaves in the dust, no two alike, each `[calm before it, how long it lasts, how strong it is]`, in seconds: it swells
+ * fast and ebbs slowly. `at`: how strong at `u` of the loop (`late` seconds after it is); `turn`: how far round things
+ * have gone, which goes `more` times faster at the height of the strongest than in the calm.
+ */
+function heaves(list, more) {
+  const seconds = list.reduce((n, [calm, long]) => n + calm + long, 0), n = 4000, sum = [0]
+  let from = 0
+  const all = list.map(([calm, long, strong]) => { const at = from + calm; from = at + long; return { at, long, strong } })
+  const at = (u, late = 0) => { const t = (((u * seconds - late) % seconds) + seconds) % seconds; return all.reduce((v, h) => v + h.strong * soft(t, h.at, h.at + 0.36 * h.long) * (1 - soft(t, h.at + 0.42 * h.long, h.at + h.long)), 0) }
+  for (let i = 0; i < n; i++) sum.push(sum[i] + 1 + more * at((i + 0.5) / n))
+  return { seconds, at, turn: u => { const x = u * n, i = Math.min(n - 1, Math.floor(x)); return (sum[i] + (sum[i + 1] - sum[i]) * (x - i)) / sum[n] } }
+}
+const HEAVES = heaves([[1.7, 2.6, 1], [3.5, 1.7, 0.55], [2, 2.3, 0.85], [4.4, 1.5, 0.65], [2.3, 2, 1]], 1.9)
+/** The same for the short loop: just one. */
+const HEAVE = heaves([[1.6, 2.4, 0.9]], 1.6)
 const STATES = {
   idle: {
     label: 'Idle', seconds: 16, anywhere: true, view: CALM, dotted: true, specks: 60,
@@ -49,12 +65,12 @@ const STATES = {
     look: () => ({ beam: 1.9, mark: 0.93, gain: 1.4, amb: 0.1, deep: 1.5, light: [0.55, 0.75, 0.35] }),
   },
   tool: {
-    label: 'Running', seconds: 8, anywhere: true, bottom: true, specks: 14, stars: 50, flow: 1, faint: 2,
-    // it holds still and stares: only the dust grinds round, in slow heaves, and the ring glares with them
-    turn: u => u - (0.45 * Math.sin(3 * TAU * u)) / (3 * TAU),
+    label: 'Running', seconds: 24, anywhere: true, bottom: true, specks: 14, stars: 50, drift: 1, faint: 2,
+    // it holds still and stares: only the dust grinds round, slowly, and now and then heaves, and the ring glares with that (see `heaves`)
+    turn: HEAVES.turn,
     view: () => ({ tilt: 5, roll: 0, span: 20.8, cx: 0, cy: -0.42, R: 6, a: 3.75, b: 0.2 }),
-    dust: { seed: 7, n: 110, long: 1.2, inner: 6, outer: 3, arms: 0.4, clouds: 11, puff: 11 },
-    look: u => ({ beam: 0.8, mark: 0.94, gain: 1.15, least: 1.6, ring: 0.75 - 0.3 * Math.cos(3 * TAU * u - 0.7), amb: 0.25, deep: 1.25, light: [0.1, 0.9, 0.5], inner: 0.9 }),
+    dust: { seed: 7, n: 110, long: 1.2, inner: 13, outer: 7, arms: 0.4, clouds: 11, puff: 11 },
+    look: u => ({ beam: 0.8, mark: 0.94, gain: 1.15, least: 1.6, ring: 0.45 + 0.6 * HEAVES.at(u, 0.25), amb: 0.25, deep: 1.25, light: [0.1, 0.9, 0.5], inner: 0.9 }),
   },
   // the vortex, which then swallows itself (see `swallow`)
   done: {
@@ -195,6 +211,32 @@ function specks(n, seed, far = Math.round(n * 0.75), sky = seed) {
     const place = (q, a, h, w) => { const x = q * Math.cos(a), y = h * ct - q * Math.sin(a) * st; put((x * cr + y * sr + cx) / k + cols / 2, -(-x * sr + y * cr + cy) / k / 2 + rows / 2, w) }
     for (const s of near) for (const half of [0, Math.PI]) place(s.q, s.a + half + Math.PI * 3 * turned, s.h, s.w)
     for (const s of swept) { const t = (s.t + flow) % 1, q = s.from + (8.2 - s.from) * t ** 1.4; place(q, s.a + 1.9 * t ** 1.5, s.h * (1 - t) ** 1.3, s.w * Math.min(1, t * 6) * (0.75 + 0.6 * t)) }
+    behind(put, cols, rows)
+  }
+}
+
+/**
+ * The same, but each speck by itself: some take the whole loop to drift in, some half of it, along paths of their own that
+ * waver, however the dust goes. In a short loop each is one of `line` that follow the same path, so that none has to hurry.
+ */
+function drifting(n, seed, far, line) {
+  const R = rng(seed + 200), behind = stars(far, seed), some = k => Array.from({ length: Math.round(k / line) }, () => ({
+    t: R(), a: R(), h: R(), q: R(), w: R(), pace: line > 1 ? 1 : R() < 0.6 ? 1 : 2, on: R() * TAU, off: R() * TAU, far: 0.3 + 0.7 * R(), way: 1 + Math.floor(R() * 3) }))
+  const swept = some(n * 2.2), near = some(n * 1.6)
+  return (put, u, { tilt, roll, span, cx, cy }, cols, rows) => {
+    const ct = Math.cos(rad(tilt)), st = Math.sin(rad(tilt)), cr = Math.cos(rad(roll)), sr = Math.sin(rad(roll)), k = span / cols
+    const place = (q, a, h, w) => { const x = q * Math.cos(a), y = h * ct - q * Math.sin(a) * st; put((x * cr + y * sr + cx) / k + cols / 2, -(-x * sr + y * cr + cy) / k / 2 + rows / 2, w) }
+    for (let j = 0; j < line; j++) {
+      for (const s of swept) {
+        const t = (s.t + (j + s.pace * u) / line) % 1, from = 10.5 + 5 * s.q, sway = 0.16 * s.far * Math.sin(TAU * s.way * t + s.on)
+        place(from + (8.2 - from) * t ** (1.1 + 0.8 * s.far), (s.a < 0.8 ? -0.7 + 4.2 * s.a : TAU * s.h) + (0.8 + 1.3 * s.far) * t ** 1.5 + sway, (-5.6 * s.h ** 0.8 + 0.5 * Math.sin(TAU * s.way * t + s.off)) * (1 - t) ** 1.3, (1.7 + 1.7 * s.w) * Math.min(1, t * 8) * (0.7 + 0.6 * t))
+      }
+      // round the dust, the nearer the faster, bobbing
+      for (const s of near) {
+        const q = 7.6 + 4.2 * s.q ** 1.3, t = u + j, turns = line > 1 ? 1 : s.q < 0.35 ? 3 : s.q < 0.7 ? 2 : 1
+        place(q + 0.35 * Math.sin(TAU * (s.way * t) / line + s.on), s.a * TAU + (TAU * turns * t) / line, q * (s.h * 2 - 1) * 0.36 + 0.4 * Math.sin((TAU * s.way * t) / line + s.off), 1.4 + 1.8 * s.w)
+      }
+    }
     behind(put, cols, rows)
   }
 }
@@ -345,7 +387,7 @@ function jets(t, { roll, span, cx, cy }, cols, rows) {
 }
 
 function hole(state, cols, rows, seconds, still = null, dotsOf = [state]) {
-  const N = Math.round(seconds * FPS), sub = 4, n = sub * sub, streaks = dust(state.dust), size = (cols * rows) / (COLS * ROWS), loose = specks(Math.round(state.specks * size), state.dust.seed, state.stars && Math.round(state.stars * size), state.sky)
+  const N = Math.round(seconds * FPS), sub = 4, n = sub * sub, streaks = dust(state.dust), size = (cols * rows) / (COLS * ROWS), loose = state.drift ? drifting(state.specks * size, state.dust.seed, Math.round(state.stars * size), state.drift) : specks(Math.round(state.specks * size), state.dust.seed, state.stars && Math.round(state.stars * size), state.sky)
   const ringed = state.dotted ? dots(dotsOf[0], cols, rows, sub) : new Map(), { faint = 3, flow = 2 } = state
   let fixed = null, was = ''
   return (still === null ? Array.from({ length: N }, (_, f) => f) : [still]).map(f => {
@@ -367,7 +409,7 @@ function hole(state, cols, rows, seconds, still = null, dotsOf = [state]) {
       else if (!s.fell && s.b > 3.2) clear[cell] += 1 / n
     })
     const sky = layer(cols, rows), jet = state.jets && jets(state.jets(u), view, cols, rows)
-    loose(sky.put, turned, view, cols, rows, state.jets ? turned : flow * u)
+    loose(sky.put, state.drift ? u : turned, view, cols, rows, state.jets ? turned : flow * u)
     return Array.from({ length: rows }, (_, r) => {
       let l = ''
       for (let c = 0; c < cols; c++) {
@@ -389,8 +431,10 @@ function hole(state, cols, rows, seconds, still = null, dotsOf = [state]) {
 const stormy = (state, cols, rows) => [...hole(state, cols, rows, CALM_S), ...hole(burst, cols, rows, BURST, null, [state])]
 
 const made = (state, ...rest) => (state.vortex ? vortex : hole)(state, ...rest)
+/** Bash for a loop of 4 seconds: one heave, and specks in lines, each four loops on its way. */
+const BRIEF = { ...STATES.tool, drift: 4, turn: HEAVE.turn, dust: { ...STATES.tool.dust, inner: 3, outer: 2 }, look: u => ({ ...STATES.tool.look(0), ring: 0.45 + 0.6 * HEAVE.at(u, 0.25) }) }
 /** All of a state's frames; where a whole loop has to fit in one drawing, a short one. */
-const film = (state, cols, rows, small) => (state.storm ? (small ? hole(burst, cols, rows, 4, null, [state]) : stormy(state, cols, rows)) : made(state, cols, rows, small ? (state.vortex && !state.swallow ? 3.4 : 4) : state.seconds))
+const film = (state, cols, rows, small) => (small && state === STATES.tool ? hole(BRIEF, cols, rows, 4) : state.storm ? (small ? hole(burst, cols, rows, 4, null, [state]) : stormy(state, cols, rows)) : made(state, cols, rows, small ? (state.vortex && !state.swallow ? 3.4 : 4) : state.seconds))
 const WRITING = { label: 'Writing', seconds: 24, seed: 34, pace: 1.1, open: 0.9 }
 const LABELS = { idle: 'Idle', thinking: 'Thinking', talking: 'Writing', tool: 'Running', done: 'Done' }
 const flying = (cols, rows, seconds, birds) => { const m = murmuration({ ...WRITING, seconds, birds, fps: FPS, cols, rows }); return Array.from({ length: m.N }, (_, f) => m.frame(f)) }
