@@ -82,6 +82,40 @@ test('the avatar reacts to tools and switches skins, on every surface', async ($
   await term.unmount()
 })
 
+test('/avatar show holds one state to watch it, and letting go follows Claude again', async ($, on) => {
+  mock.clock(on)
+  on('command.register', () => ({ value: { command: 'avatar' } }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('store.get', () => ({ value: undefined }))
+  on('store.set', () => ({ value: undefined }))
+  disk(on, {})
+  const caption = async () => {
+    const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+    const t = (await ui.find({ type: 'Text', text: /^(Idle|Thinking|Writing|Running|Done)/ }))?.text
+    await ui.unmount()
+    return t?.replace(/[….]+$/, '') // a state in progress ends in "…"
+  }
+  let during: string | undefined
+  on('tool.call', async () => {
+    during = await caption()
+    return { result: {} }
+  })
+  const avatar = (args: string) => $.command.run({ command: 'avatar', args, origin: { kind: 'composer' }, presentation: { isFullscreen: true, columns: 120 } })
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+
+  expect((await avatar('show writing')).text).toContain('"Writing"')
+  expect(await caption()).toBe('Writing')
+  // Claude runs a tool meanwhile: the pane stays on the state held
+  await $.tool.call({ tool: 'Bash', command: 'ls' })
+  expect(during).toBe('Writing')
+  expect(await caption()).toBe('Writing')
+  // letting go shows what Claude is doing now: back to thinking once the tool ended
+  expect((await avatar('show off')).text).toContain('follows Claude again')
+  expect(await caption()).toBe('Thinking')
+  expect((await avatar('show dancing')).text).toContain('No state called "dancing"')
+})
+
 test('remote surfaces get the loop as one self-playing SVG at the chosen width', async ($, on) => {
   mock.clock(on)
   disk(on, {})

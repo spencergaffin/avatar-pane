@@ -39,7 +39,24 @@ let configured = defaultSkin
 let speed = 350
 let doneTimer: { cancel: () => void } | undefined
 
+/**
+ * A preview (`/avatar show <state>`) holds the pane on one state until it is let go; what
+ * Claude is really doing goes on being followed meanwhile, so letting go shows that.
+ * Module-level, so a reload of the mod lets go too.
+ */
+let held: Mode | null = null
+let live: Mood = { mode: 'idle', tool: null }
+
 async function setMood($: EngineInterface, mode: Mode, tool: string | null = null) {
+  live = { mode, tool }
+  if (held) return
+  await showMood($, mode, tool)
+}
+
+/** The words `/avatar show` takes for each state: its own name, or what the pane calls it. */
+const SHOW_NAMES: Record<string, Mode> = { idle: 'idle', thinking: 'thinking', talking: 'talking', writing: 'talking', tool: 'tool', running: 'tool', bash: 'tool', done: 'done' }
+
+async function showMood($: EngineInterface, mode: Mode, tool: string | null = null) {
   doneTimer?.cancel()
   doneTimer = undefined
   const now: Mood = await read($, mood)
@@ -754,7 +771,7 @@ export const register: Register = (on, options) => {
   on('session.start', async ($, e, next) => {
     await $.command.register({
       name: 'avatar',
-      description: 'Open the avatar pane; /avatar <skin> switches its look; /avatar tune opens the tuner',
+      description: 'Open the avatar pane; /avatar <skin> switches its look; /avatar show <state> holds one state to watch it; /avatar tune opens the tuner',
     })
     const saved = await $.store.get(STORE_SKIN)
     if (typeof saved === 'string') await update($, skinName, () => saved)
@@ -774,6 +791,21 @@ export const register: Register = (on, options) => {
       return { text: 'Avatar tuner opened in the pane.' }
     }
     await update($, view, () => 'avatar')
+    if (want === 'show' || want.startsWith('show ')) {
+      const what = want.slice(4).trim()
+      if (!what || what === 'off' || what === 'live') {
+        const was = held
+        held = null
+        await showMood($, live.mode, live.tool)
+        return { text: was ? 'The avatar follows Claude again.' : 'The avatar is following Claude (nothing was held).' }
+      }
+      const mode = SHOW_NAMES[what]
+      if (!mode) return { text: `No state called "${what}". Try one of: idle, thinking, writing, running, done; /avatar show off lets go.` }
+      held = mode
+      await showMood($, mode, null)
+      const label = all[await currentSkin($)]?.modes[mode]?.label ?? mode
+      return { text: `Holding the avatar on "${label}" until /avatar show off (or another /avatar show <state>).` }
+    }
     if (!want) {
       return { text: `Avatar pane opened. Skins: ${Object.keys(all).join(', ')} (now: ${await currentSkin($)}). /avatar tune to tune one.` }
     }
@@ -821,8 +853,8 @@ export const register: Register = (on, options) => {
     try {
       return await next(e)
     } finally {
-      const now = await read($, mood)
-      if (now.mode === 'tool' && now.tool === e.tool) await setMood($, 'thinking')
+      // what Claude is doing, not what the pane shows (a preview may be holding it)
+      if (live.mode === 'tool' && live.tool === e.tool) await setMood($, 'thinking')
     }
   }).catch(($, e, next) => next(e)) // never get in the way of a tool call
 
