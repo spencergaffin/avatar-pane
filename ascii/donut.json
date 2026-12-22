@@ -60,8 +60,8 @@
       "label": "Thinking"
     },
     "talking": {
-      "motion": "swing",
-      "loop": 3,
+      "motion": "murmuration",
+      "loop": 24,
       "fps": 30,
       "color": "#9eecc8",
       "label": "Writing"

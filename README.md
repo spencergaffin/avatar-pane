@@ -43,7 +43,7 @@ A preview of the selected state shows under the controls. **Apply** re-bakes the
 
 ## The avatars
 
-- **donut** and **monkey** are baked from 3D models (below).
+- **donut** and **monkey** are baked from 3D models (below). While Claude writes, the donut is a murmuration, the same one as the black hole's.
 - **black-hole** is the donut turned into a black hole: a flat ring of dust, lit like the donut and seen along the paths light takes around one. Idle turns and sways while specks are swept up into it, under a thin ring of light: a line of dots that stand still. A running tool brings it level to stare while the dust grinds slowly round. Now and then the dust surges and the ring glares with it, never twice alike and with a calm in between, and specks drift in, each at its own pace. Writing is a murmuration.
   - **Thinking** is a storm. It turns slowly, and every few rounds it pulls in a lot of dust, faster and faster, and blows it out of both poles as thin, winding strands of smoke. How many rounds go by in between varies.
   - **Done** looks straight down into a slow swirl, which opens out of the hole and is seen once. Its rim folds over onto it, sweeping round, and slides down into the hole until all of it has gone in. Idle then comes back out of that point as a longer murmuration, of four seconds, in one of five ways (spiral, fountain, burst, stream, bloom), the next each time.
@@ -109,7 +109,7 @@ Charlight is cloned and installed once into `~/.cache/charlight` (or `$CHARLIGHT
 | `fps` | frames per second (default 30); also settable per mode |
 | `sizes` | `[columns, rows]` to bake; rows = columns / 2 keeps it square |
 | `draw` | the columns to draw it at on the desktop app (one of `sizes`) |
-| per mode: `motion` | `float`, `drift` (float's turn, nod and bob rocked back and forth: half the frames, so a higher fps fits), `swing`, `spin`, `flip` (end over end), `twist` (a twist travels up through the ring, always turning the same way: the ring folds into a figure 8 with its crossing where the twist is, and opens back into a ring as the twist leaves the top; the tube stays round), `dance` (see above; it paces itself, so `loop` and `turns` do nothing), `tumble`, `bounce`, `pulse` or `still` |
+| per mode: `motion` | `float`, `drift` (float's turn, nod and bob rocked back and forth: half the frames, so a higher fps fits), `swing`, `spin`, `flip` (end over end), `twist` (a twist travels up through the ring, always turning the same way: the ring folds into a figure 8 with its crossing where the twist is, and opens back into a ring as the twist leaves the top; the tube stays round), `dance` (see above; it paces itself, so `loop` and `turns` do nothing), `tumble`, `bounce`, `pulse`, `still`, or `murmuration` (no pose of the model but a flock, as Flock and the black hole write; `loop` is 24 unless set, always 30 fps, and it can take a `seed`) |
 | `loop` | seconds per loop (frames = loop x fps) |
 | `turns`, `yaw`, `pitch`, `zoom` | motion and camera |
 | `light`, `lightY`, `contrast` | lighting, as in Charlight |

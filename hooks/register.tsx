@@ -36,7 +36,7 @@ const GLOW = 0.25 // glow strength, as Charlight's own default
 // 560 x 462 at the default width, the monkey's own shape.
 const BOX = 0.825
 const SHAPES = ['donut', 'sphere', 'cube', 'knot', 'gem', 'heart', 'star', 'helix', 'mug', 'rocket', 'robot']
-const MOTIONS = ['float', 'drift', 'swing', 'spin', 'flip', 'twist', 'dance', 'tumble', 'bounce', 'pulse', 'still']
+const MOTIONS = ['float', 'drift', 'swing', 'spin', 'flip', 'twist', 'dance', 'tumble', 'bounce', 'pulse', 'still', 'murmuration']
 const RAMPS = ['donut', 'fine', 'blocks', 'digits', 'binary', 'custom']
 
 // Module-level: reset on reload, which is fine (state lives in atoms).
@@ -1137,7 +1137,7 @@ export const register: Register = (on, options) => {
 
             <Text weight="semibold">This state ({tMode})</Text>
             {select('motion', 'Motion', MOTIONS, pick('motion', 'spin'), v => edit(x => setForMode(x, tMode, 'motion', v)))}
-            {select('loop', 'Loop (s)', [1, 1.5, 2, 2.5, 3, 3.5, 4, 5, 6, 8, 10], pick('loop', 4), v => edit(x => setForMode(x, tMode, 'loop', num(v))))}
+            {select('loop', 'Loop (s)', [1, 1.5, 2, 2.5, 3, 3.5, 4, 5, 6, 8, 10, 24], pick('loop', 4), v => edit(x => setForMode(x, tMode, 'loop', num(v))))}
             {select('fps', 'Frames/sec', [12, 15, 20, 24, 30, 36, 40, 48, 60], pick('fps', s?.fps ?? 30), v => edit(x => setForMode(x, tMode, 'fps', num(v))))}
             {select('turns', 'Turns/loop', [1, 2, 3], pick('turns', 1), v => edit(x => setForMode(x, tMode, 'turns', num(v))))}
             {row('Label', <Input key="label" value={pick('label', tMode)} submitLabel="Set" onSubmit={v => edit(x => setForMode(x, tMode, 'label', v))} />)}

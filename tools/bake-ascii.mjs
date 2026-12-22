@@ -19,6 +19,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync
 import { createRequire } from 'node:module'
 import { homedir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
+import { murmuration } from './bake-flock.mjs'
 
 const MODES = ['idle', 'thinking', 'talking', 'tool', 'done']
 const root = resolve(dirname(new URL(import.meta.url).pathname), '..')
@@ -36,6 +37,14 @@ if (!/^[a-z][a-z0-9-]*$/.test(name)) throw new Error(`skin name "${name}": use l
 const fps = config.fps ?? 30
 const sizes = config.sizes ?? [[36, 18], [48, 24], [60, 30], [72, 36], [88, 44], [104, 52], [120, 60]]
 const modelPath = config.model ? resolve(dirname(configPath), config.model) : null
+// a state with this motion is no pose of the model: the flock's own murmuration, as the black hole writes in (24 s of it)
+const flies = s => s.motion === 'murmuration'
+const GRID = [72, 30], SMALL = [48, 20], RAMP = '.,-~:;=!*#$@'
+const flight = (s, [cols, rows], seconds, birds) => {
+  const m = murmuration({ seed: s.seed ?? 34, pace: s.pace ?? 1.1, open: s.open ?? 0.9, seconds, birds, fps: 30, cols, rows })
+  // the first frame to the full size of the grid, so that it is placed by that
+  return Array.from({ length: m.N }, (_, f) => (f ? m.frame(f) : m.frame(0).split('\n').map((l, r) => (r === rows - 1 ? l.padEnd(cols) : l)).join('\n')))
+}
 if (!modelPath && !config.shape) throw new Error('set "model" (a file next to the JSON) or "shape" (a Charlight shape)')
 
 // ---- Charlight, served locally ----
@@ -61,11 +70,12 @@ try {
   const page = await browser.newPage()
   page.on('console', m => { if (m.type() === 'error') console.error('[charlight]', m.text()) })
   await page.goto(`http://localhost:${PORT}/embed.html`).catch(() => page.goto(`http://localhost:${PORT}/`))
-  const jobs = MODES.map(mode => {
+  const all = MODES.map(mode => {
     const s = { ...(config.defaults ?? {}), ...(config.modes?.[mode] ?? {}) }
     const rate = s.fps ?? fps
     return { mode, s, rate, count: Math.max(1, Math.round((s.loop ?? 4) * rate)) }
   })
+  const jobs = all.filter(({ s }) => !flies(s))
   result = await page.evaluate(
     async ({ jobs, sizes, model, shape, symmetric }) => {
       const { AsciiRenderer } = await import('/src/three/ascii.ts')
@@ -363,7 +373,20 @@ try {
     }
   }
   const modes = {}
-  for (const { mode, s, rate } of jobs) {
+  for (const { mode, s, rate } of all) {
+    if (flies(s)) {
+      // whole where a loop may take several drawings (`draw`), short and small where it must fit in one
+      const small = flight(s, SMALL, 4, 1500)
+      writeFileSync(join(dir, `${mode}-${SMALL[0]}.txt`), small.join('\f'))
+      if (config.draw && config.draw !== SMALL[0]) writeFileSync(join(dir, `${mode}-${config.draw}.txt`), flight(s, GRID, s.loop ?? 24, 3400).join('\f'))
+      modes[mode] = {
+        color: s.color ?? '#e8ecf2', ramp: RAMP, ink: s.ink ?? '#e8ecf2', ink2: s.ink2 ?? '#3a414d',
+        label: s.label ?? mode[0].toUpperCase() + mode.slice(1), msPerFrame: 1000 / 30, anywhere: true, frames: [small[0]],
+        stream: { dir: `ascii/${name}`, sizes: [[SMALL[0], SMALL[0]]], count: small.length },
+      }
+      console.log(`${name}/${mode}: murmuration, ${s.loop ?? 24} s at 30 fps`)
+      continue
+    }
     const count = result.out[mode][sizes[0][0]].length
     for (const [cols] of sizes) writeFileSync(join(dir, `${mode}-${cols}.txt`), cropped[mode][cols].join('\f'))
     modes[mode] = {
