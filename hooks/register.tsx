@@ -2,11 +2,11 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, RenderChildren } from 'claude-code'
 
 import type { Layer, Mode, Mood, Plain, PlainLayer, Stage, Tune } from '../types'
-import { FRAME, bestSvg, carryOver, flightDrawings, loopDrawings, placeLoop, startedAt } from './svg'
+import { FRAME, bestSvg, carryOver, flightDrawings, shiftDrawings, loopDrawings, placeLoop, startedAt } from './svg'
 import type { Drawing, Placed, Play, SvgLook } from './svg'
 import { dance, storm } from './dance'
 import type { Dance } from './dance'
-import { LIFTS, murmuration, shadeOf } from './murmur'
+import { LIFTS, murmuration, shadeOf, shift } from './murmur'
 import type { End, Flight } from './murmur'
 import { defaultSkin, skins as drawnSkins } from './skins'
 import type { Skin, SkinMode } from './skins'
@@ -262,6 +262,8 @@ function endAt(c: Change, at: number): End {
 function frameOf({ film, play }: { film: Film; play: Play }, ms: number): Placed {
   const n = play.loop.length
   const k = Math.max(play.intro.length ? 0 : -n, Math.floor(ms / film.ms + 1e-6))
+  // (a storm comes out of its calm, not out of the end of a burst)
+  if (k < 0 && film.storm) return film.place(film.frames[film.order[((k % film.storm.calm) + film.storm.calm) % film.storm.calm]!]!)
   const i = k >= 0 && k < play.intro.length ? play.intro[k]! : play.loop[(k - play.intro.length + n) % n]!
   return film.place(film.frames[i]!)
 }
@@ -343,18 +345,24 @@ async function fly($: EngineInterface, want: { skin: string; mode: Mode }) {
   const when = { at }
   const to = await restOf($, want.skin, want.mode, when, 0, was.to.mode)
   if (!to) throw new Error('nothing to fly to')
-  const steps = murmuration(endAt(was, at), ms => frameOf(to, ms), flown++, FRAME, over === null ? 0 : born++)
-  let step = steps.next()
-  while (!step.done) {
-    await $.clock.sleep(0) // let the session's other work run between steps
-    if (wanted !== want) return
-    step = steps.next()
+  const [from, into]: [End, End] = [endAt(was, at), ms => frameOf(to, ms)]
+  const worked = async <T,>(steps: Generator<void, T, void>): Promise<T | undefined> => {
+    for (;;) {
+      const step = steps.next()
+      if (step.done) return step.value
+      await $.clock.sleep(0) // let the session's other work run between steps
+      if (wanted !== want) return undefined
+    }
   }
-  const f = step.value
+  // between two states that look much the same, and with nothing in the air, it only shifts
+  const level = !was.flight || was.flight.shifts || at >= was.when.at + was.flight.lands
+  const near = level && want.skin === was.to.skin && was.to.film.near.includes(want.mode)
+  const f = (near ? await worked(shift(from, into)) : null) ?? (wanted === want ? await worked(murmuration(from, into, flown++, FRAME, over === null ? 0 : born++)) : undefined)
+  if (!f) return
   to.begin = f.lands
   const stays = loopDrawings(to.film.frames, to.play, to.film.ms, to.look, { begin: f.lands, on: 60 })
   await $.clock.sleep(0)
-  const flying = flightDrawings(f.frames, f.ms, to.look, (was.to.film.bloom + to.film.bloom) / 2, f.length)
+  const flying = f.shifts ? shiftDrawings(f.frames, f.ms, to.look, f.length) : flightDrawings(f.frames, f.ms, to.look, (was.to.film.bloom + to.film.bloom) / 2, f.length)
   if (!stays.length || !flying.length) throw new Error('too large to draw')
   const ready = await $.clock.now()
   work = Math.round(Math.max(work * 0.8, (ready - started) * 1.2 + 20))
@@ -672,7 +680,7 @@ function svgFor($: EngineInterface, name: string, skin: Skin, mode: Mode): Promi
 }
 
 /** A loop as the desktop app plays it: each frame once, and the order they are shown in. */
-type Film = { frames: string[]; order: number[]; ms: number; dance: Dance | null; storm?: SkinMode['storm']; /** The frame, in the order they come, by which all has gone. */ gone?: number; place: (frame: string) => Placed; /** How wide its glow is, in pixels. */ bloom: number }
+type Film = { frames: string[]; near: Mode[]; order: number[]; ms: number; dance: Dance | null; storm?: SkinMode['storm']; /** The frame, in the order they come, by which all has gone. */ gone?: number; place: (frame: string) => Placed; /** How wide its glow is, in pixels. */ bloom: number }
 
 const reels = new Map<string, Promise<Film | null>>()
 
@@ -699,7 +707,7 @@ function filmOf($: EngineInterface, name: string, skin: Skin, mode: Mode): Promi
       const { ox, oy } = lay('')
       const hole = gone && { x: ox + gone.at[0] * (FRAME.width - 2 * ox), y: oy + gone.at[1] * (FRAME.height - 2 * oy) }
       const place = (frame: string): Placed => (hole && frame === nothing ? { ...lay(frame), hole } : lay(frame))
-      return { frames, storm: long ? look.storm : undefined, gone: gone?.frame, order: best.frames.map(f => at.get(f)!), ms: look.msPerFrame ?? speed, dance: look.dance ?? null, place, bloom: (FRAME.width - 2 * (place('').ox - 6 * place('').s)) / 40 }
+      return { frames, near: look.near ?? [], storm: long ? look.storm : undefined, gone: gone?.frame, order: best.frames.map(f => at.get(f)!), ms: look.msPerFrame ?? speed, dance: look.dance ?? null, place, bloom: (FRAME.width - 2 * (place('').ox - 6 * place('').s)) / 40 }
     })()
     reels.set(key, film)
   }

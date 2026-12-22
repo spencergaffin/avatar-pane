@@ -27,7 +27,7 @@ const bump = (x, w) => Math.exp(-((x / w) ** 2))
  *   picture's width (span) and middle (cx, cy); the ring's radius R, half its breadth a and thickness b, and how much farther out its flat edge reaches at the sides (wing)
  * turn: how far round things have gone; dust: its streaks, and how many turns the inner and outer ones make
  *   (inner, outer); besides those it has big soft clouds, `clouds` of them, as thick as `puff`
- * specks: how many go round it, and in; stars: how many stand still far behind (these cost next to nothing: they are drawn once)
+ * specks: how many go round it, and in; stars: how many stand still far behind (these cost next to nothing: they are drawn once); sky: which ones (idle and the storm have the same)
  * flow: how many times a loop the specks in front are swept in; faint: no speck is brighter than this
  * look: the ring's light. beam: how much brighter the near-coming side is; mark: how deep the streaks
  *   are; ring: the thin ring of light, wide: how wide (in idle and done it is `dotted`, see `dots`, and this is only its flare); least: what is fainter is left out; wave: an extra glow at each place across the dust (-1 inner rim, 1 outer)
@@ -44,7 +44,7 @@ const STATES = {
   },
   // the storm: it turns slowly (its calm), and now and then a burst comes out of that (see `burst`)
   thinking: {
-    label: 'Thinking', seconds: 4, storm: true, view: STORM(0), dotted: true, specks: 10, stars: 66, flow: 1,
+    label: 'Thinking', seconds: 4, storm: true, view: STORM(0), dotted: true, specks: 10, stars: 66, sky: 4, flow: 1,
     dust: { seed: 9, n: 130, long: 1.1, inner: 2, outer: 1, arms: 0.7, puff: 11 },
     look: () => ({ beam: 1.9, mark: 0.93, gain: 1.4, amb: 0.1, deep: 1.5, light: [0.55, 0.75, 0.35] }),
   },
@@ -58,7 +58,7 @@ const STATES = {
   },
   // the vortex, which then swallows itself (see `swallow`)
   done: {
-    label: 'Done', seconds: 8.5, vortex: true, swallow: true, seed: 9, specks: 44,
+    label: 'Done', seconds: 8.8, vortex: true, swallow: true, seed: 9, specks: 44,
     view: u => ({ long: 226 + 4 * Math.sin(TAU * u), broad: 186 - 4 * Math.sin(TAU * u), lean: 20 + 4 * Math.sin(TAU * u + 1) }),
     look: () => ({ gain: 1.12 }),
   },
@@ -183,12 +183,12 @@ const layer = (cols, rows) => {
 const stars = (n, seed) => { const R = rng(seed + 300), at = Array.from({ length: n }, (_, i) => [(i * 0.7549 + R() * 0.06) % 1, (i * 0.5698 + R() * 0.06) % 1, R() < 0.25 ? 2.1 : 1.1]); return (put, cols, rows) => { for (const [x, y, w] of at) put(Math.floor(x * cols) + 0.5, Math.floor(y * rows) + 0.5, w) } }
 
 /** Specks round the dust, in pairs across from each other, so that any number of half turns brings them round; and specks in front, swept up into it. */
-function specks(n, seed, far = Math.round(n * 0.75)) {
+function specks(n, seed, far = Math.round(n * 0.75), sky = seed) {
   const R = rng(seed + 100), gauss = () => (R() + R() + R() - 1.5) / 1.5
   const near = Array.from({ length: n }, () => { const q = 7.5 + 4 * R() ** 1.3; return { q, a: R() * TAU, h: q * gauss() * 0.42, w: 1.5 + 2 * R() * Math.max(0.25, 1 - (q - 7.5) / 5) } })
   // each comes in from far out and below, winding inward and up, and is gone into the dust; then again
   const swept = Array.from({ length: Math.round(n * 2.2) }, (_, i) => ({ t: (i * 0.618) % 1, a: R() < 0.85 ? -0.6 + 3.2 * R() : R() * TAU, h: -5.2 * R() ** 0.8, from: 11.5 + 3.5 * R(), w: 1.7 + 1.7 * R() }))
-  const behind = stars(far, seed)
+  const behind = stars(far, sky)
   return (put, turned, { tilt, roll, span, cx, cy }, cols, rows, flow) => {
     if (!n) return
     const ct = Math.cos(rad(tilt)), st = Math.sin(rad(tilt)), cr = Math.cos(rad(roll)), sr = Math.sin(rad(roll)), k = span / cols
@@ -203,22 +203,21 @@ function specks(n, seed, far = Math.round(n * 0.75)) {
 const HOLE = (() => { const { span, cx, cy } = CALM(0); return [0.5 + cx / span, 0.5 - cy / (span / COLS) / 2 / ROWS] })()
 
 /**
- * How the vortex swallows itself, over a loop of `seconds`: it turns as ever, then faster and faster; from
- * a certain moment on no more dust comes in at the rim, and the last of it winds into the hole as that
- * closes behind it. Then there is nothing; and, for whoever goes on watching, it fills again from the rim.
- * way: how many trips from rim to hole have gone by; has: whether the dust that sets out at `t` is there.
+ * How the vortex swallows itself, over a loop of `seconds`. It turns slowly, a little faster toward the end.
+ * From FOLDS on its rim folds over inward, all round, and lies on the ring as a second layer that slides
+ * over it and down into the hole, until all of it has rolled in there and the hole has closed behind it.
+ * Then there is nothing; and, for whoever goes on watching, it opens out of there again.
+ * way: how many trips from rim to hole have gone by; fold: how far it has folded in, 0 to 1.
  */
-const GONE = 0.74, BACK = 0.825 // shares of the loop: when all of it is in, and when it begins to fill again
+const FOLDS = 0.18, GONE = 0.76, BACK = 0.83 // shares of the loop: when it begins to fold, when all of it is in, and when it comes out again
+const TRIP = 6.5 // seconds from the rim to the hole, at its slowest
 function swallow(seconds) {
-  const n = 3000, pace = u => 1 + 3.4 * soft(u, 0.14, GONE - 0.06) ** 1.7 * (1 - soft(u, GONE, BACK)) + 1.1 * soft(u, BACK - 0.04, BACK + 0.03) * (1 - soft(u, 0.86, 1)), sum = [0]
+  const n = 3000, pace = u => 1 + 1.1 * soft(u, FOLDS, GONE) * (1 - soft(u, GONE, 1)), sum = [0]
   for (let i = 0; i < n; i++) sum.push(sum[i] + pace((i + 0.5) / n) / n)
-  let total = Math.round((sum[n] * seconds) / 3.4)
-  while ((1 - sum[Math.round(BACK * n)] / sum[n]) * total < 1) total++ // time to fill again
-  const way = u => { const x = u * n, i = Math.min(n - 1, Math.floor(x)); return ((sum[i] + (sum[i + 1] - sum[i]) * (x - i)) / sum[n]) * total }
-  const last = way(GONE) - 1, first = way(BACK) // the last dust to set out, and the first to do so again
+  const total = Math.max(1, Math.round((sum[n] * seconds) / TRIP))
   return u => {
-    const w = way(u), close = Math.max(0, Math.min(1, (u - GONE + 0.17) / 0.17)) ** 2.6 // ever faster, to the last
-    return { way: w, size: u < BACK ? 1 - close : 1, lean: 0, light: 1 + 0.35 * soft(u, 0.2, GONE - 0.1) * (u < BACK ? 1 : 0), has: t => { const set = Math.floor(t + w) - t; return u >= GONE && u < BACK ? false : set <= last || set >= first } }
+    const x = u * n, i = Math.min(n - 1, Math.floor(x)), t = Math.max(0, Math.min(1, (u - FOLDS) / (GONE - FOLDS)))
+    return { way: ((sum[i] + (sum[i + 1] - sum[i]) * (x - i)) / sum[n]) * total, fold: u < BACK ? t ** 2.1 * (1 + 0.6 * t * (1 - t)) : 0, size: u < BACK ? 1 : soft(u, BACK, 0.985), none: u >= GONE && u <= BACK }
   }
 }
 
@@ -233,35 +232,47 @@ function vortex(state, cols, rows, seconds, still = null) {
   const loose = Array.from({ length: state.specks }, (_, i) => ({ t: (i * 0.618) % 1, a: R() * TAU, from: 1.25 + 0.55 * R(), w: 1.6 + 1.7 * R() })), behind = stars(45, STATES.idle.dust.seed) // the same ones as idle's
   const end = state.swallow ? swallow(seconds) : null
   return (still === null ? Array.from({ length: N }, (_, f) => f) : [still]).map(f => {
-    const u = f / N, gone = end?.(u), way = gone ? gone.way : trips * state.turn(u), size = gone?.size ?? 1, view = state.view(u), long = Math.max(1, view.long * size), broad = Math.max(1, view.broad * size), lean = view.lean + (gone?.lean ?? 0), gain = state.look(u).gain * (gone?.light ?? 1), cl = Math.cos(rad(lean)), sl = Math.sin(rad(lean))
+    const u = f / N, gone = end?.(u), way = gone ? gone.way : trips * state.turn(u), size = gone?.size ?? 1, fold = gone?.fold ?? 0, view = state.view(u), long = Math.max(1, view.long * size), broad = Math.max(1, view.broad * size), lean = view.lean, gain = state.look(u).gain, cl = Math.cos(rad(lean)), sl = Math.sin(rad(lean))
     // where its middle is: as it closes, it goes to where idle's hole is
-    const midX = (HOLE[0] - 0.5) * 560 * (1 - size), midY = (HOLE[1] - 0.5) * 462 * (1 - size)
-    const M = new Float32Array(MR * NP), whole = new Float32Array(MR), share = new Float32Array(MR)
+    const off = Math.max(1 - size, fold ** 2), midX = (HOLE[0] - 0.5) * 560 * off, midY = (HOLE[1] - 0.5) * 462 * off
+    // as it folds: how much of the ring, from the rim in, is over by now at an angle (here sooner, there later, like petals), and how wide the hole still is
+    const petals = 0.46 * Math.min(1, fold * 4) * (1 - fold) ** 1.2, folded = a => Math.max(0, Math.min(1, fold + petals * (0.75 * Math.cos(a - 5 * way) + 0.3 * Math.cos(2 * a - 7 * way + 1)))), IN1 = IN * (1 - fold ** 2.2), RIM = 1
+    const M = new Float32Array(MR * NP), whole = new Float32Array(MR)
     for (const s of all) {
-      const there = !gone || gone.has(s.t), t = (s.t + way) % 1, r = (s.out ** P - t * (s.out ** P - IN ** P)) ** (1 / P), at = s.a + Math.log(s.out / r) / WIND, fade = Math.min(1, t * 5)
+      const t = (s.t + way) % 1, r = (s.out ** P - t * (s.out ** P - IN ** P)) ** (1 / P), at = s.a + Math.log(s.out / r) / WIND, fade = Math.min(1, t * 5)
       for (let d = 0; d < s.l; d += TAU / NP) {
         const rr = r * Math.exp(d * WIND), w = s.w * fade * Math.sin((Math.PI * (d / s.l + 0.04)) / 1.04) ** 0.7, y = ((rr - IN) / (OUT + 0.1 - IN)) * MR, h = (s.h / (OUT + 0.1 - IN)) * MR
         if (rr > OUT + 0.08) break
         const i = (((Math.round(((at - d) / TAU) * NP)) % NP) + NP) % NP
-        for (let j = Math.max(0, Math.ceil(y - 2 * h - 0.5)); j < MR && j < y + 2 * h; j++) { const m = w * bump(j + 0.5 - y, h); whole[j] += m; if (there) M[j * NP + i] += m }
+        for (let j = Math.max(0, Math.ceil(y - 2 * h - 0.5)); j < MR && j < y + 2 * h; j++) { const m = w * bump(j + 0.5 - y, h); whole[j] += m; M[j * NP + i] += m }
       }
     }
     // as thick everywhere, on the whole, from the rim to the hole
-    for (let j = 0; j < MR; j++) { const m = whole[j] / NP || 1; let there = 0; for (let i = 0; i < NP; i++) there += M[j * NP + i] /= m; share[j] = Math.min(1, there / NP) }
+    for (let j = 0; j < MR; j++) { const m = whole[j] / NP || 1; for (let i = 0; i < NP; i++) M[j * NP + i] /= m }
     const g = new Float32Array(cols * rows), sky = layer(cols, rows), clear = new Uint8Array(cols * rows)
     for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) for (let q = 0; q < n; q++) {
       const x = ((c + ((q % sub) + 0.5) / sub) / cols) * 560 - 280 - midX, y = ((r + (Math.floor(q / sub) + 0.5) / sub) / rows) * 462 - 231 - midY, X = (x * cl + y * sl) / long, Y = (y * cl - x * sl) / broad, d = Math.hypot(X, Y)
-      if ((d > 1.06 || (gone && u >= BACK && d > OUT * 0.5 && share.every(x => x < 0.02))) && q === 4) clear[r * cols + c] = 1
-      if (d < IN || d > OUT + 0.08) continue
-      const a = Math.atan2(Y, X), w = (a / TAU + 1) * NP, i = Math.floor(w), fw = w - i, z = Math.max(0, Math.min(MR - 1.001, ((d - IN) / (OUT + 0.1 - IN)) * MR - 0.5)), j = Math.floor(z), fz = z - j
-      const m = (M[j * NP + (i % NP)] * (1 - fw) + M[j * NP + ((i + 1) % NP)] * fw) * (1 - fz) + (M[(j + 1) * NP + (i % NP)] * (1 - fw) + M[(j + 1) * NP + ((i + 1) % NP)] * fw) * fz
+      const a = Math.atan2(Y, X), over = fold ? folded(a) : 0, edge = fold ? IN1 + (1 - over) * (RIM - IN) : OUT + 0.08
+      if (q === 4 && (gone?.none || d > (fold ? Math.min(1.06, edge + 0.04) : 1.06))) clear[r * cols + c] = 1
+      if (gone?.none || d < IN1 || d > (over ? edge : OUT + 0.08)) continue
+      // the dust at a place of the ring as it lies flat, from the hole to the rim; as it folds, its arms wind up tighter
+      const dustAt = p => { const w = ((((a + 2.6 * fold * (OUT - p)) / TAU) % 1) + 1) * NP, i = Math.floor(w), fw = w - i, z = Math.max(0, Math.min(MR - 1.001, ((p - IN) / (OUT + 0.1 - IN)) * MR - 0.5)), j = Math.floor(z), fz = z - j; return (M[j * NP + (i % NP)] * (1 - fw) + M[j * NP + ((i + 1) % NP)] * fw) * (1 - fz) + (M[(j + 1) * NP + (i % NP)] * (1 - fw) + M[(j + 1) * NP + ((i + 1) % NP)] * fw) * fz }
       // brightest from the upper right round to the lower right, bright again at the upper left, dim at the lower left
       const near = (from, wide) => bump(Math.atan2(Math.sin(a - from), Math.cos(a - from)), wide), lit = 0.3 + 0.75 * near(-0.95, 0.85) + 0.7 * near(0.55, 0.8) + 0.4 * near(-2.75, 0.75)
-      const rim = soft(d, IN, IN + 0.05) * (1 - soft(d, 0.8 + 0.12 * Math.min(1.5, m), 0.94 + 0.12 * Math.min(1.5, m)))
-      g[r * cols + c] += (lit * rim * (0.16 * share[j] + 0.84 * Math.min(2.6, m))) / n
+      const thick = m => 0.16 + 0.84 * Math.min(2.6, m), out = (p, m) => 1 - soft(p, 0.8 + 0.12 * Math.min(1.5, m), 0.94 + 0.12 * Math.min(1.5, m))
+      const m = dustAt(IN + d - IN1)
+      let v = thick(m) * (over ? 1 : out(d, m))
+      if (over) {
+        // the layer on top: what was out past the fold. Round at the fold like a donut's edge, and its own edge throws a shadow on what is under it
+        const back = edge - d, p = RIM - over * (RIM - IN) + back, m2 = dustAt(Math.min(p, OUT)), top = p > OUT + 0.08 ? 0 : out(p, m2), round = Math.min(1, over * 5)
+        const roll = 1 + round * (0.7 * bump(back - 0.08, 0.06) - 0.55 * bump(back, 0.03) - 0.3 * soft(back, 0.12, 0.35))
+        v = v * (1 - round * (0.3 + 0.65 * bump(Math.max(0, p - 0.94), 0.13))) * (1 - top) + (0.35 + 0.95 * thick(m2)) * top * roll
+      }
+      g[r * cols + c] += (lit * soft(d, IN1, IN1 + 0.05) * v) / n
     }
     const place = (d, a, w) => { const X = d * Math.cos(a) * long, Y = d * Math.sin(a) * broad; sky.put(((X * cl - Y * sl + 280 + midX) / 560) * cols, ((X * sl + Y * cl + 231 + midY) / 462) * rows, w) }
-    for (const s of loose) { if (gone && !gone.has(s.t)) continue; const t = (s.t + way) % 1, d = s.from + (0.96 - s.from) * t ** 1.3; place(d, s.a + 1.6 * t ** 1.4, s.w * Math.min(1, t * 6) * (0.75 + 0.6 * t)) }
+    const pulled = (1 - soft(fold, 0.35, 0.9)) * (gone?.none ? 0 : size)
+    for (const s of loose) { const t = (s.t + way) % 1, d = s.from + (0.96 - s.from) * t ** 1.3; place(d * (1 - 0.6 * fold), s.a + 1.6 * t ** 1.4, pulled * s.w * Math.min(1, t * 6) * (0.75 + 0.6 * t)) }
     behind(sky.put, cols, rows)
     return Array.from({ length: rows }, (_, r) => {
       let l = ''
@@ -273,7 +284,7 @@ function vortex(state, cols, rows, seconds, still = null) {
 
 // ---- the storm's burst: it speeds up, a lot of dust streams in, and is shot out at both poles ----
 
-const CALM_S = 4, BURST = 6.4, PEAK = 3.1 // seconds: one round of the calm storm, a burst, and how far into it the jets come
+const CALM_S = 4, BURST = 6.8, PEAK = 3.1 // seconds: one round of the calm storm, a burst, and how far into it the jets come
 const ROUNDS = 3 // how many of the calm storm's rounds the dust goes in a burst
 /** How much faster than calm things go, 0 to 1, `t` seconds into a burst: slowly up to the jets, then off again. */
 const surgeAt = t => (t < PEAK ? soft(t, 0, PEAK) ** 1.6 : 1 - soft(t, PEAK, BURST - 0.4))
@@ -285,7 +296,7 @@ const roundsAt = (() => {
   return t => { const x = (t / BURST) * n, i = Math.min(n - 1, Math.floor(x)); return t / CALM_S + more * (sum[i] + (sum[i + 1] - sum[i]) * (x - i)) }
 })()
 const burst = {
-  label: 'Burst', dotted: true, specks: 10, stars: 66, dust: STATES.thinking.dust,
+  label: 'Burst', dotted: true, specks: 10, stars: 66, sky: 4, dust: STATES.thinking.dust,
   turn: u => roundsAt(u * BURST), view: u => STORM(surgeAt(u * BURST))(u),
   look: u => {
     const t = u * BURST, s = surgeAt(t), out = soft(t, PEAK - 1.1, PEAK + 0.2) * (1 - soft(t, PEAK + 1.1, BURST - 0.6)), front = 1.25 - 2.5 * soft(t, 0.5, PEAK)
@@ -297,34 +308,43 @@ const burst = {
   jets: u => u * BURST - PEAK,
 }
 
-/** The jets, one out of each pole along the dust's axis: puffs of dust, shot out one after another, winding and widening as they go. */
-const PUFFS = (() => {
+/**
+ * The jets, one out of each pole along the dust's axis: smoke. A few thin strands wind round one another,
+ * each of them torn here and there; they rise fast, slow down, curl, spread and thin out to nothing.
+ */
+const BLOWS = 1.8, LASTS = 1.9 // seconds: how long the smoke comes out, and how long a wisp of it lasts
+const WISPS = (() => {
   const R = rng(77), gauss = () => (R() + R() + R() - 1.5) / 1.5
-  return [1, -1].flatMap(side => Array.from({ length: 330 }, (_, i) => {
-    // most in gusts, each a billow that goes its own way a little; the rest loose dust between and around them
-    const gust = i % 7, loose = i % 4 === 0, own = rng(side * 50 + gust + 9), lean = (own() - 0.5) * 1.1, first = gust * 0.27 + own() * 0.1
-    return { side, at: loose ? 2.1 * R() : first + 0.13 * R() ** 2, v: 8.2 + 2.2 * own() + (loose ? 4 * R() : 1.3 * R()), off: loose ? 1.9 * gauss() : lean + 0.85 * gauss(), turn: own() * TAU + (loose ? R() * TAU : R() * 1.2), size: loose ? 0.4 : 0.55 + 0.75 * R(), w: loose ? 0.5 + 0.6 * R() : 0.45 + R() }
-  }))
+  return [1, -1].flatMap(side => {
+    const strands = Array.from({ length: 4 }, (_, i) => ({ turn: (i / 4) * TAU + R(), wind: 0.75 + 0.5 * R(), torn: R() * TAU, wide: 0.5 + 0.7 * R() }))
+    return Array.from({ length: 620 }, (_, i) => {
+      const s = strands[i % 4], at = BLOWS * (i + R()) / 620, stray = i % 9 === 0
+      const torn = Math.max(0, 0.62 + 0.5 * Math.sin(s.torn + 9 * at) + 0.35 * Math.sin(2.3 * s.torn + 21 * at)) // thick and thin along the strand
+      return { side, at, s, v: 7.4 + 0.8 * Math.sin(s.torn + 5 * at) + 0.5 * gauss(), off: (stray ? 1 : 0.16) * gauss(), size: 0.7 + 0.6 * R(), w: (stray ? 0.35 : torn) * (0.5 + 0.7 * R()) * Math.min(1, at / 0.15, (BLOWS - at) / 0.5) }
+    })
+  })
 })()
 function jets(t, { roll, span, cx, cy }, cols, rows) {
   const g = { 1: new Float32Array(cols * rows), '-1': new Float32Array(cols * rows) }, k = span / cols, cr = Math.cos(rad(roll)), sr = Math.sin(rad(roll))
-  if (t < 0 || t > 3.6) return null
-  for (const q of PUFFS) {
+  if (t < 0 || t > BLOWS + LASTS) return null
+  for (const q of WISPS) {
     const s = t - q.at
-    if (s < 0 || s > 1.7) continue
-    const far = 1 + q.v * s * (1 - 0.16 * s), wide = 0.13 + 0.115 * far + 0.02 * far * far
-    const u = wide * (0.75 * q.off + 0.55 * Math.sin(q.turn + 5 * s)), v = q.side * far
+    if (s < 0 || s > LASTS) continue
+    const far = 1 + q.v * s * (1 - 0.2 * s), wide = 0.1 + 0.075 * far + 0.011 * far * far
+    // winding round the axis, and more and more astray in eddies that rise with it
+    const curl = Math.sin(0.9 * far - 2.2 * t + q.s.torn) + 0.6 * Math.sin(1.7 * far - 3.1 * t + 2 * q.s.torn + q.side)
+    const u = wide * (q.s.wide * Math.sin(q.s.turn + q.s.wind * far - 1.6 * q.at) + q.off * (1 + s)) + 0.055 * far * curl * Math.min(1, s), v = q.side * far
     const x = (u * cr + v * sr + cx) / k + cols / 2 - 0.5, y = -(-u * sr + v * cr + cy) / k / 2 + rows / 2 - 0.5
-    const r = (0.2 + 0.06 * far) * q.size, sx = Math.max(0.55, r / k), sy = Math.max(0.42, r / k / 2), w = q.w * Math.min(1, s / 0.05) * (1 - soft(s, 0.75, 1.7)) * 0.42 / (0.7 + 0.05 * far)
+    const wisp = (0.09 + 0.12 * s) * q.size, sx = Math.max(0.5, wisp / k), sy = Math.max(0.5, (1.5 * wisp) / k / 2), w = (q.w * Math.min(1, s / 0.06) * (1 - soft(s, 0.5, LASTS)) * 0.17) / (sx * sy * 2)
     for (let j = Math.max(0, Math.ceil(y - 2.2 * sy)); j < rows && j <= y + 2.2 * sy; j++) for (let i = Math.max(0, Math.ceil(x - 2.2 * sx)); i < cols && i <= x + 2.2 * sx; i++) g[q.side][j * cols + i] += w * bump(i - x, sx) * bump(j - y, sy)
   }
   // thinner toward the pane's edge, so that none is cut off there
-  for (let j = 0; j < rows; j++) { const e = Math.min(1, (Math.min(j, rows - 1 - j) + 0.5) / 3); for (let i = 0; i < cols; i++) { g[1][j * cols + i] *= e; g[-1][j * cols + i] *= e } }
+  for (let j = 0; j < rows; j++) { const e = Math.min(1, (Math.min(j, rows - 1 - j) + 0.5) / 4); for (let i = 0; i < cols; i++) { g[1][j * cols + i] *= e; g[-1][j * cols + i] *= e } }
   return g
 }
 
 function hole(state, cols, rows, seconds, still = null, dotsOf = [state]) {
-  const N = Math.round(seconds * FPS), sub = 4, n = sub * sub, streaks = dust(state.dust), size = (cols * rows) / (COLS * ROWS), loose = specks(Math.round(state.specks * size), state.dust.seed, state.stars && Math.round(state.stars * size))
+  const N = Math.round(seconds * FPS), sub = 4, n = sub * sub, streaks = dust(state.dust), size = (cols * rows) / (COLS * ROWS), loose = specks(Math.round(state.specks * size), state.dust.seed, state.stars && Math.round(state.stars * size), state.sky)
   const ringed = state.dotted ? dots(dotsOf[0], cols, rows, sub) : new Map(), { faint = 3, flow = 2 } = state
   let fixed = null, was = ''
   return (still === null ? Array.from({ length: N }, (_, f) => f) : [still]).map(f => {
@@ -354,8 +374,8 @@ function hole(state, cols, rows, seconds, still = null, dotsOf = [state]) {
         let v = Math.max(lit < least ? 0 : lit, speck < 0.6 ? 0 : speck)
         if (jet) {
           // the upper one comes toward us in front of the dust behind the hole, the lower one from behind the dust in front of it
-          const G = jet[1][i] + jet[-1][i] * (1 - front[i]), over = Math.min(1, 1.8 * G)
-          v = v * (1 - over) + 12 * (1 - Math.exp(-1.15 * G)) * over
+          const G = jet[1][i] + jet[-1][i] * (1 - front[i]), smoke = 8.5 * (1 - Math.exp(-1.3 * G)), over = Math.min(0.8, 1.3 * G)
+          v = v > smoke ? v * (1 - over) + smoke * over : Math.max(v, smoke) // it is thin: what is bright behind it shines through
         }
         l += ringed.has(i) && v < 5 ? ringed.get(i) : RAMP[v < 0.6 ? 0 : Math.min(12, Math.round(v))]
       }
@@ -391,6 +411,7 @@ const modes = Object.fromEntries(Object.entries(LABELS).map(([name, label]) => [
   color: '#bdf7c8', label, ramp: RAMP.trim(), msPerFrame: 1000 / FPS, ...(STATES[name]?.storm ? { storm: { calm: CALM_S * FPS, burst: BURST * FPS } } : {}),
   ...(STATES[name]?.swallow ? { gone: { frame: Math.ceil(GONE * STATES[name].seconds * FPS), at: HOLE } } : {}),
   ...(STATES[name]?.storm || STATES[name]?.swallow ? {} : { anywhere: true }),
+  ...(name === 'idle' ? { near: ['thinking'] } : name === 'thinking' ? { near: ['idle'] } : {}), // one hole, seen from the same place
   frames: name === 'talking' ? [murmuration({ ...WRITING, fps: FPS, cols: 62, rows: 26 }).frame(60)] : made(STATES[name], 72, 30, 4, 0),
   stream: { dir: 'ascii/black-hole', sizes: [['48', 48]], count: 4 * FPS },
 }]))

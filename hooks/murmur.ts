@@ -849,6 +849,8 @@ export type Flight = {
   lands: number
   /** What is seen at a moment from the takeoff on, the loop it comes to included. */
   at: End
+  /** It is a shift: nothing is in the air. */
+  shifts?: boolean
 }
 
 const COUNT = 79 // 2.6 s
@@ -871,6 +873,69 @@ export function* murmuration(from: End, to: End, id: number, box: Box, births = 
   const length = (T + MORE - 1) * MS
   return { frames, ms: MS, length, lands, at: ms => (ms < length ? frames[Math.max(0, Math.floor(ms / MS + 1e-6))]! : to(ms - lands)) }
 }
+
+/** Whether two frames lie on the very same character cells. */
+const alike = (a: Placed, b: Placed) => Math.abs(a.s - b.s) < 1e-6 && Math.abs(a.ox - b.ox) < 0.01 && Math.abs(a.oy - b.oy) < 0.01
+
+/**
+ * From one loop to another that is much the same picture, with nothing taking off: each character
+ * goes from the shade it has in the one to the shade it has in the other, while both play on. It goes
+ * through the picture in patches that wind round its middle, so that at no moment two pictures show
+ * at once. A little shorter than a flight, so that it goes in one drawing; null if the two don't lie on the same cells.
+ */
+export function* shift(from: End, to: End): Generator<void, Flight | null, void> {
+  const T = SHIFTS - 1
+  const up = 6
+  const lands = (T - up) * MS
+  const leaving = (k: number) => from(k * MS + MS / 4)
+  const playing = (k: number) => to((k - T + up) * MS + MS / 4)
+  if (!alike(leaving(0), playing(T))) return null
+  const frames: Placed[] = []
+  for (let k = 0; k <= T + MORE; k++) {
+    if (k <= up || k >= T - up) {
+      frames.push(k <= up ? leaving(k) : playing(k))
+      continue
+    }
+    const a = leaving(k)
+    const b = playing(k)
+    if (!alike(a, b)) return null
+    const t = (k - up) / (T - 2 * up)
+    const rows = Math.max(a.lines.length, b.lines.length)
+    const cols = Math.max(...a.lines.map(l => l.length), ...b.lines.map(l => l.length))
+    const lines: string[] = []
+    for (let r = 0; r < rows; r++) {
+      const p = a.lines[r] ?? ''
+      const q = b.lines[r] ?? ''
+      let line = ''
+      for (let c = 0; c < cols; c++) {
+        const x = p[c] ?? ' '
+        const y = q[c] ?? ' '
+        if (x === y) {
+          line += x
+          continue
+        }
+        const X = c / cols - 0.5
+        const Y = r / rows - 0.5
+        const round = Math.atan2(Y, X)
+        const out = Math.hypot(X, Y)
+        const late = 0.5 + 0.3 * Math.sin(2 * round + 7 * out - 1.2 * t) + 0.2 * Math.sin(3 * round - 9 * out - 1.2 * t + 1.7)
+        const e = Math.min(1, Math.max(0, (t - PATCHY * late) / (1 - PATCHY)))
+        const mix = e * e * (3 - 2 * e)
+        const shade = Math.round(shadeOf(x) * (1 - mix) + shadeOf(y) * mix)
+        const nearer = mix < 0.5 ? x : y
+        line += shade === shadeOf(nearer) ? nearer : DENSITY[shade]!
+      }
+      lines.push(line.trimEnd())
+    }
+    frames.push({ s: b.s, ox: b.ox, oy: b.oy, lines, c2: b.c2 })
+    if (k % 6 === 0) yield
+  }
+  const length = (T + MORE - 1) * MS
+  return { frames, ms: MS, length, lands, at: ms => (ms < length ? frames[Math.max(0, Math.floor(ms / MS + 1e-6))]! : to(ms - lands)), shifts: true }
+}
+const SHIFTS = 67 // 2.2 s
+/** How much of a shift goes by between the first patch of it and the last, 0 to 1. */
+const PATCHY = 0.45
 
 /** Runs a generator to its end at once (for tests and tools). */
 export function finish<T>(g: Generator<void, T, void>): T {

@@ -52,6 +52,8 @@ export type SkinMode = {
    * It is seen through to there before the avatar goes back to "idle", which then comes out of that hole.
    */
   gone?: { frame: number; at: [number, number] }
+  /** States whose picture is much the same as this one's: from here to there it only shifts (see `shift` in murmur.ts), and nothing flies. */
+  near?: Mode[]
   ink?: string
   ink2?: string
 }

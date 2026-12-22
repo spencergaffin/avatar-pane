@@ -452,6 +452,14 @@ export function flightDrawings(frames: Placed[], ms: number, look: SvgLook, bloo
   return partsOf(f, { intro: frames.map((_, i) => i), loop: [last] }, ms, look, { begin: 0, on: 0, letters: LETTERS.takeoff, end }, limit)
 }
 
+/** A shift as drawings, as `flightDrawings` has a flight: its frames all lie on the same cells, as a loop's do, so what stands still in them is drawn once. */
+export function shiftDrawings(frames: Placed[], ms: number, look: SvgLook, end: number, limit = SVG_LIMIT): Drawing[] {
+  const cols = Math.max(...frames.flatMap(f => f.lines.map(l => l.length)))
+  const texts = frames.map(f => f.lines.map(l => l.trimEnd().padEnd(cols)).join('\n'))
+  const last = frames.length - 1
+  return partsOf(film(texts, look), { intro: frames.map((_, i) => i), loop: [last] }, ms, look, { begin: 0, on: 0, letters: LETTERS.takeoff, end }, limit)
+}
+
 /**
  * Where on a film strip each of `n` frames goes, so that from any frame to the next one shown is but
  * a few places. The browser paints a strip some way ahead of what shows, and no further: when a

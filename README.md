@@ -45,8 +45,9 @@ A preview of the selected state shows under the controls. **Apply** re-bakes the
 
 - **donut** and **monkey** are baked from 3D models (below).
 - **black-hole** is the donut turned into a black hole: a flat ring of dust, lit like the donut and seen along the paths light takes around one. Idle turns and sways while specks are swept up into it, under a thin ring of light: a line of dots that stand still. A running tool brings it level to stare while the dust grinds round. Writing is a murmuration.
-  - **Thinking** is a storm. It turns slowly, and every few rounds it pulls in a lot of dust, faster and faster, and shoots it out of both poles. How many rounds go by in between varies.
-  - **Done** looks straight down into a swirl. It turns faster and faster and disappears into its own hole. Idle then comes back out of that point as a murmuration, in one of five ways (spiral, fountain, burst, stream, bloom), the next each time.
+  - **Thinking** is a storm. It turns slowly, and every few rounds it pulls in a lot of dust, faster and faster, and blows it out of both poles as thin, winding strands of smoke. How many rounds go by in between varies.
+  - **Done** looks straight down into a slow swirl. Its rim folds over onto it, sweeping round, and slides down into the hole until all of it has gone in. Idle then comes back out of that point as a murmuration, in one of five ways (spiral, fountain, burst, stream, bloom), the next each time.
+  - Between idle and thinking nothing flies: it is the same hole seen from the same place, so the dust turns from calm to storm, and back, patch by patch where it is (`near` in `skin.json`, `shift` in `hooks/murmur.ts`).
   - `node tools/bake-black-hole.mjs swirl` bakes a swirl that goes on for ever, kept for later; no state shows it.
   - `node tools/bake-black-hole.mjs` bakes it, with nothing but Node; its `STATES` list holds every speed, angle and brightness.
 - **flock** is a murmuration and nothing else, drawn in characters shaded like Charlight's. It is never still.
@@ -64,7 +65,7 @@ It is baked by `node tools/bake-flock.mjs`, which needs nothing but Node. How lo
 
 ## Transitions: a murmuration
 
-Every change, of state or of avatar, is one flight (`hooks/murmur.ts`). The avatar's own characters become a flock: it opens wide, turns, rolls in waves with smoke behind it, and gathers into the next thing. It flies one of six figures (swirl, rise, sweep, spiral, bloom, ribbon), the next each time.
+Every change, of state or of avatar, is one flight (`hooks/murmur.ts`), except between two states that look much the same (the black hole's idle and thinking), where the picture only shifts. The avatar's own characters become a flock: it opens wide, turns, rolls in waves with smoke behind it, and gathers into the next thing. It flies one of six figures (swirl, rise, sweep, spiral, bloom, ribbon), the next each time.
 
 - **From any frame.** It can set off from any frame of any loop, and from the middle of another flight. The flock leaves with the motion the avatar had, and arrives with the motion of the loop it comes to.
 - **No seams.** At either end the flight shows the loops' own frames, so there is nothing to see of the change-over. The background is one color at every moment.

@@ -1,6 +1,6 @@
 import { expect, mock, test } from 'claude-code/testing'
 import { chance, dance, storm, twist } from '../hooks/dance'
-import { DENSITY, finish, LIFTS, murmuration, type End } from '../hooks/murmur'
+import { DENSITY, finish, LIFTS, murmuration, shadeOf, shift, type End } from '../hooks/murmur'
 import { apartStill, arrange, loopDrawings, type Placed } from '../hooks/svg'
 
 const PANE = {
@@ -596,6 +596,24 @@ test('on a film strip the next frame is always near', () => {
   expect(far(70, [...up(0, 30), ...up(30, 50), ...up(30, 50), ...up(50, 70)])).toBeLessThanOrEqual(3)
   // one that is never shown has a place, too
   expect(far(5, [0, 1, 3, 4])).toBeLessThanOrEqual(2)
+})
+
+test('a shift: from one loop to a like one in place, each character by way of the shades in between', () => {
+  const box = (n: number, dx = 0): End => ms => ({ s: 1, ox: 10 + dx, oy: 10, lines: Array.from({ length: 20 }, (_, r) => Array.from({ length: 40 }, (_, c) => DENSITY[(n + (Math.floor(ms / 400) % 2) + (c + r) % 3) % 13]!).join('')) })
+  const from = box(2)
+  const to = box(8)
+  const f = finish(shift(from, to))!
+  expect(f.at(0).lines).toEqual(from(9).lines)
+  expect(f.at(f.lands + 5).lines).toEqual(to(9).lines)
+  expect(f.at(f.length + 200).lines).toEqual(to(f.length + 200 - f.lands).lines)
+  f.frames.forEach((p, k) => {
+    if (!k) return
+    p.lines.forEach((l, r) => [...l].forEach((ch, c) => {
+      expect(Math.abs(shadeOf(ch) - shadeOf(f.frames[k - 1]!.lines[r]![c]!))).toBeLessThanOrEqual(3)
+    }))
+  })
+  // what lies on other cells can't be shifted to
+  expect(finish(shift(from, box(8, 3)))).toBe(null)
 })
 
 // whether these draw a flight's drawings see-through is not known
