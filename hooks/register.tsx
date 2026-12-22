@@ -99,8 +99,9 @@ let home: string | null = null
 async function runTour($: EngineInterface, route: string[]) {
   const mine = (tour = ++tours)
   home ??= await currentSkin($)
+  const all = await allSkins($)
   for (const skin of route) {
-    for (const mode of MODES) {
+    for (const mode of ownStates(all[skin])) {
       const before = { skin: await currentSkin($), mode: (await read($, mood)).mode }
       held = mode
       await update($, skinName, () => skin)
@@ -300,10 +301,11 @@ function frameOf({ film, play }: { film: Film; play: Play }, ms: number): Placed
 
 async function advance($: EngineInterface, before: { skin: string; mode: Mode }) {
   const skin = await currentSkin($)
-  const mode = (asked ?? (await read($, mood))).mode
+  const all = await allSkins($)
+  const mode = pictured(all[skin], (asked ?? (await read($, mood))).mode)
   wanted = { skin, mode }
   wantedAt = await $.clock.now()
-  if (plainSeen) await crossFade($, before, skin, mode)
+  if (plainSeen) await crossFade($, { skin: before.skin, mode: pictured(all[before.skin], before.mode) }, skin, mode)
   if (flies && !pumping) $.clock.after(0, () => pump($))
 }
 
@@ -626,6 +628,12 @@ async function allSkins($: EngineInterface): Promise<Record<string, Skin>> {
   return themed
 }
 
+/** The state whose loop is played for a state: its own, or the one it goes on as (see `as` in skins.ts). */
+const pictured = (skin: Skin | undefined, mode: Mode): Mode => skin?.modes[mode].as ?? mode
+
+/** The states of a skin that have a picture of their own: the others would only show another's again. */
+const ownStates = (skin: Skin | undefined) => MODES.filter(m => pictured(skin, m) === m)
+
 async function currentSkin($: EngineInterface): Promise<string> {
   const all = await allSkins($)
   const chosen = await read($, skinName)
@@ -893,7 +901,7 @@ export const register: Register = (on, options) => {
       const stops = route.length ? route : TOUR.filter(name => all[name])
       await update($, view, () => 'avatar')
       $.clock.after(0, () => runTour($, stops))
-      return { text: `Tour: ${stops.join(' > ')}, every state of each, about ${Math.round(stops.reduce((ms, name) => ms + MODES.length * STOP_MS + (MODES.some(m => all[name]!.modes[m].gone) ? ENDS_MS : 0), 0) / 1000)} seconds. Any other /avatar command ends it.` }
+      return { text: `Tour: ${stops.join(' > ')}, every state of each, about ${Math.round(stops.reduce((ms, name) => ms + ownStates(all[name]).length * STOP_MS + (MODES.some(m => all[name]!.modes[m].gone) ? ENDS_MS : 0), 0) / 1000)} seconds. Any other /avatar command ends it.` }
     }
     // any other command ends a tour
     if (touring) await endTour($)
@@ -998,6 +1006,7 @@ export const register: Register = (on, options) => {
     const avatar = async (skinKey: string, mode: Mode, px: number, caption: string, busy: boolean) => {
       const skin: Skin = all[skinKey] ?? all[defaultSkin] ?? drawnSkins.robot!
       const look = skin.modes[mode]
+      const shown = pictured(skin, mode)
       const label = (
         <Text color={look.color} weight="semibold" bold={e.surface === 'terminal'} wrap="truncate-end">
           {caption}
@@ -1006,7 +1015,7 @@ export const register: Register = (on, options) => {
       )
       if (remote && 'Svg' in elements) {
         const { Svg } = elements
-        const art = await svgFor($, skinKey, skin, mode).catch(() => null)
+        const art = await svgFor($, skinKey, skin, shown).catch(() => null)
         if (art) {
           return (
             <Box flexDirection="column" alignItems="center" gap={1}>
@@ -1016,7 +1025,7 @@ export const register: Register = (on, options) => {
           )
         }
       }
-      const sizes = await allSizes($, mode, look)
+      const sizes = await allSizes($, shown, skin.modes[shown])
       const room = Math.max(8, (e.props.bodyColumns ?? e.viewport?.columns ?? 40) - 2)
       const fit = sizes.filter(s => s.width <= room).sort((a, b) => b.width - a.width)[0] ?? sizes[0]
       const lines = (fit?.frames[0] ?? '').split('\n').map(line => (line.length > 0 ? line : ' '))
@@ -1055,7 +1064,7 @@ export const register: Register = (on, options) => {
           layers = layers.filter(l => up.has(l.change))
           if (!layers.length) {
             // nothing up yet: the pane opens on the state it is in
-            current ??= await opening($, name, m.mode)
+            current ??= await opening($, name, pictured(skin, m.mode))
             layers = current ? layersOf(current) : []
             up = new Set(layers.map(l => l.change))
           }
@@ -1066,7 +1075,7 @@ export const register: Register = (on, options) => {
           plainSeen = true
           const st: Plain = await read($, plain)
           plainAt ??= await $.clock.now()
-          const layers: PlainLayer[] = st.layers.length ? st.layers : [{ id: 0, skin: name, mode: m.mode, start: 0, at: plainAt }]
+          const layers: PlainLayer[] = st.layers.length ? st.layers : [{ id: 0, skin: name, mode: pictured(skin, m.mode), start: 0, at: plainAt }]
           const made = await Promise.all(
             layers.map(async l => {
               const ls: Skin = all[l.skin] ?? skin
@@ -1107,8 +1116,8 @@ export const register: Register = (on, options) => {
     const { Button, Select, Input } = elements
     const t: Tune = await read($, tune)
     const theme = await readTheme($)
-    // (Flock and the black hole are not baked from a model: see tools/bake-flock.mjs and tools/bake-black-hole.mjs)
-    const tunable = Object.keys(await bakedSkins($)).filter(name => name !== 'flock' && name !== 'black-hole').sort()
+    // (Flock and the black hole are not baked from a model: see tools/bake-flock.mjs, bake-black-hole.mjs and bake-octopus.mjs)
+    const tunable = Object.keys(await bakedSkins($)).filter(name => name !== 'flock' && name !== 'black-hole' && name !== 'octopus').sort()
     const tSkin = tunable.includes(t.skin) ? t.skin : tunable.includes(name) ? name : tunable[0] ?? ''
     const tMode = t.mode
     const s = (tSkin && (await readSettings($, tSkin))) || null

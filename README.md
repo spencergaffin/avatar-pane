@@ -20,7 +20,7 @@ Answer `y` to add the marketplace, then pick a scope. Baking new skins needs Nod
 
 ## Changing the look
 
-- **Switch skins:** `/avatar donut`, `/avatar monkey`, `/avatar flock`, `/avatar black hole`, `/avatar robot`, `/avatar cat`, `/avatar ghost`, `/avatar blob`. The choice is remembered across sessions. `/avatar` alone reopens the pane.
+- **Switch skins:** `/avatar donut`, `/avatar monkey`, `/avatar flock`, `/avatar black hole`, `/avatar octopus`, `/avatar robot`, `/avatar cat`, `/avatar ghost`, `/avatar blob`. The choice is remembered across sessions. `/avatar` alone reopens the pane.
 - **Watch one state:** `/avatar show thinking` holds the avatar on one state (`idle`, `thinking`, `writing`, `running`, `done`) so you can watch its loop, and the flight into it, for as long as you like. Another `/avatar show <state>` flies to that one; `/avatar show off` goes back to following Claude, landing on whatever Claude is doing by then.
 - **Take the tour:** `/avatar tour` plays every state of black hole, flock, donut, flock and black hole, about 8 seconds each (3 and a half minutes in all). `/avatar tour monkey flock` plays those. It ends on the avatar you had before; any other `/avatar` command ends it early.
 - **Tune it in the pane:** `/avatar tune` (below).
@@ -49,6 +49,9 @@ A preview of the selected state shows under the controls. **Apply** re-bakes the
   - **Done** looks straight down into a slow swirl, which opens out of the hole and is seen once. Its rim folds over onto it, sweeping round, and slides down into the hole until all of it has gone in. There are four of it, each folding from another side, so the part that is left the longest is somewhere else each time (`takes` in `skin.json`). The stars behind stay where they are throughout. Idle then comes back out of that point as a longer murmuration, of four seconds, in one of five ways (spiral, fountain, burst, stream, bloom), the next each time.
   - Between idle and thinking nothing flies: it is the same hole seen from the same place, so the dust turns from calm to storm, and back, patch by patch where it is (`near` in `skin.json`, `shift` in `hooks/murmur.ts`).
   - `node tools/bake-black-hole.mjs` bakes it, with nothing but Node; its `STATES` list holds every speed, angle and brightness.
+- **octopus** is an octopus under water, slightly alien: a long head thrown back, big glowing eyes that slant, and eight arms with a web between them, beaded with suckers. Idle swims round the box in slow strokes: the arms open like an umbrella and close, and it glides, everything trailing a little behind the body as it does in water. Writing is a murmuration of its own.
+  - Thinking, running and done have no animation yet: idle's plays on through them, and only the label changes (`as` in `skin.json`).
+  - `node tools/bake-octopus.mjs` bakes it, with nothing but Node. It is a 3D model worked out in that file: `ARMS`, `LOOK` and `LONG_SWIM` hold its shape and its pace.
 - **flock** is a murmuration and nothing else, drawn in characters shaded like Charlight's. It is never still.
 - **robot**, **cat**, **ghost** and **blob** are drawn by hand.
 

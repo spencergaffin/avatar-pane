@@ -55,6 +55,8 @@ export type SkinMode = {
   gone?: { frame: number; at: [number, number]; opens?: number }
   /** There are so many of it, all alike but for how they go, in `<mode>-<draw>-2.txt` and on: each time it is another one. */
   takes?: number
+  /** It has no picture of its own (yet): it goes on as this other state, whose loop just plays on; only the label changes. */
+  as?: Mode
   /** States whose picture is much the same as this one's: from here to there it only shifts (see `shift` in murmur.ts), and nothing flies. */
   near?: Mode[]
   ink?: string

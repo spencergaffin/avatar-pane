@@ -40,16 +40,19 @@ const FLOCK = { ...SKIN, draw: 64, modes: Object.fromEntries(Object.entries(SKIN
 // The black hole's done: 300 frames, begun on the 250th as it opens, and all gone 130 frames later
 const HOLE = { ...FLOCK, modes: { ...FLOCK.modes, done: { ...FLOCK.modes.done, anywhere: false, takes: 3, gone: { frame: 80, at: [0.5, 0.5], opens: 250 } } } }
 
+// The octopus, half made: only idle and writing have a picture of their own
+const OCTO = { ...FLOCK, modes: Object.fromEntries(Object.entries(FLOCK.modes).map(([m, look]) => [m, m === 'idle' || m === 'talking' ? look : { ...look, as: 'idle' }])) }
+
 /** Which files were read, in order. */
 const reads: string[] = []
 
 function disk(on: Parameters<Parameters<typeof test>[1]>[1], files: Record<string, string>) {
-  on('fs.list', () => ({ value: ['monkey', 'flock', 'black-hole'].map(name => ({ name, kind: 'dir' as const, size: 0, mtimeMs: 0, isLink: false })) }))
+  on('fs.list', () => ({ value: ['monkey', 'flock', 'black-hole', 'octopus'].map(name => ({ name, kind: 'dir' as const, size: 0, mtimeMs: 0, isLink: false })) }))
   on('fs.read', (_, e) => {
     const path = String(e.path)
     reads.push(path)
     if (path.endsWith('/ascii/monkey/skin.json')) return { value: JSON.stringify(SKIN) }
-    if (/\/ascii\/(flock|black-hole)\//.test(path)) return { value: path.endsWith('skin.json') ? JSON.stringify(path.includes('black-hole') ? HOLE : FLOCK) : (/-64(-\d)?\.txt$/.test(path) ? LONG : CLOUD(40, 20)).join('\f') }
+    if (/\/ascii\/(flock|black-hole|octopus)\//.test(path)) return { value: path.endsWith('skin.json') ? JSON.stringify(path.includes('black-hole') ? HOLE : path.includes('octopus') ? OCTO : FLOCK) : (/-64(-\d)?\.txt$/.test(path) ? LONG : CLOUD(40, 20)).join('\f') }
     if (path.endsWith('.txt')) return { value: FRAMES.join('\f') }
     const name = Object.keys(files).find(f => path.endsWith(f))
     if (name) return { value: files[name]! }
@@ -485,6 +488,43 @@ test('a state that comes to an end of its own is seen through to it once, then "
   await avatar('show done')
   await pass(4000)
   expect(takes()).toBe(had + 1)
+  await ui.unmount()
+})
+
+test('a state with no picture of its own goes on as another: the loop plays on, and only the label changes', { timeoutMs: 20000 }, async ($, on) => {
+  const clock = pane($, on)
+  on('turn.complete', () => ({ text: '' }))
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const avatar = (args: string) => $.command.run({ command: 'avatar', args, origin: { kind: 'composer' }, presentation: { isFullscreen: true, columns: 120 } })
+  const pass = async (ms: number) => {
+    for (let t = 0; t < ms; t += 50) {
+      await clock.advance(50)
+      await clock.settle()
+    }
+  }
+  const caption = async () => (await ui.find({ type: 'Text', text: /^(Idle|Thinking|Writing|Running|Done)/ }))?.text.replace(/[….]+$/, '')
+  await pass(500)
+  await avatar('octopus')
+  await pass(7000)
+  const idle = await layersOf(ui)
+  for (const [show, label] of [['thinking', 'Thinking'], ['running', 'Running'], ['done', 'Done']] as const) {
+    await avatar(`show ${show}`)
+    await pass(4000)
+    expect(await caption()).toBe(label)
+    expect(changes(await layersOf(ui))).toEqual(changes(idle))
+  }
+  await avatar('show writing')
+  await pass(5000)
+  expect(await caption()).toBe('Writing')
+  expect(changes(await layersOf(ui))).not.toEqual(changes(idle))
+  // its files are never asked for, not even elsewhere; and a tour passes over it
+  expect(reads.filter(path => /octopus\/(thinking|tool|done)-/.test(path))).toEqual([])
+  expect((await avatar('tour octopus')).text).toContain('about 16 seconds')
+  await pass(3000)
+  expect(await caption()).toBe('Idle')
+  await pass(8000)
+  expect(await caption()).toBe('Writing')
   await ui.unmount()
 })
 
