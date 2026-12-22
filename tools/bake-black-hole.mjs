@@ -364,7 +364,7 @@ const WISPS = (() => {
     return Array.from({ length: 620 }, (_, i) => {
       const s = strands[i % 4], at = BLOWS * (i + R()) / 620, stray = i % 9 === 0
       const torn = Math.max(0, 0.62 + 0.5 * Math.sin(s.torn + 9 * at) + 0.35 * Math.sin(2.3 * s.torn + 21 * at)) // thick and thin along the strand
-      return { side, at, s, v: 7.4 + 0.8 * Math.sin(s.torn + 5 * at) + 0.5 * gauss(), off: (stray ? 1 : 0.16) * gauss(), size: 0.7 + 0.6 * R(), w: (stray ? 0.35 : torn) * (0.5 + 0.7 * R()) * Math.min(1, at / 0.15, (BLOWS - at) / 0.5) }
+      return { side, at, s, v: 9 + 0.8 * Math.sin(s.torn + 5 * at) + 0.5 * gauss(), off: (stray ? 1 : 0.16) * gauss(), size: 0.7 + 0.6 * R(), w: (stray ? 0.35 : torn) * (0.5 + 0.7 * R()) * Math.min(1, at / 0.15, (BLOWS - at) / 0.5) }
     })
   })
 })()
@@ -374,16 +374,16 @@ function jets(t, { roll, span, cx, cy }, cols, rows) {
   for (const q of WISPS) {
     const s = t - q.at
     if (s < 0 || s > LASTS) continue
-    const far = STARTS[q.side] + q.v * s * (1 - 0.2 * s), wide = 0.06 + 0.036 * far + 0.005 * far * far
+    const far = STARTS[q.side] + q.v * s * (1 - 0.2 * s), wide = 0.05 + 0.024 * far + 0.0025 * far * far
     // winding round the axis, and more and more astray in eddies that rise with it
     const curl = Math.sin(0.9 * far - 2.2 * t + q.s.torn) + 0.6 * Math.sin(1.7 * far - 3.1 * t + 2 * q.s.torn + q.side)
-    const u = wide * (q.s.wide * Math.sin(q.s.turn + q.s.wind * far - 1.6 * q.at) + q.off * (1 + s)) + 0.035 * far * curl * Math.min(1, s), v = q.side * far
+    const u = wide * (q.s.wide * Math.sin(q.s.turn + q.s.wind * far - 1.6 * q.at) + q.off * (1 + s)) + 0.024 * far * curl * Math.min(1, s), v = q.side * far
     const x = (u * cr + v * sr + cx) / k + cols / 2 - 0.5, y = -(-u * sr + v * cr + cy) / k / 2 + rows / 2 - 0.5
-    const wisp = (0.06 + 0.07 * s) * q.size, sx = Math.max(0.42, wisp / k), sy = Math.max(0.5, (1.5 * wisp) / k / 2), w = (q.w * Math.min(1, s / 0.06) * (1 - soft(s, 0.5, LASTS)) * 0.135) / (sx * sy * 2)
+    const wisp = (0.05 + 0.05 * s) * q.size, sx = Math.max(0.38, wisp / k), sy = Math.max(0.5, (1.5 * wisp) / k / 2), w = (q.w * Math.min(1, s / 0.06) * (1 - soft(s, 0.8, LASTS)) * 0.135) / (sx * sy * 2)
     for (let j = Math.max(0, Math.ceil(y - 2.2 * sy)); j < rows && j <= y + 2.2 * sy; j++) for (let i = Math.max(0, Math.ceil(x - 2.2 * sx)); i < cols && i <= x + 2.2 * sx; i++) g[q.side][j * cols + i] += w * bump(i - x, sx) * bump(j - y, sy)
   }
   // thinner toward the pane's edge, so that none is cut off there
-  for (let j = 0; j < rows; j++) { const e = Math.min(1, (Math.min(j, rows - 1 - j) + 0.5) / 4); for (let i = 0; i < cols; i++) { g[1][j * cols + i] *= e; g[-1][j * cols + i] *= e } }
+  for (let j = 0; j < rows; j++) { const e = Math.min(1, (Math.min(j, rows - 1 - j) + 0.6) / 1.8); for (let i = 0; i < cols; i++) { g[1][j * cols + i] *= e; g[-1][j * cols + i] *= e } }
   return g
 }
 
