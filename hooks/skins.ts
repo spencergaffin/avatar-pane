@@ -41,12 +41,6 @@ export type SkinMode = {
    * (faint to heavy), from `ink2` (faint) to `ink` (heavy), with a soft glow.
    */
   ramp?: string
-  /**
-   * A ring of dots, off the grid: a finer curve than the grid has room for. In characters of the `draw` size: how wide and
-   * high it is from its middle, where on it the dots are (angles from the top, clockwise), and for each frame its middle and
-   * how far round it is turned. The frames have \u00b7 in the cells the dots lie in, for flights to take up; where the dots are drawn, those are not.
-   */
-  dots?: { wide: number; high: number; angles: number[]; frames: [number, number, number][] }
   /** A loop whose frames are a dance's clips, played by its rules (see dance.ts) rather than in order. */
   dance?: { clips: [number, number, number]; round: number }
   /** A loop that is as good begun anywhere in it, and begins somewhere else each time. */
