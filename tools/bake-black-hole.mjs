@@ -29,12 +29,12 @@ const bump = (x, w) => Math.exp(-((x / w) ** 2))
  * look: the ring's light. beam: how much brighter the near-coming side is; mark: how deep the streaks
  *   are; ring: the thin ring of light, wide: how wide (in idle and done it is `dotted`, see `dots`, and this is only its flare); least: what is fainter is left out; wave: an extra glow at each place across the dust (-1 inner rim, 1 outer)
  */
-const CALM = u => ({ tilt: 7 + 1.1 * Math.sin(TAU * u), roll: 8 + 3 * Math.sin(TAU * u + 0.9), span: 21.6, cx: -0.15, cy: -0.55, R: 6.1, a: 3.9, b: 0.3, wing: 0.4 })
+const CALM = u => ({ tilt: 7 + 1.1 * Math.sin(TAU * u), roll: 8 + 3 * Math.sin(TAU * u + 0.9), span: 21.6, cx: -0.15 + 0.22 * Math.sin(TAU * u + 0.9), cy: -0.55, R: 6.1, a: 3.9, b: 0.3, wing: 0.4 })
 const STATES = {
   idle: {
-    label: 'Idle', seconds: 16, anywhere: true, view: CALM, dotted: true, specks: 60,
+    label: 'Idle', seconds: 16, anywhere: true, view: CALM, specks: 60,
     dust: { seed: 4, n: 170, long: 1.1, inner: 6, outer: 3 },
-    look: () => ({ beam: 1.9, mark: 0.88, gain: 1.45, amb: 0.1, deep: 1.6, light: [0.55, 0.75, 0.35] }),
+    look: () => ({ beam: 1.9, mark: 0.88, gain: 1.45, ring: 0.5, amb: 0.1, deep: 1.6, light: [0.55, 0.75, 0.35] }),
   },
   thinking: {
     label: 'Thinking', seconds: 20 / 3, anywhere: true, vortex: true, seed: 9, specks: 120,
@@ -53,12 +53,12 @@ const STATES = {
     look: u => ({ beam: 0.8, mark: 0.94, gain: 1.15, least: 1.6, ring: 0.75 - 0.3 * Math.cos(3 * TAU * u - 0.7), amb: 0.25, deep: 1.25, light: [0.1, 0.9, 0.5], inner: 0.9 }),
   },
   done: {
-    label: 'Done', seconds: 9, view: CALM, dotted: true, specks: 60,
+    label: 'Done', seconds: 9, view: CALM, specks: 60,
     dust: { seed: 12, n: 170, long: 1.1, inner: 4, outer: 2 },
     // the ring flares once, and its light runs out through the dust
     look: u => {
       const t = u * 9, flare = t < 1 ? Math.sin((Math.PI / 2) * t) ** 2 : Math.exp(-(t - 1) / 0.9), out = -1.2 + (t - 0.7) * 1.1
-      return { beam: 1.9, mark: 0.88, gain: 1.45, ring: 5 * flare, amb: 0.1, deep: 1.6, light: [0.55, 0.75, 0.35], wide: 0.27 * flare, wave: p => 1.5 * bump(p - out, 0.42) * Math.max(0, 1 - t / 4.2) }
+      return { beam: 1.9, mark: 0.88, gain: 1.45, ring: 0.5 + 5 * flare, amb: 0.1, deep: 1.6, light: [0.55, 0.75, 0.35], wide: 0.14 + 0.13 * flare, wave: p => 1.5 * bump(p - out, 0.42) * Math.max(0, 1 - t / 4.2) }
     },
   },
 }
