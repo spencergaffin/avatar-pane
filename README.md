@@ -48,16 +48,28 @@ Skins are baked with [Charlight](https://github.com/atomictime01-netizen/charlig
 
 A change never cuts from one loop to the next. The avatar's own characters fly, like a flock of starlings or a drift of smoke, from the pose on screen into the new loop, and land on the frame of it closest to where they set off, so the loop carries on from there (`hooks/murmur.ts`).
 
-Every change flies the same way, for every skin: a change of state (thinking, writing, a tool, done, idle) just as much as a change of avatar (`/avatar donut`, `/avatar monkey`, ...). For 2.6 s the flock spreads wide, rolls in waves, trails smoke, and gathers into the new shape. Each flight turns the opposite way to the one before.
+Every change flies the same way, for every skin: a change of state (thinking, writing, a tool, done, idle) just as much as a change of avatar (`/avatar donut`, `/avatar monkey`, ...). For 2.6 s the flock spreads wide, rolls in waves, trails smoke, and gathers into the new shape. It flies one of six figures, the next one each time, so no two flights in a row look alike:
+
+| Figure | The flock |
+| --- | --- |
+| swirl | turns about its middle as it opens out |
+| rise | lifts like smoke, the top first, and comes down into the new shape |
+| sweep | streams out to one side in a long arc and swings back |
+| spiral | winds round a long way as it goes |
+| bloom | opens out every way at once and closes |
+| ribbon | stretches into a ribbon with long waves rolling through it |
+
+Each time round the six, the flock turns and sweeps the other way.
 
 How it works:
 
 - **Matching the birds.** The characters of both shapes are matched one to one by sliced optimal transport (each character becomes a bird, its shade its weight), so every bird has the shortest flight it can.
 - **Momentum.** The flock takes off moving the way the avatar was moving: the mod reads each loop's motion around every bird (where transport carries the birds a few frames on), so a spinning donut's birds go on spinning and a twisting one's go on twisting, then ease off and peel away toward where they land. They come in moving the way the new loop moves, so the loop takes over a flock already in its motion. The flock rises into the air and comes down without a jolt. Nothing stops or holds anywhere from one loop to the next.
-- **The flight.** Birds follow a curl-noise current (swirling, never bunching) and a slow wave through the flock. Each frame is drawn back into characters with a soft blur, with smoke trailing behind the birds. The first and last few frames blend with the loops themselves as they play, so the landing is exact.
-- **Computed live in the mod.** The flight is computed when the change happens, in small steps so other hooks never wait. Hooks run without a JIT, so this takes about a second and a half. The mod learns how long (it starts by allowing 2 s, so even the first flight is never late) and starts the flight from where the avatar will be by the time it's ready.
-- **Played by the app.** Like the loops, a flight is sent as self-playing SVG film strips at 30 frames a second. A flight rarely fits in one SVG, so it's split into drawings put up one after another (two or three for the donut and the monkey, each under the cap). Every drawing starts with 0.3 s of exactly what is already on screen and runs 0.3 s into the next one. A drawing starts its clock a moment before the app first paints it, and the overlap hides that.
-- **One clean-up per change.** Nothing is taken away while a flight is in the air (taking a drawing away costs the app a moment's work, which could hold up the frame on screen). A second after the new loop lands, everything under it goes at once.
+- **The flight.** Birds follow a curl-noise current (swirling, never bunching) and a slow wave through the flock. Each frame is drawn back into characters with a soft blur, with smoke trailing behind the birds.
+- **Liftoff and touchdown.** For the first and last 0.3 s the loops themselves play. The flock lifts off from the old loop's own frame and lands on the new loop's own frame, gathered and in shape: its spread, turn, smoke and trails grow from nothing and die away to nothing, so neither moment needs a fade and nothing jumps. Every bird lands on a place of its own, so the landed flock draws the loop exactly. Until a bird takes off, it takes its shade from the old loop as that loop plays on, and once it is down, from the new loop. The parts of the avatar still waiting, or already down, keep moving.
+- **Computed live in the mod.** The flight is computed when the change happens, in small steps so other hooks never wait. Hooks run without a JIT, so this takes one to one and a half seconds. The mod learns how long (it starts by allowing 2 s, so even the first flight is never late) and starts the flight from where the avatar will be by the time it's ready. A flight ready later than that starts that much further into its run, never replaying what was shown: up to liftoff the run is the old loop, which is on screen anyway. One that would come in only once the flock is in the air is worked out again.
+- **Played by the app.** Like the loops, a flight is sent as self-playing SVG film strips at 30 frames a second. A flight rarely fits in one SVG, so it's split into drawings put up one after another (usually two, each under the cap). Every drawing starts with 0.3 s of exactly what is already on screen and runs 0.3 s into the next one. A drawing starts its clock a moment before the app first paints it, and the overlap hides that.
+- **One clean-up per change.** Nothing is taken away while a flight is in the air (taking a drawing away costs the app a moment's work, which could hold up the frame on screen). Up to eight drawings stay up at once, enough for flights flown back to back. A second after the new loop lands, everything under it goes at once.
 - **Never cut short.** A change that comes mid-flight waits: the next flight is worked out while the flock is in the air and sets off from the flock as it lands, toward the latest state (any passed by in between are skipped). The avatar may run a little behind Claude, but its motion never breaks, however fast the states come (a tool, then thinking, then writing).
 - **One outline for every drawing.** Loops and flights all share the pane's 560 × 462 outline, so however the app sizes the pane, a flight and the loop it lands in are drawn at exactly the same size.
 

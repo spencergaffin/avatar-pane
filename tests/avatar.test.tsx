@@ -1,4 +1,5 @@
 import { expect, mock, test } from 'claude-code/testing'
+import { FIGURES, GROUND, figure, finish, flight, type Placed } from '../hooks/murmur'
 
 const PANE = {
   plugin: 'avatar-pane',
@@ -328,4 +329,66 @@ test('a change of avatar flies as a flock, in drawings played one after another'
     expect(now.slice(0, kept.length)).toEqual(kept)
   }
   await ui.unmount()
+})
+
+// A ring of shaded characters, its shading turned `k` steps: a loop in motion, frame by frame.
+function ring(k: number): Placed {
+  const ramp = ' .,-~:;=!*#$@'
+  const lines = Array.from({ length: 24 }, (_, r) => {
+    let line = ''
+    for (let c = 0; c < 48; c++) {
+      const x = (c - 23.5) / 24, y = (r - 11.5) / 12
+      const d = Math.hypot(x, y)
+      line += d > 0.45 && d < 0.95 ? ramp[1 + Math.floor((Math.atan2(y, x) / Math.PI + 1 + k * 0.03) * 6) % 12]! : ' '
+    }
+    return line.trimEnd()
+  })
+  return { s: 1, ox: 136, oy: 87, lines }
+}
+
+// Each character's shade by its cell in the box, wherever the frame's grid starts.
+function shades(p: Placed) {
+  const out = new Map<string, number>()
+  p.lines.forEach((line, r) => {
+    for (let c = 0; c < line.length; c++) {
+      if (line[c] === ' ') continue
+      const col = Math.round((p.ox + (c + 0.5) * 6 * p.s) / (6 * p.s))
+      const row = Math.round((p.oy + (r + 0.5) * 12 * p.s) / (12 * p.s))
+      out.set(`${row},${col}`, Math.max(1, ' .,-~:;=!*#$@'.indexOf(line[c]!)))
+    }
+  })
+  return out
+}
+
+// The share of cells that two frames shade differently (by more than two steps of shade).
+function apart(p: Placed, q: Placed) {
+  const a = shades(p), b = shades(q)
+  let differ = 0
+  for (const key of new Set([...a.keys(), ...b.keys()])) if (Math.abs((a.get(key) ?? 0) - (b.get(key) ?? 0)) > 2) differ++
+  return differ / Math.max(a.size, b.size)
+}
+
+test('every flight flies the next figure, leaves the old loop\'s own frame and lands on the new one\'s', { timeoutMs: 20000 }, async () => {
+  // the figures in turn, no two flights in a row alike, and each pass round them turns the other way
+  const names = Object.keys(FIGURES)
+  expect(names.length).toBe(6)
+  for (let id = 0; id < 24; id++) expect(JSON.stringify(figure(id)) === JSON.stringify(figure(id + 1))).toBe(false)
+  expect(Math.sign(figure(0).turn)).toBe(-Math.sign(figure(names.length).turn))
+
+  const box = { width: 560, height: 462 }
+  const leaving = (k: number) => ring(k)
+  const playing = (k: number) => ring(40 - k)
+  for (let id = 0; id < names.length; id++) {
+    const frames = finish(flight(leaving(0), playing(0), 79, figure(id), box, playing, leaving))
+    expect(frames.length).toBe(79)
+    const T = 78, up = Math.round(GROUND * T)
+    // on the ground at either end, the loops themselves, frame for frame
+    for (let f = 0; f <= up; f++) expect(frames[f]!.lines).toEqual(leaving(f).lines)
+    for (let f = T - up; f <= T; f++) expect(frames[f]!.lines).toEqual(playing(T - f).lines)
+    // the flock leaves from the loop's frame and comes down onto the new one's, in shape
+    expect(apart(frames[up + 1]!, frames[up]!)).toBeLessThan(0.2)
+    expect(apart(frames[T - up - 1]!, frames[T - up]!)).toBeLessThan(0.2)
+    // and in between it flies
+    expect(apart(frames[39]!, frames[up]!)).toBeGreaterThan(0.3)
+  }
 })

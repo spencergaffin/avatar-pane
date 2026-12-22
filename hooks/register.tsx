@@ -4,7 +4,7 @@ import type { EngineInterface, Register, RenderChildren } from 'claude-code'
 import type { Layer, Mode, Mood, Stage, Tune } from '../types'
 import { bestSvg, carryOver, stripSvgs, withoutFade } from './svg'
 import type { SvgLook } from './svg'
-import { DENSITY, MURMURATION, flight, placeLoop } from './murmur'
+import { DENSITY, GROUND, figure, flight, placeLoop } from './murmur'
 import type { Placed } from './murmur'
 import { defaultSkin, skins as drawnSkins } from './skins'
 import type { Skin, SkinMode } from './skins'
@@ -69,9 +69,11 @@ async function showMood($: EngineInterface, mode: Mode, tool: string | null = nu
 /**
  * Every change, of state or of avatar, flies the same way, like a murmuration: the avatar,
  * as a flock of its own characters, flies from the pose it is in into the new loop (see
- * murmur.ts) over FLIGHT_S, opening out, turning, rolling in waves and trailing smoke. The
- * flock takes off moving as the old loop moves and lands moving as the new one moves, so
- * it never stops.
+ * murmur.ts) over FLIGHT_S, opening out, rolling in waves and trailing smoke, in one of
+ * several figures, the next one each time. The flock takes off moving as the old loop moves
+ * and lands moving as the new one moves, so it never stops. At either end it is whole and in
+ * shape: the loops themselves play on the ground before liftoff and after touchdown, and the
+ * flock leaves the old loop's own frame and lands on the new one's, so nothing jumps.
  *
  * Each flight is worked out here, a step at a time so Claude's own work goes on between
  * steps, from the pose the pane will be showing when it sets off (the time it takes to
@@ -82,8 +84,9 @@ async function showMood($: EngineInterface, mode: Mode, tool: string | null = nu
  * frame the flight landed on, which the last drawing has run LEAD_MS into. Every drawing is
  * opaque in the skin's background color from its first paint, so the background never
  * changes. Layers are never remounted or reordered: a drawing goes on top, and nothing is
- * taken away while a flight is in the air; once a loop has been up DROP_MS, everything under
- * it goes at once (see addLayer).
+ * taken away while a flight is in the air (up to 8 layers are kept, enough for flights flown
+ * back to back); once a loop has been up DROP_MS, everything under it goes at once (see
+ * addLayer).
  *
  * A flight in the air is never cut short: a change that comes meanwhile is flown to next,
  * setting off as the flock lands (see pump), so the avatar may run a little behind but its
@@ -127,11 +130,14 @@ let landing: { when: number; cancel: () => void }[] = []
 let planned: number[] = []
 /**
  * How long a flight takes to work out, in ms, learned as they are: a flight sets off this long
- * after its change. It starts high: a flight worked out late sets off late, and replays what
- * was on screen; one that waits only runs a little behind. Changes of state and of avatar fly
- * alike, but are learned apart: a change of avatar may first have to load the other skin.
+ * after its change. It starts high: one worked out late starts that much further into its run
+ * (or, later still, is worked out again); one that waits only runs a little behind. Changes of
+ * state and of avatar fly alike, but are learned apart: a change of avatar may first have to
+ * load the other skin.
  */
 const estimate = { state: 2000, avatar: 2000 }
+/** How long a worked-out flight takes to draw into SVG, in ms, learned the same way. */
+let drawTook = 300
 /** Whether the pane has been drawn on a surface that plays SVGs (flights are drawn only there). */
 let playsSvg = false
 
@@ -201,15 +207,15 @@ async function fly($: EngineInterface, skin: string, mode: Mode) {
   const place = placer(art, box)
   const start = closest(pose, art, place)
   const id = nextFlight++
-  // each flight turns the other way from the last, through its own current
-  const style = { ...MURMURATION, turn: MURMURATION.turn * (id % 2 ? 1 : -1), seed: MURMURATION.seed + id }
+  // the next figure, through its own current
+  const style = figure(id)
   const count = Math.round(FLIGHT_S * FLIGHT_FPS) + 1
   // the new loop as it plays up to the landing, k frames of the flight before it, and the
   // old one as it plays on from the takeoff: the flock settles into a loop in motion and
   // lifts out of one, never from or into a frame held still
   const playing = (k: number) => place(art.frames[(((start + Math.floor((-k * 1000) / FLIGHT_FPS / art.ms + 1e-6)) % art.count) + art.count) % art.count]!)
   const onward: Placed[] = []
-  for (let k = 0; k <= Math.ceil((count - 1) * 0.2); k++) onward.push((await poseAt($, base, at + (k * 1000) / FLIGHT_FPS, box)) ?? pose)
+  for (let k = 0; k < count; k++) onward.push((await poseAt($, base, at + (k * 1000) / FLIGHT_FPS, box)) ?? pose)
   const steps = flight(pose, place(art.frames[start]!), count, style, box, playing, k => onward[k] ?? pose)
   let step = steps.next()
   while (!step.done) {
@@ -220,25 +226,50 @@ async function fly($: EngineInterface, skin: string, mode: Mode) {
   const frames = step.value
   const ms = 1000 / FLIGHT_FPS
   const end = at + (frames.length - 1) * ms
+  const worked = await $.clock.now()
+  // The first drawing goes up at sendAt, or once it can be drawn if that is later. Then it starts
+  // that much further into the run, never replaying what has shown: up to the liftoff the run is
+  // the old loop, what is on screen anyway. A flight that could only come in once the flock is
+  // in the air is worked out again, from where the avatar is by then (the estimate has learned
+  // to allow longer).
+  const upAt = Math.max(sendAt, worked + drawTook)
+  const late = upAt > at + Math.round(GROUND * (frames.length - 1)) * ms
   // the run of frames: what is on screen as the first drawing comes in, the flight, and the
   // new loop from the frame it lands on, for as long as its own drawing may take to come in
-  const items = [
-    ...(await segment($, base, sendAt, at, box)),
-    ...frames.slice(0, -1).map(frame => ({ frame, ms })),
-    ...(await segment($, { kind: 'loop', skin, mode, start, at: end }, end, end + LEAD_MS, box)),
-  ]
+  const items = late
+    ? []
+    : trimRun(
+        [
+          ...(await segment($, base, sendAt, at, box)),
+          ...frames.slice(0, -1).map(frame => ({ frame, ms })),
+          ...(await segment($, { kind: 'loop', skin, mode, start, at: end }, end, end + LEAD_MS, box)),
+        ],
+        upAt - sendAt,
+      )
   const look = lookOf(all[skin]!, mode)
-  const parts = stripSvgs(items, LEAD_MS, { background: look.background, ink: look.ink, glow: look.glow, blur: [placer(fromArt, box).blur, place.blur] }, box)
-  if (!parts.length) throw new Error('flight too large to draw')
+  const parts = late ? [] : stripSvgs(items, LEAD_MS, { background: look.background, ink: look.ink, glow: look.glow, blur: [placer(fromArt, box).blur, place.blur] }, box)
   const done = await $.clock.now()
   // learn how long this takes here: up at once, down slowly
   const took = (done - started) * 1.4 + 60
   estimate[kind] = Math.round(took > estimate[kind] ? took : estimate[kind] * 0.8 + took * 0.2)
+  if (!late) drawTook = Math.round(Math.max(drawTook * 0.8, (done - worked) * 1.3 + 30))
+  if (late || overtaken()) return
+  if (!parts.length) throw new Error('flight too large to draw')
+  if (done < upAt) await $.clock.sleep(upAt - done)
   if (overtaken()) return
-  if (done < sendAt) await $.clock.sleep(sendAt - done)
-  if (overtaken()) return
-  const late = Math.max(0, (await $.clock.now()) - sendAt) // worked out late: the whole flight shifts
-  await launch($, { id, frames, ms, parts, to: { skin, mode, start } }, sendAt + late, at + late, base)
+  await launch($, { id, frames, ms, parts, to: { skin, mode, start } }, upAt, at, base)
+}
+
+/** A run of frames without its first `cut` ms. */
+function trimRun<T extends { ms: number }>(items: T[], cut: number): T[] {
+  if (cut <= 0.5) return items
+  let t = 0
+  for (let i = 0; i < items.length; i++) {
+    const next = t + items[i]!.ms
+    if (next > cut + 0.5) return [{ ...items[i]!, ms: next - cut }, ...items.slice(i + 1)]
+    t = next
+  }
+  return items.slice(-1)
 }
 
 /** Sends a worked-out flight: its first drawing now, the rest as each one before it ends, then the loop it lands in. */
@@ -278,7 +309,8 @@ async function addLayer($: EngineInterface, layer: Omit<Layer, 'id'>) {
   let id = 0
   await update($, stage, s => {
     id = s.next
-    return { next: s.next + 1, layers: [...s.layers.slice(-5), { ...layer, id }] }
+    // up to 8 at once: enough that flights flown one after another take nothing away in the air
+    return { next: s.next + 1, layers: [...s.layers.slice(-7), { ...layer, id }] }
   })
   if (!layer.flight) dropUnder($, id, DROP_MS)
 }
