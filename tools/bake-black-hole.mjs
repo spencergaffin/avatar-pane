@@ -32,10 +32,11 @@ const bump = (x, w) => Math.exp(-((x / w) ** 2))
  * look: the ring's light. beam: how much brighter the near-coming side is; mark: how deep the streaks
  *   are; ring: the thin ring of light, wide: how wide (in idle and done it is `dotted`, see `dots`, and this is only its flare); least: what is fainter is left out; wave: an extra glow at each place across the dust (-1 inner rim, 1 outer)
  */
-const CALM = u => ({ tilt: 7 + 1.1 * Math.sin(TAU * u), roll: 8 + 3 * Math.sin(TAU * u + 0.9), span: 21.6, cx: -0.15, cy: -0.55, R: 6.1, a: 3.9, b: 0.3, wing: 0.4 })
+const SPAN = 24 // how far off idle and the storm are seen from: near enough for a big hole, far enough for the outer dust (at 21.6 the ring by itself fills the picture)
+const CALM = u => ({ tilt: 7 + 1.1 * Math.sin(TAU * u), roll: 8 + 3 * Math.sin(TAU * u + 0.9), span: SPAN, cx: -SPAN / COLS / 2, cy: -0.55, R: 6.1, a: 3.9, b: 0.3, wing: 0.4 })
 const soft = (x, a, b) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t) }
 /** The storm's view: how it sways, and how it swells as it surges (`surge` 0 to 1). */
-const STORM = surge => u => ({ tilt: 9.5 + 0.6 * Math.sin(TAU * u), roll: 8 + 1.6 * Math.sin(TAU * u), span: 21.6, cx: -0.15, cy: -0.55, R: 6.1, a: 3.8 + 0.15 * surge, b: 0.3 + 0.2 * surge, wing: 0.4 })
+const STORM = surge => u => ({ tilt: 9.5 + 0.6 * Math.sin(TAU * u), roll: 8 + 1.6 * Math.sin(TAU * u), span: SPAN, cx: -SPAN / COLS / 2, cy: -0.55, R: 6.1, a: 3.8 + 0.15 * surge, b: 0.3 + 0.2 * surge, wing: 0.4 })
 /**
  * Heaves in the dust, no two alike, each `[calm before it, how long it lasts, how strong it is]`, in seconds: it swells
  * fast and ebbs slowly. `at`: how strong at `u` of the loop (`late` seconds after it is); `turn`: how far round things
@@ -52,16 +53,18 @@ function heaves(list, more) {
 const HEAVES = heaves([[7, 2.6, 1], [12, 2.4, 0.8]], 1.9)
 /** The same for the short loop: just one. */
 const HEAVE = heaves([[1.6, 2.4, 0.9]], 1.6)
+/** The thin outer dust of idle and the storm (see `outer`): how far it reaches to the sides, and how far down in front and up behind it is seen to. HAZE: how bright it is. Without `outer` in a state there is none. */
+const OUTER = { wide: SPAN / 2 - 0.35, down: 4.4, up: 2 }, HAZE = 5.2
 const STATES = {
   idle: {
     label: 'Idle', seconds: 16, anywhere: true, view: CALM, dotted: true, specks: 60,
-    dust: { seed: 4, n: 170, long: 1.1, inner: 6, outer: 3 },
+    dust: { seed: 4, n: 170, long: 1.1, inner: 6, outer: 3 }, outer: { ...OUTER, dust: { seed: 21, n: 150, long: 0.9, inner: 3, outer: 2, puff: 4 } },
     look: () => ({ beam: 1.9, mark: 0.88, gain: 1.45, amb: 0.1, deep: 1.6, light: [0.55, 0.75, 0.35] }),
   },
   // the storm: it turns slowly (its calm), and now and then a burst comes out of that (see `burst`)
   thinking: {
     label: 'Thinking', seconds: 4, storm: true, view: STORM(0), dotted: true, specks: 10, stars: 66, sky: 4, flow: 1,
-    dust: { seed: 9, n: 130, long: 1.1, inner: 2, outer: 1, arms: 0.7, puff: 11 },
+    dust: { seed: 9, n: 130, long: 1.1, inner: 2, outer: 1, arms: 0.7, puff: 11 }, outer: { ...OUTER, dust: { seed: 21, n: 150, long: 0.9, inner: 1, outer: 1, puff: 4 } },
     look: () => ({ beam: 1.9, mark: 0.93, gain: 1.4, amb: 0.1, deep: 1.5, light: [0.55, 0.75, 0.35] }),
   },
   tool: {
@@ -139,6 +142,29 @@ function dots(state, cols, rows, sub) {
     }
   }
   return new Map([...at].map(([i, m]) => [i, ['', '.', '\u00b7', ':'][m]]))
+}
+
+/**
+ * The outer dust: thin and faint, round the ring and far out in front of it, as in Luminet's picture. How much of it lies in each cell:
+ * it goes on from the ring's edge, `wide` to the sides, where it ends round, and far toward us, in a few bands. `map` is its streaks.
+ * Seen straight on, for it is too far out for its light to be bent much; `S`, what each point of the picture looks at, says what hides it.
+ */
+function outer({ wide, down, up }, { tilt, roll, span, cx, cy, R, a }, S, map, cols, rows, sub) {
+  const g = new Float32Array(cols * rows), st = Math.sin(rad(tilt)), cr = Math.cos(rad(roll)), sr = Math.sin(rad(roll)), k = span / cols, n = sub * sub, from = R + a - 0.5
+  S.forEach((s, i) => {
+    if (s.hit) return
+    const cell = Math.floor(i / n), q = i % n, U = ((cell % cols) + ((q % sub) + 0.5) / sub - cols / 2) * k - cx, V = -((Math.floor(cell / cols) + (Math.floor(q / sub) + 0.5) / sub - rows / 2) * k * 2) - cy
+    const x = U * cr - V * sr, v = U * sr + V * cr, z = -v / st
+    if (v > 0 && (s.fell || s.b < 3.3)) return
+    // which of the ellipses, from the ring's edge (0) to its own (1), goes through here
+    const far = (v > 0 ? up : down) / st, at = t => (x / (from + (wide - from) * t)) ** 2 + (z / (from + (far - from) * t)) ** 2
+    if (at(1) >= 1 || at(0) < 1) return
+    let lo = 0, hi = 1
+    for (let m = 0; m < 9; m++) { const t = (lo + hi) / 2; at(t) > 1 ? (lo = t) : (hi = t) }
+    const band = 0.66 + 0.34 * Math.cos(TAU * (3 * lo - 0.12)), edge = 1 - soft(lo, 0.93, 1)
+    g[cell] += ((1 - 0.6 * lo) * band * edge * (0.06 + 0.94 * Math.min(2, map(2 * lo - 1, Math.atan2(z / far, x / wide)))) * (1 + (0.25 * x) / wide)) / n
+  })
+  return g
 }
 
 const NR = 40, NP = 512
@@ -338,7 +364,7 @@ const roundsAt = (() => {
   return t => { const x = (t / BURST) * n, i = Math.min(n - 1, Math.floor(x)); return t / CALM_S + more * (sum[i] + (sum[i + 1] - sum[i]) * (x - i)) }
 })()
 const burst = {
-  label: 'Burst', dotted: true, specks: 10, stars: 66, sky: 4, dust: STATES.thinking.dust,
+  label: 'Burst', dotted: true, specks: 10, stars: 66, sky: 4, dust: STATES.thinking.dust, outer: STATES.thinking.outer,
   turn: u => roundsAt(u * BURST), view: u => STORM(surgeAt(u * BURST))(u),
   look: u => {
     const t = u * BURST, s = surgeAt(t), out = soft(t, PEAK - 1.1, PEAK + 0.2) * (1 - soft(t, PEAK + 1.1, BURST - 0.6)), front = 1.25 - 2.5 * soft(t, 0.5, PEAK)
@@ -363,7 +389,7 @@ const WISPS = (() => {
     return Array.from({ length: 620 }, (_, i) => {
       const s = strands[i % 4], at = BLOWS * (i + R()) / 620, stray = i % 9 === 0
       const torn = Math.max(0, 0.62 + 0.5 * Math.sin(s.torn + 9 * at) + 0.35 * Math.sin(2.3 * s.torn + 21 * at)) // thick and thin along the strand
-      return { side, at, s, v: 9 + 0.8 * Math.sin(s.torn + 5 * at) + 0.5 * gauss(), off: (stray ? 1 : 0.16) * gauss(), size: 0.7 + 0.6 * R(), w: (stray ? 0.35 : torn) * (0.5 + 0.7 * R()) * Math.min(1, at / 0.15, (BLOWS - at) / 0.5) }
+      return { side, at, s, v: 10 + 0.8 * Math.sin(s.torn + 5 * at) + 0.5 * gauss(), off: (stray ? 1 : 0.16) * gauss(), size: 0.7 + 0.6 * R(), w: (stray ? 0.35 : torn) * (0.5 + 0.7 * R()) * Math.min(1, at / 0.15, (BLOWS - at) / 0.5) }
     })
   })
 })()
@@ -388,7 +414,7 @@ function jets(t, { roll, span, cx, cy }, cols, rows) {
 
 function hole(state, cols, rows, seconds, still = null, dotsOf = [state]) {
   const N = Math.round(seconds * FPS), sub = 4, n = sub * sub, streaks = dust(state.dust), size = (cols * rows) / (COLS * ROWS), loose = state.drift ? drifting(state.specks * size, state.dust.seed, Math.round(state.stars * size), state.drift) : specks(Math.round(state.specks * size), state.dust.seed, state.stars && Math.round(state.stars * size), state.sky)
-  const ringed = state.dotted ? dots(dotsOf[0], cols, rows, sub) : new Map(), { faint = 3, flow = 2 } = state
+  const around = state.outer ? dust(state.outer.dust) : null, ringed = state.dotted ? dots(dotsOf[0], cols, rows, sub) : new Map(), { faint = 3, flow = 2 } = state
   let fixed = null, was = ''
   return (still === null ? Array.from({ length: N }, (_, f) => f) : [still]).map(f => {
     const u = f / N, view = state.view(u), turned = (state.turn ?? (x => x))(u), key = JSON.stringify(view)
@@ -408,13 +434,14 @@ function hole(state, cols, rows, seconds, still = null, dotsOf = [state]) {
       if (o < wide && !s.low) g[cell] += (ring * (1 - o / wide)) / n
       else if (!s.fell && s.b > 3.2) clear[cell] += 1 / n
     })
+    const haze = around && outer(state.outer, view, S, around(turned), cols, rows, sub)
     const sky = layer(cols, rows), jet = state.jets && jets(state.jets(u), view, cols, rows)
     loose(sky.put, state.drift ? u : turned, view, cols, rows, state.jets ? turned : flow * u)
     return Array.from({ length: rows }, (_, r) => {
       let l = ''
       for (let c = 0; c < cols; c++) {
         const i = r * cols + c, lit = 12 * (1 - Math.exp(-g[i] * gain * 2)), speck = clear[i] > 0.99 ? Math.min(faint, sky.g[i]) : 0
-        let v = Math.max(lit < least ? 0 : lit, speck < 0.6 ? 0 : speck)
+        let v = Math.max(lit < least ? 0 : lit, speck < 0.6 ? 0 : speck, haze ? Math.min(6, HAZE * haze[i]) : 0)
         if (jet) {
           // the upper one comes toward us in front of the dust behind the hole, the lower one from behind the dust in front of it
           const G = jet[1][i] + jet[-1][i] * (1 - front[i]), smoke = 8.5 * (1 - Math.exp(-1.3 * G)), over = Math.min(0.8, 1.3 * G)
