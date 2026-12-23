@@ -748,11 +748,10 @@ test('what comes next on a course: it hides only once it has been at rest for th
     }
     const apart = (ts: number[]) => ts.slice(1).map((t, i) => t - ts[i]!)
     expect(Math.min(...apart(hunts))).toBeGreaterThan(8_000)
-    // mostly it lunges out of hiding; that it tugs something loose with two arms is the rarest of all
+    // mostly it hunts out of hiding, and none of its ways is seldom to be seen
     expect(ways.stalk!).toBeGreaterThan(ways.lunge!)
-    expect(ways.lunge!).toBeGreaterThan(ways.grab!)
-    expect(ways.grab!).toBeGreaterThan(0)
-    expect(ways.grab!).toBeLessThan(hunts.length / 4)
+    expect(ways.stalk!).toBeGreaterThan(ways.grab!)
+    expect(Math.min(ways.lunge!, ways.grab!)).toBeGreaterThan(hunts.length / 10)
     if (!calm) {
       expect(hides).toEqual([])
       continue

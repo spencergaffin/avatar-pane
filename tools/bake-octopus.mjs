@@ -152,34 +152,23 @@ const ERRANDS = {
 }
 /** One sets out every so many seconds, and how long it is out, from and to: so there are nearly always one or two, never more than three. */
 const EVERY = 4, OUT = [5.4, 7]
-/**
- * How it bears itself as it hunts: it hangs over what is below like a threat. It has come nearer (`near`) and tips forward (`tips`), the web between its legs
- * is spread like a hood (`hood`), and the legs that are not out stand up from it in high arches, `much` of the way, their ends hanging ready, and all of that flows.
- */
-const LOOMS = { near: 1.06, tips: 0.14, hood: 1.28, much: 0.72 }
 function foraging({ seconds, seed, ...rest }) {
   const R = rng(seed), S = round({ seconds, seed, strokes: Math.max(1, Math.round((3 * seconds) / 20)), roam: 0.6, lift: 11, ...rest }), names = Object.keys(ERRANDS), n = Math.max(1, Math.round(seconds / EVERY))
-  const legs = Array.from({ length: 8 }, (_, i) => { const { root } = S.build(i); return { x: root[0] / 13, z: root[2] / 13, turn: 0.24 * (R() - 0.5), p: R(), k: 2 + (i % 3), errand: null } })
+  const legs = Array.from({ length: 8 }, (_, i) => { const { root } = S.build(i); return { x: root[0] / 13, z: root[2] / 13, turn: 0.24 * (R() - 0.5), p: R(), errand: null } })
   // the ones to the sides go, as they can be seen; by turns one on the left and one on the right, each once in a round
   const sides = [-1, 1].map(m => legs.filter(a => a.x * m > 0.3).sort((a, b) => a.p - b.p)), first = Math.floor(R() * 4)
   for (let k = 0; k < Math.min(n, 6); k++) { const leg = sides[(k + seed) % 2][Math.floor(k / 2) % 3]; if (leg && !leg.errand) leg.errand = { does: names[(k + first) % 4], at: ((k + 0.4 * R()) * seconds) / n, own: Math.min(mix(...OUT, R()), seconds * 0.8), beat: 0.3 + 0.1 * R(), way: R() < 0.5 ? -1 : 1, big: 0.8 + 0.4 * R() } }
   /** How much a leg is out on its errand, and how much it has drawn in at the end of that, at a place along it: it sets out root first. */
-  const poised = (b, a, s, t) => {
-    // (those before its face, and in the middle, stand lower)
-    const high = soft(Math.abs(a.x), 0.2, 0.75) * (1 - 0.5 * soft(a.z, 0.2, 0.7)), u = (t - 1.6 * s) / seconds, wave = Math.sin(TAU * (a.k * u - 0.7 * s + a.p))
-    const tilt = mix(mix(1.15, -0.5 + 0.18 * Math.sin(TAU * (u + a.p)), high), mix(1.35, 1.62, soft(s, 0.5, 1)), soft(s, 0.1 + 0.08 * high, 0.42 + 0.14 * high)) + 0.42 * s ** 0.7 * wave
-    const h = unit([(1.25 + 0.2 * high) * a.x + 0.6 * a.turn, 0, 0.7 * a.z])
-    return lying(b, unit([h[0] * Math.cos(tilt) + 0.16 * a.x * soft(s, 0.3, 0.7), Math.sin(tilt), h[2] * Math.cos(tilt)]), LOOMS.much * soft(s, 0, 0.12))
-  }
   const away = (e, s, t) => { const x = (((t - e.at) % seconds) + seconds) % seconds, y = x - 0.9 * s; return { x, out: ease(y, 0, 2.7) * (1 - ease(y, e.own - 2.2, e.own + 0.9)), back: ease(x + 0.5 * s, e.own - 3, e.own - 0.2) } }
   return {
     ...S, nod: t => S.nod(t) - 0.3, // it looks down at what they do
-    near: t => S.near(t) * LOOMS.near, lean: t => S.lean(t) + LOOMS.tips, hood: LOOMS.hood,
+    /** Which one of those ahead of it is out at the moment, if any is: the one it feels its way with. */
+    feels: t => legs.reduce((best, a, i) => { const o = a.errand && a.x > 0.3 ? away(a.errand, 0.5, t).out : 0; return o > best[1] ? [i, o] : best }, [null, 0.3])[0],
     build: i => { const b = S.build(i); return { ...b, room: 12 + 0.7 * b.room } },
     // each thinks for itself, and that shows: what the end of one that is out feels runs up it as a light, and once it has found something it is all lit
     glow(i, s, t) { const e = legs[i].errand; if (!e) return -0.2; const { x, out, back } = away(e, s, t); return -0.2 + out * mix(1.3 * bump((((s * 0.7 + 0.42 * x) % 1) + 1) % 1, 0.5, 0.16), 0.8 * soft(s, 0.1, 0.6), back) },
     bend(i, s, t) {
-      const a = legs[i], e = a.errand, { x, out, back } = e ? away(e, s, t) : { out: 0 }, b = poised(S.bend(i, s, t), a, s, t)
+      const a = legs[i], e = a.errand, { x, out, back } = e ? away(e, s, t) : { out: 0 }, b = S.bend(i, s, t)
       if (!out) return b
       const three = l => mix(mix(l[0], l[1], soft(s, 0.04, 0.42)), l[2], soft(s, 0.4, 0.95)), { lies, out: far } = ERRANDS[e.does]
       // a wave runs down it all the while, as down the others
@@ -201,18 +190,18 @@ const SHORT_FORAGE = foraging({ seconds: 6, seed: 13, path: u => [22 + 10 * Math
 // ---- what can be done with a round: each gives something that is told by the moment as a round is ----
 
 /** The same, `by` seconds further on. */
-const later = (S, by) => ({ ...S, ...Object.fromEntries(['bag', 'dim', 'place', 'near', 'open', 'yaw', 'pitch', 'nod', 'lean', 'broad', 'sun'].map(k => [k, t => S[k](t + by)])), glow: (i, s, t) => S.glow(i, s, t + by), fold: (i, s, t) => S.fold(i, s, t + by), bend: (i, s, t) => S.bend(i, s, t + by), ...(S.holds ? { holds: t => S.holds(t + by) } : {}), ...(S.keeps ? { keeps: (i, t) => S.keeps(i, t + by) } : {}), ...(S.light ? { light: (t, ...at) => S.light(t + by, ...at) } : {}), ...(S.seen ? { seen: (t, ...at) => S.seen(t + by, ...at) } : {}) })
+const later = (S, by) => ({ ...S, ...Object.fromEntries(['bag', 'dim', 'place', 'near', 'open', 'yaw', 'pitch', 'nod', 'lean', 'broad', 'sun'].map(k => [k, t => S[k](t + by)])), build: (i, t = 0) => S.build(i, t + by), glow: (i, s, t) => S.glow(i, s, t + by), fold: (i, s, t) => S.fold(i, s, t + by), bend: (i, s, t) => S.bend(i, s, t + by), ...(S.holds ? { holds: t => S.holds(t + by) } : {}), ...(S.hood ? { hood: t => S.hood(t + by) } : {}), ...(S.keeps ? { keeps: (i, t) => S.keeps(i, t + by) } : {}), ...(S.light ? { light: (t, ...at) => S.light(t + by, ...at) } : {}), ...(S.seen ? { seen: (t, ...at) => S.seen(t + by, ...at) } : {}) })
 /** The same in a mirror. The arms are counted round it from the one that is nearest to where it was, on the side to which it turns. */
 const MIRROR = (() => { const at = SWIMS[0].build, a = Array.from({ length: 8 }, (_, i) => { const [x, , z] = at(i).root; return { i, a: Math.atan2(z, -x) } }).sort((p, q) => p.a - q.a); return Array.from({ length: 8 }, (_, i) => a[(i + 1) % 8].i) })()
 const flip = ([x, y, z]) => [-x, y, z] // (the web between the arms has its light from one place round them, 1, whichever way it faces)
-const mirrored = S => ({ ...S, sun: t => -S.sun(t), place: t => flip(S.place(t)), yaw: t => -S.yaw(t), lean: t => -S.lean(t), bag: t => -Math.PI - S.bag(t), build: i => { const b = S.build(MIRROR[i]); return { ...b, root: flip(b.root) } }, glow: (i, s, t) => S.glow(MIRROR[i], s, t), fold: (i, s, t) => S.fold(MIRROR[(i + 1) % 8], s, t), bend: (i, s, t) => { const b = S.bend(MIRROR[i], s, t); return { along: flip(b.along), under: flip(b.under) } }, ...(S.light ? { light: (t, i, q, a) => S.light(t, i < 0 ? i : MIRROR[i], q, a === 1 ? 1 : (TAU - a) % TAU) } : {}) })
+const mirrored = S => ({ ...S, sun: t => -S.sun(t), place: t => flip(S.place(t)), yaw: t => -S.yaw(t), lean: t => -S.lean(t), bag: t => -Math.PI - S.bag(t), build: (i, t) => { const b = S.build(MIRROR[i], t); return { ...b, root: flip(b.root) } }, glow: (i, s, t) => S.glow(MIRROR[i], s, t), fold: (i, s, t) => S.fold(MIRROR[(i + 1) % 8], s, t), bend: (i, s, t) => { const b = S.bend(MIRROR[i], s, t); return { along: flip(b.along), under: flip(b.under) } }, ...(S.light ? { light: (t, i, q, a) => S.light(t, i < 0 ? i : MIRROR[i], q, a === 1 ? 1 : (TAU - a) % TAU) } : {}) })
 /** Going over from one to another between the moments `from` and `to`: the body first, the arms' tips last, each arm in its own time. */
 const LAG = 1.1
 function between(A, B, from, to) {
   const e = (t, wait = 0) => ease(t - wait, from, to), own = i => 0.45 * ((i * 0.618) % 1), one = k => t => mix(A[k](t), B[k](t), e(t))
   const both = (a, b, w) => a.map((x, k) => mix(x, b[k], w))
   return {
-    seconds: A.seconds, drag: A.drag, hood: A.hood, place: t => both(A.place(t), B.place(t), e(t)), ...Object.fromEntries(['bag', 'dim', 'near', 'open', 'yaw', 'pitch', 'nod', 'lean', 'broad', 'sun'].map(k => [k, one(k)])),
+    seconds: A.seconds, drag: A.drag, place: t => both(A.place(t), B.place(t), e(t)), ...Object.fromEntries(['bag', 'dim', 'near', 'open', 'yaw', 'pitch', 'nod', 'lean', 'broad', 'sun'].map(k => [k, one(k)])),
     build: (i, t) => { const a = A.build(i, t), b = B.build(i, t), w = e(t); return { long: mix(a.long, b.long, w), room: mix(a.room, b.room, w), front: mix(a.front, b.front, w), root: both(a.root, b.root, w) } },
     glow: (i, s, t) => mix(A.glow(i, s, t), B.glow(i, s, t), e(t)), fold: (i, s, t) => mix(A.fold(i, s, t), B.fold(i, s, t), e(t)),
     bend(i, s, t) {
@@ -342,10 +331,10 @@ const lying = (b, to, w) => { const along = swing(b.along, to, w); return { alon
  * gone (`holds`: what it has caught, a bright bit); then they float loose, and are back at their search. LUNGE: in seconds, all of it.
  */
 const LUNGE = 7.4
-function lunging(S, at) {
+function lunging(S, at, hand = foremost(S, at)[0]) {
   const own = i => (i * 0.618) % 1, x = t => -12 * ease(t, 0, 0.9) * (1 - ease(t, 0.8, 1.5)) + 44 * ease(t, 0.8, 1.65) * (1 - ease(t, 1.9, LUNGE - 2.1)), y = t => -9 * ease(t, 0, 0.9) * (1 - ease(t, 0.85, 1.5)) + 10 * ease(t, 0.85, 1.65) * (1 - ease(t, 1.8, 4.2))
   const eats = t => bump(t, 3.05, 0.42) // the head goes down to meet it
-  const hand = foremost(S, at)[0], pulls = t => ease(t - at, 1.5, 3.1), off = t => ease(t - at, 3.1, 5.6)
+  const pulls = t => ease(t - at, 1.5, 3.1), off = t => ease(t - at, 3.1, 5.6)
   const own1 = { ...S, keeps: (i, t) => (i === hand ? pulls(t) * (1 - off(t)) : 0), place: t => { const [a, b, z] = S.place(t); return [a + x(t - at), b + y(t - at) + 5 * eats(t - at), z] } }
   const holds = holding(own1, hand, t => { const e = pulls(t); return { to: comesLoose([mix(218, UNDER[0], e), mix(120, UNDER[1], e) + 10 * Math.sin(Math.PI * e), mix(30, UNDER[2], e)], off(t)), bows: 0.45 + 0.35 * Math.sin(Math.PI * e), folds: e * (1 - off(t)) } })
   return {
@@ -377,9 +366,9 @@ const GRAB = 11.6
 const TUGS = [[4.0, 0.55, 13], [5.35, 0.42, 9], [6.75, 0.62, 25]], FREE = 6.7
 /** How long it takes to sweep it in, once it is loose. */
 const SWEEP = 1.2
-function grabbing(S, at) {
+function grabbing(S, at, hands = foremost(S, at).slice(0, 2)) {
   const pull = T => TUGS.reduce((n, [m, w, far]) => n + far * bump(T, m, w), 0), eats = T => bump(T, FREE + SWEEP, 0.5)
-  const hands = foremost(S, at).slice(0, 2), brings = t => ease(t - at, FREE - 0.2, FREE + SWEEP + 0.5), off = t => ease(t - at, FREE + SWEEP - 0.1, FREE + SWEEP + 2.9)
+  const brings = t => ease(t - at, FREE - 0.2, FREE + SWEEP + 0.5), off = t => ease(t - at, FREE + SWEEP - 0.1, FREE + SWEEP + 2.9)
   const out = {
     ...S, keeps: (i, t) => (hands.includes(i) ? brings(t) * (1 - off(t)) : 0), place: t => { const [a, b, z] = S.place(t), T = t - at; return [a + 10 * ease(T, 0.4, 2.8) * (1 - ease(T, 3.2, 5)) - pull(T) * ease(T, 0, 3) - 12 * ease(T, 5.9, 7.2) * (1 - ease(T, 7, GRAB - 2.1)), b - 0.28 * pull(T) * ease(T, 0, 3) + 5 * eats(T), z] },
     lean: t => S.lean(t) - 0.006 * pull(t - at) * ease(t - at, 0, 3), nod: t => S.nod(t) + 0.1 * ease(t - at, 1, 3) * (1 - ease(t - at, 6, 8)) + 0.12 * eats(t - at),
@@ -401,9 +390,60 @@ function grabbing(S, at) {
   }
 }
 
-/** It lies in wait first: melts into the background (see `hiding`), stays so for a moment, and is all there again as it darts out of that. STALK: how long before the lunge. */
-const STALK = 6.4
-const stalking = (S, at) => hiding(lunging(S, at + STALK), at, { goes: [0.1, 1.5, 2.6], comes: [STALK + 0.45, 0.55, 0.25], fades: 0.45 })
+/**
+ * The moment before it feeds: it hangs over what is there like a threat, a little nearer and lower, tipped forward, the web between its legs spread like a hood. All
+ * its legs but those it hunts with rear up and coil, their tips first, each at its own time and in its own way, and go on moving as they stand there; one goes on feeling
+ * about ahead. That lasts till it strikes, when they come loose again. SHAPES: how such a leg lies: the angle it sets out at (0: straight out, a quarter turn: down),
+ * how far it winds round from there to its tip, upward, and how much of that is near its tip. POSES: which leg does which, from the hindmost to the foremost, by turns one on this
+ * side of it and one on the far side; so it never stands there twice alike. (Those on this side, near its middle, stay low: they would be before its face.)
+ */
+const SHAPES = { rears: [0.8, -4, 1.15], loops: [0.65, -4.8, 1.1], sweeps: [1.2, -3.8, 1.8], hooks: [1, -3.8, 1.4], hangs: [1.35, -2.2, 2.6] }
+const POSES = [
+  ['sweeps', 'loops', 'hangs', 'rears', 'sweeps', 'loops', 'hooks', 'rears'],
+  ['rears', 'hooks', 'sweeps', 'loops', 'hangs', 'rears', 'sweeps', 'loops'],
+  ['loops', 'rears', 'hangs', 'hangs', 'sweeps', 'rears', 'rears', 'hooks'],
+  ['hooks', 'loops', 'sweeps', 'rears', 'hangs', 'hooks', 'loops', 'rears'],
+]
+/** `strikes`: how long after `at` it does. First the body, and the leg it feels with; then, over whatever the hunt itself does with the others, `coiled`. */
+function looming(S, at, strikes, feeler) {
+  const much = t => ease(t - at, 0.1, 3) * (1 - ease(t - at, strikes + 0.3, strikes + 3.2))
+  return {
+    ...S, place: t => { const [x, y, z] = S.place(t), m = much(t); return [x - 14 * m, y + 50 * m, z] }, near: t => S.near(t) * (1 + 0.06 * much(t)), lean: t => S.lean(t) + 0.13 * much(t), hood: t => 1 + 0.25 * much(t),
+    bend(i, s, t) {
+      const b = S.bend(i, s, t); if (i !== feeler) return b
+      const w = ease(t - at - 0.5 * s, 0, 2) * (1 - ease(t - at, strikes + 2, strikes + 3.2)); if (w <= 0) return b
+      const [x, , z] = S.build(i, t).root, wave = Math.sin(TAU * (0.42 * t - 0.75 * s)), tilt = mix(0.12, 1.15, soft(s, 0, 0.95)) + 0.34 * s ** 0.7 * wave
+      const h = unit([1.3 * Math.max(x, 5) / 13, 0, 0.6 * z / 13 + 0.3 * s * Math.sin(TAU * (0.31 * t - 0.5 * s))])
+      return lying(b, unit([h[0] * Math.cos(tilt), Math.sin(tilt), h[2] * Math.cos(tilt)]), w)
+    },
+  }
+}
+function coiled(S, at, strikes, hands, pose) {
+  const roots = Array.from({ length: 8 }, (_, i) => S.build(i, at).root), rank = roots.map(([x]) => roots.filter(o => o[0] < x).length), R = rng(31 * pose + 7)
+  const legs = roots.map(([x, , z], i) => { const [from, winds, late] = SHAPES[POSES[pose % POSES.length][rank[i]]]; return { from: from + 0.24 * (R() - 0.5), winds: winds * (0.88 + 0.24 * R()), late, wait: 0.5 * R(), lets: 0.35 * R(), p: R(), pace: 0.22 + 0.12 * R(), h: unit([(1.25 * x) / 13 + 0.4 * Math.sign(x), 0, (0.4 * z) / 13]) } })
+  return {
+    // (they draw themselves together as they coil)
+    ...S, build: (i, t) => { const b = S.build(i, t); return hands.includes(i) ? b : { ...b, long: b.long * (1 - 0.18 * ease(t - at, 0.3, 3.6) * (1 - ease(t - at, strikes + 0.3, strikes + 3.8))) } },
+    bend(i, s, t) {
+      const b = S.bend(i, s, t), a = legs[i], T = t - at; if (hands.includes(i)) return b
+      const w = ease(T - a.wait - 0.9 * (1 - s), 0, 2.7) * (1 - ease(T - a.lets - 0.8 * s, strikes + 0.3, strikes + 3.2)); if (w <= 0) return b
+      const g = a.from + a.winds * s ** a.late + (0.16 + 0.24 * s) * Math.sin(TAU * (a.pace * t - 0.6 * s + a.p)), along = rolled(b.along, a.h, g, w)
+      // their suckers are outside, and turned a little to us
+      const out = [-Math.sin(g) * a.h[0], Math.cos(g), 0.8 - Math.sin(g) * a.h[2]], under = add(b.under.map(x => x * (1 - w)), unit(out), w)
+      return { along, under: unit(add(under, along, -dot(under, along))) }
+    },
+  }
+}
+/** What it does to feed, the threat and all, from the moment `at` on. by: which leg gets it, the one that it feels its way with (`feels`), or the foremost; pose: which of POSES; does: `lunge` or `grab`. READY: how long it stands there before that. */
+const READY = { lunge: 4.2, grab: 1.8 }
+function feeding(S, at, { by = 'feels', pose = 0, does = 'lunge' } = {}) {
+  const strikes = READY[does], first = foremost(S, at), one = (by === 'feels' ? S.feels(at + 1.2) : null) ?? first[0], hands = does === 'grab' ? [one, first.find(i => i !== one)] : [one]
+  const L = looming(S, at, strikes + (does === 'grab' ? 4.4 : 0), one), hunt = does === 'grab' ? grabbing(L, at + strikes, hands) : lunging(L, at + strikes, one)
+  return coiled(hunt, at, strikes + (does === 'grab' ? 4.4 : 0), hands, pose)
+}
+/** It lies in wait first: melts into the background (see `hiding`), stays so for a moment, rears up unseen, and is all there again just before it darts out of that. STALK: how long before it begins to rear up. */
+const STALK = 4.3
+const stalking = (S, at, how) => hiding(feeding(S, at + STALK, how), at, { goes: [0.1, 1.5, 2.6], comes: [STALK + (how.does === 'grab' ? 1.6 : 2.5), 0.7, 0.5], fades: 0.6 })
 
 /** How much an arm stays behind where the body went: one that holds something as it folds goes with the body. */
 const trails = (S, i, t) => (S.drag ?? 0.8) * (1 - (S.keeps?.(i, t) ?? 0))
@@ -547,7 +587,7 @@ export function draw(S, t, w, h, look) {
     }
   }
   // the web between them
-  const n = 10, m = 16, reach = WEB * (S.hood ?? 1)
+  const n = 10, m = 16, reach = WEB * (S.hood?.(t) ?? 1)
   who = 9
   arms.forEach((A, i) => {
     const B = arms[(i + 1) % 8], P = []
@@ -659,6 +699,8 @@ function swimsOff(S) {
     },
   }
 }
+/** As it swims off it melts away, too, as in `hiding`, and is not back. */
+const MELTS = { goes: [0.7, 0.9, 1], comes: [99, 0, 0] }
 /** The cloud of ink, as as many specks as the flock has birds, and how it becomes that. */
 const INK = { from: 0.25, puffs: 28, lasts: 2.4, closes: [2.85, 3.5], out: 1.7, meets: 4, lifts: 3.2, turns: 3.1 }
 function ink(S, flock) {
@@ -691,7 +733,7 @@ const over = (body, smoke, shut, cols) => body.map((v, i) => {
 })
 /** Its frames: those until there is only the flock, and then once round of that. */
 export function leaves(cols = COLS, rows = ROWS) {
-  const flock = murmuration({ ...FLOCK, fps: FPS, cols, rows }), S = swimsOff(later(SWIMS[0], 9)), cloud = ink(S, flock), once = Math.round(LEAVES * FPS)
+  const flock = murmuration({ ...FLOCK, fps: FPS, cols, rows }), S = hiding(swimsOff(later(SWIMS[0], 9)), 0, MELTS), cloud = ink(S, flock), once = Math.round(LEAVES * FPS)
   return {
     n: once + flock.N, once,
     frame(f) {
@@ -752,28 +794,33 @@ const HUNTS = [
   { kind: 'turn', from: 0, at: 11, to: 2, into: 1 },
   { kind: 'turn', from: 1, at: 7, to: 0, into: 14 },
   { kind: 'turn', from: 2, at: 11, to: 1, into: 11.1 },
-  { kind: 'lunge', from: 0, at: 4 },
-  { kind: 'lunge', from: 0, at: 14 },
-  { kind: 'lunge', from: 1, at: 5 },
-  { kind: 'lunge', from: 1, at: 16 },
-  { kind: 'lunge', from: 2, at: 2.5 },
-  { kind: 'lunge', from: 2, at: 13 },
-  { kind: 'stalk', from: 0, at: 1 },
-  { kind: 'stalk', from: 1, at: 9 },
-  { kind: 'stalk', from: 2, at: 5 },
-  { kind: 'grab', from: 0, at: 9.5 },
-  { kind: 'grab', from: 1, at: 2.5 },
-  { kind: 'grab', from: 2, at: 16.5 },
-  { kind: 'stalk', from: 0, at: 11.5 },
-  { kind: 'stalk', from: 1, at: 18 },
-  { kind: 'stalk', from: 2, at: 13.5 },
+  // (they set out when one of its legs is feeling about ahead: that is the one that gets it, now and then another: see `feeding`)
+  { kind: 'lunge', from: 0, at: 1.5, pose: 0 },
+  { kind: 'lunge', from: 0, at: 3.6, pose: 3 },
+  { kind: 'lunge', from: 0, at: 12.5, by: 'foremost', pose: 2 },
+  { kind: 'lunge', from: 1, at: 15, pose: 1 },
+  { kind: 'lunge', from: 1, at: 3, by: 'foremost', pose: 0 },
+  { kind: 'lunge', from: 2, at: 2.5, pose: 2 },
+  { kind: 'stalk', from: 0, at: 14.5, pose: 2 },
+  { kind: 'stalk', from: 0, at: 18.4, pose: 1 },
+  { kind: 'stalk', from: 1, at: 11, pose: 3 },
+  { kind: 'stalk', from: 1, at: 2, does: 'grab', pose: 1 },
+  { kind: 'stalk', from: 2, at: 18, pose: 0 },
+  { kind: 'stalk', from: 2, at: 7, does: 'grab', pose: 2 },
+  { kind: 'grab', from: 0, at: 19, pose: 1 },
+  { kind: 'grab', from: 0, at: 10, pose: 0 },
+  { kind: 'grab', from: 1, at: 17, pose: 2 },
+  { kind: 'grab', from: 1, at: 7, pose: 3 },
+  { kind: 'grab', from: 2, at: 4, pose: 1 },
+  { kind: 'grab', from: 2, at: 19, pose: 0 },
 ]
-const HUNTING = { lunge: lunging, grab: grabbing, stalk: stalking }
+const HUNTING = { lunge: feeding, grab: feeding, stalk: stalking }
 /** A clip as something to be drawn, from 0 on, how many frames it has, and the frame of the round it comes to that is next. */
-export function clip({ kind, from, at, to = from, into = at, arm = 1, stays = 0 }, swims = SWIMS) {
+export function clip({ kind, from, at, to = from, into = at, arm = 1, stays = 0, does = kind, ...how }, swims = SWIMS) {
+  const feeds = does === 'grab' ? READY.grab + GRAB : READY.lunge + LUNGE
   const [sets, took] = kind === 'turn' && from !== FRONT ? [0.2, 5.4] : kind === 'link' && from !== FRONT ? [0.2, 3.2] : [0.2, 4.2]
-  const alone = { touch: TOUCH, push: PUSH, tread: TREAD, lunge: LUNGE, grab: GRAB, stalk: STALK + LUNGE, hide: HIDE + stays }[kind], n = Math.round(FPS * (alone ?? took + settled + 0.45)), A = later(swims[from], at), B = later(kind === 'turn' ? mirrored(swims[to]) : swims[to], into)
-  return { S: kind === 'touch' ? later(touching(swims[from], at, arm), at) : HUNTING[kind] ? later(HUNTING[kind](swims[from], at), at) : kind === 'hide' ? later(hiding(swims[from], at, { stays }), at) :
+  const alone = { touch: TOUCH, push: PUSH, tread: TREAD, lunge: feeds, grab: feeds, stalk: STALK + feeds, hide: HIDE + stays }[kind], n = Math.round(FPS * (alone ?? took + settled + 0.45)), A = later(swims[from], at), B = later(kind === 'turn' ? mirrored(swims[to]) : swims[to], into)
+  return { S: kind === 'touch' ? later(touching(swims[from], at, arm), at) : HUNTING[kind] ? later(HUNTING[kind](swims[from], at, { ...how, does: does === 'grab' ? 'grab' : 'lunge' }), at) : kind === 'hide' ? later(hiding(swims[from], at, { stays }), at) :
     alone ? later(working(swims[from], at, kind), at) : between(A, B, sets, took), n, from, at: Math.round(at * FPS), to, into: (Math.round(into * FPS) + n) % (swims[to].seconds * FPS), kind }
 }
 
@@ -819,4 +866,4 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   }]))
   writeFileSync(join(dir, 'skin.json'), JSON.stringify({ background: '#04110b', draw: COLS, modes }))
 }
-export { hiding, FORAGES, HUNTS, lunging, grabbing, stalking, holding, UNDER, GRIP, SWIMS, SHORT_SWIM, CLIPS, later, mirrored, between, touching, swimsOff }
+export { hiding, feeding, READY, POSES, foremost, FORAGES, HUNTS, lunging, grabbing, stalking, holding, UNDER, GRIP, SWIMS, SHORT_SWIM, CLIPS, later, mirrored, between, touching, swimsOff }

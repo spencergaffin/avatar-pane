@@ -68,8 +68,8 @@ const TOUCHES = 70 * S
 const WORKS = { rest: 30 * S, busy: 11 * S } as const
 /** Nor so soon after the last thing it hunted, as it forages. */
 const HUNTS = 8 * S
-/** How likely it is to go after something in each of its ways: a lunge; much more seldom, something it has to tug loose with two arms; most often, a lunge out of hiding. */
-const WAYS = { lunge: 1.7, grab: 0.95, stalk: 5.5 } as const
+/** How likely it is to go after something in each of its ways: a lunge; something it has to tug loose with two arms; most often, one of these out of hiding. */
+const WAYS = { lunge: 1.7, grab: 3.5, stalk: 7 } as const
 /** It hides once it has been at rest for so long, and then again now and then, not before so long since the last time. */
 export const HIDES = { first: 210 * S, again: 300 * S } as const
 
