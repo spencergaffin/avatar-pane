@@ -650,7 +650,9 @@ function film(frames: string[], look: SvgLook, stands?: string[], middle?: numbe
     step: FRAME.height / fit,
     fit, place: `scale(${fx(fit, 9)})`, inner: ` transform="translate(${fx(tx / fit, 4)} ${fx(ty / fit, 4)})"`,
     w, h, x0,
-    glow: glowOf(look.glow, w / 40, { x: x0 - 40, y: -40, w: w + 80, h: h + 80 }),
+    // (all of the box, told in what `place` makes of it: `inner` comes after. What lies outside is not drawn at all. Above and below it
+    // ends with the box: there the frames before and after lie, whose glow is not to be seen in this one.)
+    glow: glowOf(look.glow, w / 40, { x: -40, y: 0, w: FRAME.width / fit + 80, h: FRAME.height / fit }),
   }
   films.set(frames, { glow: look.glow, film: made })
   return made

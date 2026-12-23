@@ -912,6 +912,22 @@ test('a loop in several drawings goes on without a hop or a gap, though the cloc
   })
 })
 
+test('the glow works on all of the box, wherever a loop\'s grid lies in it: what is outside of its area is not drawn', () => {
+  const look = { background: '#04110b', ink: '#bdf7c8', mid: '', faint: '', ramp: null, glow: 0.25 }
+  for (const [cols, rows] of [[88, 36], [72, 30], [48, 20], [30, 40], [120, 12]] as const)
+    for (const middle of [undefined, cols, 0]) {
+      const frames = Array.from({ length: 40 }, (_, i) => Array.from({ length: rows }, () => '#'.repeat(cols - (i % 7))).join('\n'))
+      for (const draw of loopDrawings(frames, { intro: [], loop: frames.map((_, i) => i) }, 1000 / 30, look, {}, 60000, undefined, middle)) {
+        const svg = draw(500), scale = Number(/<g transform="scale\(([\d.]+)\)"><g filter="url\(#g\)">/.exec(svg)![1])
+        const [x, y, w, h] = /<filter id="g" filterUnits="userSpaceOnUse" x="([-\d.]+)" y="([-\d.]+)" width="([\d.]+)" height="([\d.]+)"/.exec(svg)!.slice(1).map(n => Number(n) * scale) as [number, number, number, number]
+        expect(x).toBeLessThan(0.1)
+        expect(x + w).toBeGreaterThan(559.9)
+        expect(y).toBeLessThan(0.1)
+        expect(y + h).toBeGreaterThan(461.8)
+      }
+    }
+})
+
 test('what stands still in a loop is drawn once, and nothing is lost', () => {
   const { moving, still } = apartStill(['.  a\n:', '.  b\n:', '. cb\n:'])
   expect(still).toBe('.\n:')
