@@ -356,28 +356,31 @@ function lunging(S, at) {
 
 /**
  * Something that won't come loose, from the moment `at` on: its two foremost arms float out to it, one over it and one from below, and close on it. It tugs, the
- * whole body going back with that and giving again, no two tugs alike; at the last one it comes free, and both arms bring it in to the mouth. GRAB: in seconds.
+ * whole body going back with that and giving again, no two tugs alike; at the last one it comes free, and both arms sweep it in
+ * under the web, where it is gone behind them. GRAB: in seconds.
  */
-const GRAB = 12.4
+const GRAB = 11.6
 /** When each tug is at its strongest, how long it lasts, and how far back it takes the body; FREE: when it comes loose. */
 const TUGS = [[4.0, 0.55, 13], [5.35, 0.42, 9], [6.75, 0.62, 25]], FREE = 6.7
+/** Where it goes, in the body's own frame: in under the legs, not all the way to the mouth; and how long that takes. */
+const UNDER = [44, 66, -12], SWEEP = 1.2
 function grabbing(S, at) {
-  const pull = T => TUGS.reduce((n, [m, w, far]) => n + far * bump(T, m, w), 0), eats = T => bump(T, 8.75, 0.5)
-  const hands = foremost(S, at).slice(0, 2), brings = t => ease(t - at, FREE - 0.1, FREE + 1.9), off = t => ease(t - at, FREE + 2.1, FREE + 4.9)
+  const pull = T => TUGS.reduce((n, [m, w, far]) => n + far * bump(T, m, w), 0), eats = T => bump(T, FREE + SWEEP, 0.5)
+  const hands = foremost(S, at).slice(0, 2), brings = t => ease(t - at, FREE - 0.2, FREE + SWEEP + 0.5), off = t => ease(t - at, FREE + SWEEP - 0.1, FREE + SWEEP + 2.9)
   const out = {
     ...S, keeps: (i, t) => (hands.includes(i) ? brings(t) * (1 - off(t)) : 0), place: t => { const [a, b, z] = S.place(t), T = t - at; return [a + 10 * ease(T, 0.4, 2.8) * (1 - ease(T, 3.2, 5)) - pull(T) * ease(T, 0, 3) - 12 * ease(T, 5.9, 7.2) * (1 - ease(T, 7, GRAB - 2.1)), b - 0.28 * pull(T) * ease(T, 0, 3) + 5 * eats(T), z] },
     lean: t => S.lean(t) - 0.006 * pull(t - at) * ease(t - at, 0, 3), nod: t => S.nod(t) + 0.1 * ease(t - at, 1, 3) * (1 - ease(t - at, 6, 8)) + 0.12 * eats(t - at),
   }
   // where it is stuck: ahead, in the box; it gives a little with every tug
   const [x0, y0] = S.place(at + 3.6), G = [Math.min(212, x0 + 196), y0 + 128]
-  const thing = t => { const T = t - at, e = ease(T, FREE, FREE + 2), [x, y, z] = unseen(out, t, [G[0] - 0.3 * pull(T) * (1 - e), G[1] - 0.12 * pull(T) * (1 - e)], 22); return [mix(x, MOUTH[0], e), mix(y, MOUTH[1], e) + 8 * Math.sin(Math.PI * e), mix(z, MOUTH[2], e)] }
+  const thing = t => { const T = t - at, e = ease(T, FREE, FREE + SWEEP + 0.1), [x, y, z] = unseen(out, t, [G[0] - 0.3 * pull(T) * (1 - e), G[1] - 0.12 * pull(T) * (1 - e)], 22); return [mix(x, UNDER[0], e), mix(y, UNDER[1], e) + 8 * Math.sin(Math.PI * e), mix(z, UNDER[2], e)] }
   const holds = hands.map((i, k) => holding(out, i, t => ({ to: comesLoose(thing(t), off(t)), bows: k ? mix(-1.75, -0.7, brings(t)) - 0.3 * Math.sin(Math.PI * brings(t)) : mix(0.8, 0.35, brings(t)) + 0.35 * Math.sin(Math.PI * brings(t)), folds: brings(t) * (1 - off(t)), wave: 0.34 })))
   return {
-    ...out, holds: t => ({ arm: hands[0], p: thing(t), big: 13 * ease(t - at, 0.5, 2.6) * (1 - ease(t - at, FREE + 1.8, FREE + 2.5)) }),
+    ...out, holds: t => ({ arm: hands[0], p: thing(t), big: 13 * ease(t - at, 0.5, 2.6) * (1 - ease(t - at, FREE + SWEEP - 0.45, FREE + SWEEP)), over: 60 * (1 - ease(t - at, FREE + 0.3, FREE + SWEEP - 0.3)) }),
     glow: (i, s, t) => S.glow(i, s, t) + (hands.includes(i) ? 0.6 * bump(t - at + 0.6 * s, 3.4, 0.5) + 0.04 * pull(t - at - 0.3 * (1 - s)) : 0),
     bend(i, s, t) {
       const b = S.bend(i, s, t), T = t - at, k = hands.indexOf(i)
-      if (k >= 0) { const w = ease(T - 0.7 * s - 0.35 * k, 0.1, 2.2) * (1 - ease(T - 0.6 * (1 - s) - 0.3 * k, FREE + 2.6, GRAB - 1)); return w > 0 ? lying(b, holds[k](s, t), w) : b }
+      if (k >= 0) { const w = ease(T - 0.7 * s - 0.35 * k, 0.1, 2.2) * (1 - ease(T - 0.6 * (1 - s) - 0.3 * k, FREE + SWEEP + 0.7, GRAB - 1)); return w > 0 ? lying(b, holds[k](s, t), w) : b }
       // the others brace themselves a little against it, each a moment after the one before
       const by = 0.012 * pull(T - 0.25 * ((i * 0.618) % 1) - 0.4 * s) * soft(s, 0, 0.3) * ease(T, 0, 3)
       return by > 1e-4 ? lying(b, unit(add(b.along, [0.7, 0.35, 0], by)), 1) : b
@@ -522,7 +525,7 @@ export function draw(S, t, w, h, look) {
     })
   })
   const held = S.holds?.(t)
-  if (held?.big > 1) { who = held.arm + 1; bead(add(held.p ?? arms[held.arm][Math.round(GRIP * STEPS)].p, [0, 0, 1], 60), held.big, 1.5) }
+  if (held?.big > 1) { who = held.arm + 1; bead(add(held.p ?? arms[held.arm][Math.round(GRIP * STEPS)].p, [0, 0, 1], held.over ?? 60), held.big, 1.5) }
   function bead(p, r, tone) {
     const [x, y, z] = see(p), rx = r * sx * size, ry = r * sy * size
     for (let Y = Math.max(0, Math.floor(y - ry)); Y <= Math.min(h - 1, y + ry); Y++) for (let X = Math.max(0, Math.floor(x - rx)); X <= Math.min(w - 1, x + rx); X++) {
@@ -725,7 +728,7 @@ const CLIPS = [
   // (for longer or shorter, by chance: each round has a few that differ in nothing else)
   ...[[0, 6, 5, 8.2, 11.4], [1, 15, 5.6, 8.8, 12], [2, 10, 6.3, 7.6, 10.1], [FRONT, 8, 6.9, 9.5, 10.7]].flatMap(([from, at, ...stays]) => stays.map(s => ({ kind: 'hide', from, at, stays: s }))),
 ]
-/** The same of foraging: on to another spot, round to the other side, and the odd lunge, now and then out of hiding; more seldom there is something to be tugged loose. */
+/** The same of foraging: on to another spot, round to the other side, and the odd lunge, often out of hiding; more seldom there is something to be tugged loose. */
 const HUNTS = [
   { kind: 'link', from: 0, at: 7, to: 1, into: 15 },
   { kind: 'link', from: 0, at: 16.5, to: 2, into: 1.9 },
@@ -748,6 +751,9 @@ const HUNTS = [
   { kind: 'grab', from: 0, at: 9.5 },
   { kind: 'grab', from: 1, at: 2.5 },
   { kind: 'grab', from: 2, at: 16.5 },
+  { kind: 'stalk', from: 0, at: 11.5 },
+  { kind: 'stalk', from: 1, at: 18 },
+  { kind: 'stalk', from: 2, at: 13.5 },
 ]
 const HUNTING = { lunge: lunging, grab: grabbing, stalk: stalking }
 /** A clip as something to be drawn, from 0 on, how many frames it has, and the frame of the round it comes to that is next. */
