@@ -3,7 +3,7 @@
  * Bakes the octopus (`/avatar octopus`): node tools/bake-octopus.mjs [state ...]
  *
  * An octopus under water, not quite of this earth: a small calm eye on top of the head, the body
- * hanging behind it like a bag, eight very long arms with a web between them, beaded with suckers. It is a model in 3D, all of it worked out here (nothing but
+ * hanging behind it like a bag, eight long arms with a web between them, beaded with suckers. It is a model in 3D, all of it worked out here (nothing but
  * Node is needed), drawn as shaded characters like the other avatars.
  *
  * It swims a round, near and far, in slow strokes. Each arm moves by itself, and each part of it does what
@@ -49,45 +49,48 @@ const near = u => 1 + SWIM.roam * (0.1 * Math.cos(TAU * u) + 0.09 * Math.cos(2 *
  * They stand so that seen from the front no two are in line: by turns a front and a back one, evenly from left to right.
  */
 export const ARMS = (() => {
-  const R = rng(8)
+  const R = rng(11)
   // something that wanders between -1 and 1: a few slow waves, each a whole number of times round the loop
   const wander = (...times) => { const w = times.map((n, i) => [n, R() * TAU, 1 / (1 + 0.45 * i)]), all = w.reduce((n, x) => n + x[2], 0) * 0.75; return u => w.reduce((n, [k, p, a]) => n + a * Math.sin(TAU * turns(k) * u + p), 0) / all }
   const pace = [[1, 3], [2, 3], [1, 2], [2, 3], [1, 2], [3, 1], [2, 1], [1, 2, 3]]
   return Array.from({ length: 8 }, (_, i) => {
     const x = -0.96 + (i * 1.92) / 7, P = pace[i], Q = pace[(i + 3) % 8]
-    return { x, at: (i % 2 ? -1 : 1) * Math.acos(x), long: 0.92 + 0.22 * R(), p: R() * TAU, room: 14 + 95 * R(), hook: x < 0.25 ? -1 : 1, raise: wander(...P), point: wander(...Q), curl: wander(...pace[(i + 5) % 8]), roll: wander(...Q), k: [2, 2, 1, 3, 2, 2, 3, 1][i], len: 1.2 + 0.6 * R(), wave: wander(...P) }
+    return { x, at: (i % 2 ? -1 : 1) * Math.acos(x), long: 0.92 + 0.22 * R(), p: R() * TAU, room: 16 + 60 * R(), raise: wander(...P), point: wander(...Q), curl: wander(...pace[(i + 5) % 8]), roll: wander(...Q), k: [2, 2, 1, 3, 2, 2, 3, 1][i], len: 0.75 + 0.45 * R(), wave: wander(...P) }
   }).sort((a, b) => a.at - b.at)
 })()
-const LONG = 504, THICK = 15.5, STEPS = 84
+/** LONG, THICK: an arm, in pixels; FAN: how far they spread to the sides; WAVE: how much they bend as they flow. */
+const LONG = 403, THICK = 15.5, STEPS = 84, FAN = 0.95, WAVE = 0.8
 
 /** An arm's middle line at moment `u`, in the body's own frame, with how thick it is and which way its suckers face. */
 export function arm(a, u) {
   const pts = [], ds = (LONG * a.long) / STEPS, here = place(u), side = Math.sign(Math.cos(a.at)) || 1
   const front = Math.sin(a.at) > 0 && Math.abs(a.x) < 0.9 // those would hide the face, if they rose as high as the others
-  let steer = 0
   let p = [Math.cos(a.at) * 13, 0, Math.sin(a.at) * 13]
   for (let i = 0; i <= STEPS; i++) {
     const s = i / STEPS, then = u - (2.4 * s) / SWIM.seconds // what the root does, the tip does a moment later
     const up = clamp((front ? 0.36 : Math.abs(a.x) < 0.5 ? 0.3 : 0.56) + (front ? 0.3 : 0.36) * a.raise(then) + 0.14 * (2 * open(then) - 1), -0.1, 1)
     // the angle it runs at: 0 is straight out, a quarter turn straight down
-    const low = mix(1.05, 1.5, soft(s, 0, 0.3)), high = mix(0.75, 0.05, soft(s, 0, 0.12)) + 1.75 * soft(s, 0.1, 0.62)
-    const wave = (0.6 + 0.25 * a.wave(then)) * s ** 0.8 * Math.sin(TAU * (turns(a.k) * u - a.len * s) + a.p)
-    const t = mix(1.3, mix(low, high, up), soft(s, 0.03, 0.14)) + wave + 2.8 * a.curl(then) * s ** 4
-    const f = a.at + 0.2 * a.point(then) * soft(s, 0, 0.3) + 0.26 * s * s * a.point(then - 0.06) + 0.18 * s * Math.sin(TAU * (turns(a.k) * u - 0.9 * s) + a.p + 2)
+    const low = mix(1.05, 1.5, soft(s, 0, 0.3)), high = mix(0.75, 0.3, soft(s, 0, 0.12)) + 1.3 * soft(s, 0.1, 0.62)
+    const wave = (WAVE + 0.3 * WAVE * a.wave(then)) * s ** 0.7 * Math.sin(TAU * (turns(a.k) * u - a.len * s) + a.p)
+    const t = mix(1.3, mix(low, high, up), soft(s, 0.03, 0.14)) + wave + 1.3 * a.curl(then) * s ** 3
+    const f = a.at + 0.16 * a.point(then) * soft(s, 0, 0.3) + 0.12 * s * Math.sin(TAU * (turns(a.k) * u - 0.9 * s) + a.p + 2)
     const out = [Math.cos(f), 0, Math.sin(f)]
-    let along = unit([out[0] * Math.cos(t) + 1.5 * stream(then) * soft(s, 0.05, 0.6), Math.sin(t), out[2] * Math.cos(t)])
-    const size = LOOK.size * near(u), x = here[0] + p[0] * size, floor = soft(here[1] + p[1] * size, H / 2 - a.room - 90, H / 2 - a.room), edge = soft(Math.abs(x), W / 2 - 110, W / 2 - 20) * Math.sign(x)
-    steer += (floor * mix(0.15, 1, soft(along[1], -0.9, -0.1)) * 1.15 - steer) * 0.12
-    const [ax, ay] = along, c = Math.cos(steer * a.hook * 1.9), n = Math.sin(steer * a.hook * 1.9)
-    along = unit([ax * c + ay * n - 1.2 * edge * Math.max(0, ax * Math.sign(edge || 1)), ay * c - ax * n, along[2]])
+    // they fan out from left to right, so that they seldom cross, and hang down aslant, never flat
+    const x = out[0] * Math.cos(t) + (FAN * (a.x + 0.3 * a.point(then)) + 1.2 * stream(then)) * soft(s, 0.05, 0.6), y = Math.sin(t)
+    const along = unit([x, y + 0.9 * soft(0.75 - y, 0, 0.75) * soft(s, 0.2, 0.5), out[2] * Math.cos(t)])
     const inn = [-out[0] * Math.sin(t), Math.cos(t), -out[2] * Math.sin(t)], inward = unit(add(inn, along, -dot(inn, along))), beside = unit(cross(along, inward))
     // it rolls over, so that its suckers come round to where they can be seen
     const roll = (Math.sin(a.at) > 0 ? side * 1.5 : side * 0.35) * soft(s, 0.04, 0.3) + 0.7 * s * a.roll(then)
     const under = add(inward.map(x => x * Math.cos(roll)), beside, Math.sin(roll))
     const late = place(u - (2 * s ** 1.3) / SWIM.seconds), drag = 0.8 * s
-    pts.push({ s, p: [p[0] + (late[0] - here[0]) * drag, p[1] + (late[1] - here[1]) * drag * 0.6, p[2]], r: THICK * (1 - 0.88 * s ** 0.8) * mix(0.6, 1.1, soft(s, 0, 0.07)) + 0.9, under, along })
+    pts.push({ s, p: [p[0] + (late[0] - here[0]) * drag, p[1] + (late[1] - here[1]) * drag * 0.6, p[2]], r: THICK * (1 - 0.8 * s ** 0.8) * mix(0.6, 1.1, soft(s, 0, 0.07)) + 0.9, under, along })
     p = add(p, along, ds)
   }
+  // where the box has no room for all of it, it tilts toward us or away, and so looks shorter: it never lies down along the edge
+  const size = LOOK.size * near(u), tall = H / 2 - a.room - here[1], wide = W / 2 - 24
+  const over = pts.reduce((m, q) => { const x = q.p[0] * size; return m + Math.max(0, (q.p[1] * size) / tall) ** 12 + Math.max(0, x / (wide - here[0])) ** 12 + Math.max(0, -x / (wide + here[0])) ** 12 }, 0) ** (1 / 12) * 0.85
+  const fits = 1 / (1 + over ** 10) ** 0.1
+  if (fits < 1) for (const q of pts) { const f = mix(1, fits, soft(q.s, 0, 0.3)); q.p = [q.p[0] * f, q.p[1] * f, q.p[2] + Math.sign(Math.sin(a.at)) * Math.hypot(q.p[0], q.p[1]) * Math.sqrt(1 - f * f) * 0.35] }
   return pts
 }
 /** Near the box's edge things bend away from it: nothing gets farther out than `most`, and it begins `from` before that. */
@@ -125,7 +128,7 @@ export function draw(u, w, h, look) {
   arms.forEach((pts, i) => {
     who = i + 1
     const rings = pts.map(q => { const side = unit(cross(q.along, q.under)); return Array.from({ length: 12 }, (_, j) => { const t = (j / 12) * TAU, n = add([0, 0, 0].map((_, k) => q.under[k] * Math.cos(t)), side, Math.sin(t)); return { v: see(add(q.p, n, q.r)), n: turn(n), a: q.s, b: t } }) })
-    sheet(rings, (N, s, t) => shade(N, 0.12, 0.8 + 0.35 * glow(s, ARMS[i]) - 0.1 * s, 0.15), true)
+    sheet(rings, (N, s, t) => shade(N, 0.12 + 0.2 * s, 0.8 + 0.35 * glow(s, ARMS[i]), 0.15), true)
     let next = 0.1
     pts.forEach((q, j) => {
       while (j + 1 < pts.length && next < pts[j + 1].s && next < 0.58) {
@@ -180,7 +183,7 @@ export function draw(u, w, h, look) {
     }
     return c
   }, true)
-  return { depth, light, whose }
+  return { depth, light, whose, lines: arms.map(pts => pts.map(q => see(q.p))) }
 }
 
 /** The picture at moment `u`, in characters. */
@@ -191,7 +194,7 @@ export function octopus(u, cols, rows, look = LOOK) {
     const i = y * w + x, z = depth[i]; if (z < -1e8) continue
     // what lies behind something else is dark along its edge, and dimmer the farther off it is
     let hid = 0; reach.forEach(([a, b], k) => { const X = x + a, Y = y + b; if (X >= 0 && Y >= 0 && X < w && Y < h && depth[Y * w + X] > z + 11) hid = Math.max(hid, k < 8 ? 0.85 : 0.5) })
-    out[Math.floor(y / SY) * cols + Math.floor(x / SX)] += (light[i] * (1 - hid) * mix(0.46, 1.1, soft(z, -100, 60))) / (SX * SY)
+    out[Math.floor(y / SY) * cols + Math.floor(x / SX)] += (light[i] * (1 - hid) * mix(0.62, 1.1, soft(z, -100, 60))) / (SX * SY)
   }
   return Array.from({ length: rows }, (_, r) => { let l = ''; for (let c = 0; c < cols; c++) { const v = 12 * (1 - Math.exp(-out[r * cols + c] * look.gain)); l += RAMP[v < 0.55 ? 0 : Math.min(12, Math.round(v))] } return l.trimEnd() }).join('\n')
 }
