@@ -6,11 +6,12 @@
  * hanging behind it like a bag, eight long arms with a web between them, beaded with suckers. It is a model
  * in 3D, all of it worked out here (nothing but Node is needed), drawn as shaded characters like the other avatars.
  *
- * It swims a round, near and far, in slow strokes. Each arm moves by itself, and each part of it does what
+ * It swims a round, near and far, in slow strokes, and once a round it sinks and pushes itself up again with all its arms at
+ * once (see `since`). Otherwise each arm moves by itself, and each part of it does what
  * the part before it did a moment ago, and stays a little behind where the body went, as things do in water.
  * Every wave fits the loop a whole number of times, so the loop has no seam.
  *
- * It thinks in light: it swims on just the same, and waves of it run through its skin (see `thoughts`).
+ * It thinks with its skin: it swims on just the same, and patterns of light run all over it (see `thoughts`).
  * It writes as a murmuration (see bake-flock.mjs), one of its own.
  */
 import { mkdirSync, writeFileSync } from 'node:fs'
@@ -30,16 +31,23 @@ const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
 const unit = a => { const l = Math.hypot(...a) || 1; return [a[0] / l, a[1] / l, a[2] / l] }
 
-/** How it swims. seconds: one loop; strokes: how many in it; roam: how far it wanders round the box (1: most of it). x is to the right, y down, z toward us, all in the box's pixels (560 by 462). */
-const LONG_SWIM = { seconds: 20, strokes: 3, roam: 1 }, SHORT_SWIM = { seconds: 6, strokes: 1, roam: 0.3 }
+/** How it swims. seconds: one loop; strokes: how many in it; roam: how far it wanders round the box (1: most of it); push: when it pushes itself up from the bottom, if it does. x is to the right, y down, z toward us, all in the box's pixels (560 by 462). */
+const LONG_SWIM = { seconds: 20, strokes: 3, roam: 1, push: 0.64 }, SHORT_SWIM = { seconds: 6, strokes: 1, roam: 0.3 }
 let SWIM = LONG_SWIM
 /** How many times something goes round in a loop, which does so `n` times in the long one. */
 const turns = n => Math.max(1, Math.round((n * SWIM.seconds) / LONG_SWIM.seconds))
 const stroke = u => { const p = SWIM.strokes * u + 0.05 * Math.sin(TAU * u + 1); return p + 0.09 * Math.sin(TAU * p) }
 /** How far open the arms are, 0 to 1. */
 const open = u => 0.5 + 0.5 * Math.cos(TAU * stroke(u))
+/**
+ * Once a round it sinks to the bottom and pushes itself up from there with all its arms at once: they lift and spread, the web
+ * wide open between them, sweep down together, and close behind it as it shoots up. In seconds from the moment they start down:
+ */
+const since = u => (SWIM.push ? ((((u - SWIM.push + 0.5) % 1) + 1) % 1 - 0.5) * SWIM.seconds : -99)
+const sunk = u => { const t = since(u); return PUSH.deep * soft(t, -5, -0.9) * (1 - soft(t, 0.4, 3.3)) - 16 * bump(t, 3.7, 1) }
+const PUSH = { deep: 165, down: 2.3 }
 /** Where the body is: it swims a round, toward us and big, then off along the sides and small, and every stroke lifts it. */
-const place = u => [44 + SWIM.roam * (66 * Math.sin(TAU * u) + 10 * Math.sin(2 * TAU * u + 1)), SWIM.roam * 14 * Math.sin(2 * TAU * u + 0.6) + 15 * Math.cos(TAU * (stroke(u) - 0.17)) - 122, 0]
+const place = u => [44 + SWIM.roam * (66 * Math.sin(TAU * u) + 10 * Math.sin(2 * TAU * u + 1)), SWIM.roam * 14 * Math.sin(2 * TAU * u + 0.6) + 15 * Math.cos(TAU * (stroke(u) - 0.17)) - 122 + sunk(u), 0]
 /** Which way its arms stream, and how strongly: away from where it is going. */
 const stream = u => -0.28 - 0.2 * SWIM.roam * Math.cos(TAU * (u - 0.04))
 const near = u => 1 + SWIM.roam * (0.1 * Math.cos(TAU * u) + 0.09 * Math.cos(2 * TAU * u))
@@ -56,10 +64,10 @@ export const ARMS = (() => {
   const pace = [[1, 3], [2, 3], [1, 2], [2, 3], [1, 2], [3, 1], [2, 1], [1, 2, 3]]
   return Array.from({ length: 8 }, (_, i) => {
     const x = -0.96 + (i * 1.92) / 7, P = pace[i], Q = pace[(i + 3) % 8]
-    return { x, at: (i % 2 ? -1 : 1) * Math.acos(x), long: 0.92 + 0.22 * R(), p: R() * TAU, room: 16 + 60 * R(), raise: wander(...P), point: wander(...Q), curl: wander(...pace[(i + 5) % 8]), roll: wander(...Q), k: [2, 2, 1, 3, 2, 2, 3, 1][i], len: 0.75 + 0.45 * R(), wave: wander(...P) }
+    return { x, star: rad([36, 66, -56, 100, -76, 62, -46, 38][i]), at: (i % 2 ? -1 : 1) * Math.acos(x), long: 0.92 + 0.22 * R(), p: R() * TAU, room: 16 + 60 * R(), raise: wander(...P), point: wander(...Q), curl: wander(...pace[(i + 5) % 8]), roll: wander(...Q), k: [2, 2, 1, 3, 2, 2, 3, 1][i], len: 0.75 + 0.45 * R(), wave: wander(...P) }
   }).sort((a, b) => a.at - b.at)
 })()
-/** LONG, THICK: an arm, in pixels; FAN: how far they spread to the sides; WAVE: how much they bend as they flow. */
+/** star: how far up each points when all are spread for a push, in radians. LONG, THICK: an arm, in pixels; FAN: how far they spread to the sides; WAVE: how much they bend as they flow. */
 const LONG = 403, THICK = 15.5, STEPS = 84, FAN = 0.95, WAVE = 0.8
 
 /** An arm's middle line at moment `u`, in the body's own frame, with how thick it is and which way its suckers face. */
@@ -78,8 +86,19 @@ export function arm(a, u) {
     const out = [Math.cos(f), 0, Math.sin(f)]
     // they fan out from left to right, so that they seldom cross, and hang down aslant, never flat
     const x = out[0] * Math.cos(t) + (FAN * (a.x + 0.3 * a.point(then)) + 1.2 * stream(then)) * soft(s, 0.05, 0.6), y = Math.sin(t)
-    const along = unit([x, y + 0.9 * soft(0.75 - y, 0, 0.75) * soft(s, 0.2, 0.5), out[2] * Math.cos(t)])
-    const inn = [-out[0] * Math.sin(t), Math.cos(t), -out[2] * Math.sin(t)], inward = unit(add(inn, along, -dot(inn, along))), beside = unit(cross(along, inward))
+    let along = unit([x, y + 0.9 * soft(0.75 - y, 0, 0.75) * soft(s, 0.2, 0.5), out[2] * Math.cos(t)]), tilt = t
+    // as it pushes, they all do the same, each a little before or after the others, and the tips after the roots: open, each its own
+    // way out like the points of a star, then down, and together in one stream that winds after the body
+    const T = since(u) - 0.5 * s - 0.12 * a.roll(0), all = soft(T, -3.1, -0.9) * (1 - soft(T, 2.3, 4.3)), sweep = mix(soft(T, 0, PUSH.down), clamp(T / PUSH.down), 0.35)
+    if (all > 0) {
+      const out = Math.sign(a.x), flat = Math.hypot(along[0], along[1]), now = Math.atan2(along[1], along[0] * out)
+      const wide = -a.star + (a.star > 0 ? 0.35 : 0) * (1 - soft(s, 0, 0.4)) + (a.star > 0 ? 1.1 + 0.4 * a.curl(0) : -0.25) * soft(s, 0.6, 1) + 0.3 * wave
+      const shut = TAU / 4 - out * (0.5 * a.x * (1 - 1.8 * soft(s, 0.15, 0.7)) - 0.3 * soft(s, 0, 0.5) + 0.42 * soft(s, 0.1, 0.6) * Math.sin(TAU * (0.9 * s - 0.45 * T) + 0.25 * a.p)) + 0.2 * wave
+      const to = mix(now, mix(wide, shut, sweep), all), long = mix(flat, 0.96, all)
+      along = unit([out * Math.cos(to) * long, Math.sin(to) * long, mix(along[2], a.star > 0 ? mix(-0.42, -0.1, sweep) : 0.3, all)])
+      tilt = mix(t, to, all)
+    }
+    const inn = [-out[0] * Math.sin(tilt), Math.cos(tilt), -out[2] * Math.sin(tilt)], inward = unit(add(inn, along, -dot(inn, along))), beside = unit(cross(along, inward))
     // it rolls over, so that its suckers come round to where they can be seen
     const roll = (Math.sin(a.at) > 0 ? side * 1.5 : side * 0.35) * soft(s, 0.04, 0.3) + 0.7 * s * a.roll(then)
     const under = add(inward.map(x => x * Math.cos(roll)), beside, Math.sin(roll))
@@ -101,49 +120,43 @@ const noise = (x, y, seed) => {
   return mix(mix(at(i, j), at(i + 1, j), a), mix(at(i, j + 1), at(i + 1, j + 1), a), b)
 }
 /**
- * How light runs through its skin as it thinks. Every wave is one of its own: how fast and how wide it is, and what pattern it
- * is made of. `q` is how far along its body a place is: the back of the head at -HEAD, the arms' roots at 0, their tips at 1;
- * `t` is the angle round it there. Most waves set out at the back of the head and run down the arms, each arm passing them on at
- * its own pace; some set out at the tip of one arm, run up to the head, and from there down all the others.
+ * How its skin plays as it thinks. It is never without a pattern: all of the body wears one, lighter and darker, and that moves.
+ * Every few seconds the next one, of another kind, comes in behind a bright front that sets out at the back of the head and runs
+ * down the arms, each arm passing it on at its own pace; now and then it sets out at the tip of one arm instead, runs up to
+ * the head, and from there down all the others. `q` is how far along its body a place is: the back of the head at -HEAD, the
+ * arms' roots at 0, their tips at 1; `t` is the angle round it there; `x` how many seconds the pattern has been at it.
  */
 const HEAD = 0.47
-/** An arm is only four or five characters across in the pane: what tells the patterns apart there is their rhythm along it. So all are big, and their edges sharp. */
-const crisp = v => soft(v, -0.16, 0.16)
+/** An arm is only four or five characters across in the pane: what tells the patterns apart there is their rhythm along it. So all are big. */
+const crisp = v => soft(v, -0.3, 0.3), part = v => v - Math.floor(v)
 const PATTERNS = [
-  () => 1, // one plain glow
-  (q, t, e, x) => crisp(Math.cos(TAU * (q * e.fine - x * 0.5))), // broad bands across, which fall behind the wave
-  (q, t, e, x) => crisp(2.6 * (noise(q * e.fine * 2.1, (t / TAU) * 3 + 9, e.seed) - 0.5 + 0.08 * Math.sin(x * 4 + 5 * q))), // blots of any size, that swell and shrink
-  (q, t, e, x) => crisp(Math.sin(TAU * q * e.fine * 0.7 + t - x * 3)), // one broad stripe that winds round
-  (q, t, e) => crisp(1.4 * Math.sin(TAU * q * e.fine * 0.8) * Math.sin(t + 0.6)), // chequers
-  (q, t, e, x) => crisp(1.5 * (Math.cos(TAU * (q * e.fine * 1.5 - x * 0.35)) - 0.45)), // narrow rings, far apart
+  (q, t, e, x) => crisp(Math.cos(TAU * (q * e.fine - x * 0.55))), // bands that march down it
+  (q, t, e, x) => { const f = part(q * e.fine * 0.62 - x * 0.42); return f > 0.9 ? soft(f, 0.9, 0.97) * 0 + (f - 0.9) * 10 : 1 - soft(f, 0.05, 0.75) * 0.95 }, // comets, one after another: a bright head, and a tail that fades
+  (q, t, e, x) => crisp(3 * (noise(q * e.fine * 1.9 - x * 0.5, (t / TAU) * 3 + 9, e.seed) - 0.5 + 0.12 * Math.sin(x * 2.4 + 5 * q + e.seed))), // blots, that swell, shrink and drift
+  (q, t, e, x) => crisp(Math.sin(TAU * q * e.fine * 0.75 + t - x * 3.2)), // a stripe that winds round and climbs
+  (q, t, e, x) => { const a = Math.sin(TAU * q * e.fine * 0.7) * Math.sin(t + 0.6), b = Math.cos(TAU * q * e.fine * 0.7) * Math.cos(t + 0.6), w = 0.5 + 0.5 * Math.sin(x * 2.6 - 3 * q); return crisp(1.7 * mix(a, b, soft(w, 0.2, 0.8))) }, // chequers that turn into each other
+  (q, t, e, x) => 1 - 1.05 * bump(part(q * 0.72 - x * 0.24) - 0.5, 0, 0.17), // dark clouds, broad and slow, passing over a bright skin
+  (q, t, e, x) => soft(0.5 + 0.5 * Math.cos(TAU * (q * e.fine * 0.5 + x * 0.3)) * Math.cos(TAU * (q * e.fine * 0.95 - x * 0.45)), 0.3, 0.75), // two waves that go through each other
 ]
 export function thoughts(seed, seconds) {
-  const R = rng(seed), waves = [], last = []
-  for (let at = 0; at < seconds - 0.6; ) {
-    let kind; do kind = Math.floor(R() * PATTERNS.length); while (last.includes(kind)); last.push(kind); if (last.length > 2) last.shift()
-    const up = waves.length % 4 === 2 ? Math.floor(R() * 8) : -1, plain = kind === 0
-    const speed = 0.3 + 0.3 * R(), wide = plain ? 0.1 + 0.08 * R() : 0.24 + 0.2 * R()
-    waves.push({ at, kind, up, speed, wide, seed: 1 + Math.floor(R() * 1e6), fine: 1.7 + 0.8 * R(), bright: 0.85 + 0.3 * R(), arms: Array.from({ length: 8 }, () => ({ pace: 0.75 + 0.6 * R(), wait: 0.9 * R(), bright: 0.85 + 0.2 * R() })) })
-    at += plain ? 0.9 + 0.8 * R() : 1.2 + 1.3 * R()
-  }
-  /** How bright the skin is at moment `u` on arm `i` (-1: the head). */
+  const R = rng(seed), plays = [], n = Math.max(1, Math.round(seconds / 4.4)), kinds = []
+  while (kinds.length < n) { const k = Math.floor(R() * PATTERNS.length); if (!kinds.slice(-4).includes(k) && !(kinds.length === n - 1 && k === kinds[0])) kinds.push(k) }
+  for (let k = 0; k < n; k++) plays.push({ at: ((k + 0.35 * (R() - 0.5)) * seconds) / n, kind: kinds[k], up: k % 3 === 2 ? Math.floor(R() * 8) : -1, speed: 0.42 + 0.22 * R(), seed: 1 + Math.floor(R() * 1e6), fine: 2.7 + 1 * R(), arms: Array.from({ length: 8 }, () => ({ pace: 0.8 + 0.5 * R(), wait: 0.7 * R(), shift: 0.9 * (R() - 0.5), bright: 0.9 + 0.2 * R() })) })
+  /** How bright the skin is at moment `u` on arm `i` (-1: the head), about 0.2 to 1.2. */
   return (u, i, q, t) => {
-    let most = 0 // the brightest there is: two waves that meet don't blur each other
-    const Q = q < 0 ? q * 1.7 : q // the head is short: smaller there, so that there is more than one of anything
-    for (const e of waves) {
-      let x = (((u * seconds - e.at) % seconds) + seconds) % seconds // since it set out
-      if (x > 9) continue
-      const own = i < 0 ? null : e.arms[i]
-      let far // how far behind the wave's crest this is
-      if (e.up >= 0) {
-        const there = (1 + e.wide) / (e.speed * 1.5) // when it comes to the head
-        far = i === e.up ? x * e.speed * 1.5 - (1 - q) - e.wide : (x - there - (own ? own.wait * soft(q, 0, 0.5) : 0)) * e.speed * (own ? mix(1, own.pace, soft(q, 0, 0.3)) : 1) - Math.abs(q)
-      } else far = (x - (own ? own.wait * soft(q, 0, 0.5) : 0)) * e.speed * (own ? mix(1, own.pace, soft(q, 0, 0.3)) : 1) - (q + HEAD) - e.wide
-      const ahead = far < 0 ? Math.exp(-((far / (e.wide * 0.55)) ** 2)) : Math.exp(-((far / e.wide) ** 2)) // a sharper front than back
-      if (ahead < 0.02) continue
-      most = Math.max(most, soft(ahead, 0.12, 0.5) * PATTERNS[e.kind](Q, t, e, x) * e.bright * (own ? mix(1, own.bright, soft(q, 0, 0.3)) : 1) * soft(9 - x, 0, 1))
+    // which has come by here last, and which was here before it
+    let now = null, was = null, first = 1e9, second = 1e9
+    for (const e of plays) {
+      const own = i < 0 ? null : e.arms[i], down = e.speed * (own ? mix(1, own.pace, soft(q, 0, 0.3)) : 1), wait = own ? own.wait * soft(q, 0, 0.5) : 0
+      const comes = e.up < 0 ? (q + HEAD) / down + wait : i === e.up ? (1 - q) / (e.speed * 1.5) : 1 / (e.speed * 1.5) + Math.abs(q) / down + wait
+      const here = (((u * seconds - e.at - comes) % seconds) + seconds) % seconds
+      if (here < first) { was = now; second = first; now = e; first = here } else if (here < second) { was = e; second = here }
     }
-    return 1.05 * most
+    const of = (e, x) => { const own = i < 0 ? null : e.arms[i], a = own ? soft(q, 0, 0.35) : 0, Q = (q < 0 ? q * 1.5 : q) + a * (own ? own.shift : 0); return PATTERNS[e.kind](Q, t, e, x) * (own ? mix(1, own.bright, a) : 1) }
+    const there = first + (((u * seconds - now.at - first) % seconds) + seconds) % seconds // since it set out: its pattern moves as one
+    const before = was ? second + (((u * seconds - was.at - second) % seconds) + seconds) % seconds : 0
+    const p = mix(was ? of(was, before) : 0.5, of(now, there), soft(first, 0.05, 0.45))
+    return mix(0.24, 1.0, clamp(p)) + 0.5 * bump(first, 0.16, 0.17) // the front itself
   }
 }
 
@@ -177,7 +190,7 @@ export function draw(u, w, h, look) {
   const sheet = (rowsOf, paint, round) => { for (let i = 0; i + 1 < rowsOf.length; i++) { const A = rowsOf[i], B = rowsOf[i + 1], n = A.length; for (let j = 0; j < (round ? n : n - 1); j++) { const k = (j + 1) % n, wrap = v => (round && k === 0 ? { ...v, b: v.b + TAU } : v); tri(A[j], wrap(A[k]), B[j], paint); tri(wrap(A[k]), wrap(B[k]), B[j], paint) } } }
   const shade = (N, amb, tone, rim) => { const d = Math.max(0, dot(N, L)), f = clamp(N[2]); return tone * (amb + (1 - amb) * d ** 1.5) * (0.3 + 0.7 * f ** 0.6) + rim * (1 - f) ** 3 * clamp(-N[1] + 0.3) }
 
-  const arms = ARMS.map(a => arm(a, u)), dark = look.light ? 0.2 : 1, lit = look.light ? (i, q, t, N) => look.light(u, i, q, t) * (0.24 + 0.56 * clamp(N[2]) ** 1.2 + 0.36 * Math.max(0, dot(N, L))) : () => 0, glow = (s, a) => (look.light ? 0 : 1) * bump(((((s * 0.8 - SWIM.strokes * u * 1 + a.p / TAU) % 1) + 1) % 1), 0.5, 0.13)
+  const arms = ARMS.map(a => arm(a, u)), dark = look.light ? 0.1 : 1, lit = look.light ? (i, q, t, N) => look.light(u, i, q, t) * (0.26 + 0.5 * clamp(N[2]) ** 1.2 + 0.4 * Math.max(0, dot(N, L))) : () => 0, glow = (s, a) => (look.light ? 0 : 1) * bump(((((s * 0.8 - SWIM.strokes * u * 1 + a.p / TAU) % 1) + 1) % 1), 0.5, 0.13)
   // the arms, and on their under sides two rows of suckers
   arms.forEach((pts, i) => {
     who = i + 1
@@ -187,7 +200,7 @@ export function draw(u, w, h, look) {
     pts.forEach((q, j) => {
       while (j + 1 < pts.length && next < pts[j + 1].s && next < 0.58) {
         const f = (next - q.s) * STEPS, b = pts[j + 1], p = q.p.map((x, k) => mix(x, b.p[k], f)), r = mix(q.r, b.r, f), side = unit(cross(q.along, q.under)), big = r * 0.46 * (1 - 0.75 * soft(next, 0.4, 0.58)) // on the thin ends they would be smaller than a character, and only flicker
-        for (const m of [-1, 1]) bead(add(add(p, q.under, r * 0.86), side, m * r * 0.62), big, look.light ? 0.13 - 0.03 * next + 1.05 * look.light(u, i, next, 0) : 1.05 - 0.25 * next + 0.25 * glow(next, ARMS[i]))
+        for (const m of [-1, 1]) bead(add(add(p, q.under, r * 0.86), side, m * r * 0.62), big, look.light ? 0.08 + 1.0 * look.light(u, i, next, 0) : 1.05 - 0.25 * next + 0.25 * glow(next, ARMS[i]))
         next += Math.max(0.0105, (r * 1.35) / (LONG * ARMS[i].long))
       }
     })
@@ -211,11 +224,11 @@ export function draw(u, w, h, look) {
     }))
     const g = P.map((row, r) => row.map((q, c) => { const d = (a, b) => add(P[a[0]][a[1]].p, P[b[0]][b[1]].p, -1), t = d([Math.min(m, r + 1), c], [Math.max(0, r - 1), c]), x = d([r, Math.min(n, c + 1)], [r, Math.max(0, c - 1)]); let N = turn(unit(cross(t, x))); if (N[2] < 0) N = N.map(e => -e); return { v: see(q.p), n: N, a: q.s, b: q.v } }))
     // thin skin: light comes through it, and folds run down it
-    sheet(g, (N, s, v) => ((0.12 + 0.3 * Math.abs(dot(N, L)) ** 1.2) * look.web * (1 + 0.3 * Math.sin(v * TAU * 2.5 + 5 * s)) * (1 - 0.25 * s) + 0.35 * soft(s, 0.88, 1) * look.web) * (look.light ? 0.17 + 1.5 * look.light(u, v < 0.5 ? i : (i + 1) % 8, s * 0.36, 1) : 1), false)
+    sheet(g, (N, s, v) => ((0.12 + 0.3 * Math.abs(dot(N, L)) ** 1.2) * look.web * (1 + 0.3 * Math.sin(v * TAU * 2.5 + 5 * s)) * (1 - 0.25 * s) + 0.35 * soft(s, 0.88, 1) * look.web) * (look.light ? 0.15 + 1.25 * look.light(u, v < 0.5 ? i : (i + 1) % 8, s * 0.36, 1) : 1), false)
   })
   // the head: rings round a line that goes up from between the arms to the eyes, and from there bends over backward: the
   // body hangs behind the head like a bag. It squeezes as the arms close.
-  const squeeze = open(u - 0.25 / SWIM.seconds), rings = [], M = 66, K = 72, back = look.back + 0.12 * Math.sin(TAU * 2 * u + 1) - lean * 0.4
+  const squeeze = open(u - 0.25 / SWIM.seconds) - 1.2 * bump(since(u), 1.2, 0.8), rings = [], M = 66, K = 72, back = look.back + 0.12 * Math.sin(TAU * 2 * u + 1) - lean * 0.4 - 0.35 * bump(since(u), 2, 1.1)
   let p = [0, 52, 4]
   for (let i = 0; i <= M; i++) {
     const s = i / M, t = 0.12 + back * soft(s, 0.16, 0.62) // how far it leans back by here
@@ -245,7 +258,7 @@ export function draw(u, w, h, look) {
     // the pane, too small for anything in it to be made out. As it thinks it is never quite dark, so that it can still be seen
     for (const at of look.eyes) {
       const d = knob(s, t, at)
-      c = mix(c * (1 - 0.96 * bump(d, 1.65, 0.55)), 0.35 * c + (look.light ? 0.25 : 0.55), 1 - soft(d, 0.85, 1.1))
+      c = mix(c * (1 - 0.96 * bump(d, 1.65, 0.55)), 0.35 * c + (look.light ? 0.4 : 0.55), 1 - soft(d, 0.85, 1.1))
     }
     return c
   }, true)
@@ -263,12 +276,12 @@ export function octopus(u, cols, rows, look = LOOK) {
     there[Math.floor(y / SY) * cols + Math.floor(x / SX)] += (1 - hid) / (SX * SY)
     out[Math.floor(y / SY) * cols + Math.floor(x / SX)] += (light[i] * (1 - hid) * mix(0.62, 1.1, soft(z, -100, 60))) / (SX * SY)
   }
-  return Array.from({ length: rows }, (_, r) => { let l = ''; for (let c = 0; c < cols; c++) { const b = 1 - Math.exp(-out[r * cols + c] * look.gain), v = look.light ? Math.max(12 * mix(b, soft(b, 0.05, 0.85), 0.4), there[r * cols + c] > 0.3 ? 1 : 0) : 12 * b; l += RAMP[v < 0.55 ? 0 : Math.min(12, Math.round(v))] } return l.trimEnd() }).join('\n')
+  return Array.from({ length: rows }, (_, r) => { let l = ''; for (let c = 0; c < cols; c++) { const b = 1 - Math.exp(-out[r * cols + c] * look.gain), v = look.light ? Math.max(12 * mix(b, soft(b, 0.05, 0.85), 0.35), there[r * cols + c] > 0.3 ? 1 : 0) : 12 * b; l += RAMP[v < 0.55 ? 0 : Math.min(12, Math.round(v))] } return l.trimEnd() }).join('\n')
 }
 export const LOOK = { size: 0.86, yaw: 0.1, pitch: 0.12, back: 1.95, aside: [0.92, 0.38], head: 190, eyes: [rad(93), rad(-80)], knob: { at: 0.38, wide: 13, high: 17 }, web: 0.75, gain: 3.4 }
 
 const LABELS = { idle: 'Idle', thinking: 'Thinking', talking: 'Writing', tool: 'Running', done: 'Done' }
-/** How it thinks: swimming on just as it does when idle, frame for frame, darker, with light running through its skin. Each seed is a take of its own. */
+/** How it thinks: swimming on just as it does when idle, frame for frame, with patterns of light all over its skin. Each seed is a take of its own. */
 const THINKING = [3, 8, 21]
 /** How it writes: as a flock, which flies like no other avatar's (its seed is its own), broad and slow, as a shoal does. */
 const WRITING = { seconds: 24, seed: 79, pace: 0.95, open: 1 }

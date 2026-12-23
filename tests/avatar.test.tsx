@@ -1,7 +1,7 @@
 import { expect, mock, test } from 'claude-code/testing'
 import { chance, dance, storm, twist } from '../hooks/dance'
 import { COMES, DENSITY, finish, LONG as LONG_FLIGHT, murmuration, shadeOf, shift, type End } from '../hooks/murmur'
-import { apartStill, arrange, flightDrawings, loopDrawings, type Placed } from '../hooks/svg'
+import { apartStill, arrange, flightDrawings, FRAME, loopDrawings, placeLoop, shiftDrawings, type Placed } from '../hooks/svg'
 
 const PANE = {
   plugin: 'avatar-pane',
@@ -803,6 +803,22 @@ test('a shift: from one loop to a like one in place, each character by way of th
       expect(Math.abs(shadeOf(ch) - shadeOf(f.frames[k - 1]!.lines[r]![c]!))).toBeLessThanOrEqual(3)
     }))
   })
+  // it is laid out as the loops are, also when what it shows never comes to their right or bottom edge while it lasts
+  const wide = (text: string, r: number) => Array.from({ length: 20 }, (_, y) => (y === r ? text : '')).join('\n')
+  const loop = [wide('@@'.padStart(8), 3), wide('@@'.padStart(8), 4), wide('@'.repeat(40), 19)]
+  const place = placeLoop(loop, FRAME)
+  const still: End = () => place(loop[0]!)
+  const other: End = () => place(loop[1]!)
+  const g = finish(shift(still, other))!
+  const look = { background: '#000000', ink: '#ffffff', mid: '#ffffff', faint: '#ffffff', ramp: null, glow: 0 } as Parameters<typeof shiftDrawings>[2]
+  // where on the pane the first letters written are: their middle, by the drawing's scale and offset
+  const layout = (svg: string) => {
+    const [, k, x0] = svg.match(/matrix\(([\d.]+) 0 0 [\d.]+ ([-\d.]+) /)!
+    const [, x, y, text] = svg.match(/<text(?: x="([-\d.]+)")? y="([-\d.]+)">([^<]*@)/)!
+    const all = svg.match(/<text[^>]*>([^<]*@[^<]*)</)![1]!
+    return [Number(k), Math.round(Number(x0) + Number(k) * (Number(x ?? 0) + (text!.length - 1 - all.length / 2) * 6)), Number(y)]
+  }
+  expect(layout(shiftDrawings(g.frames, g.ms, look, g.length)[0]!(0))).toEqual(layout(loopDrawings(loop, { intro: [], loop: [0, 1, 2] }, 33, look, { begin: 0, on: 0 })[0]!(0)))
   // what lies on other cells can't be shifted to
   expect(finish(shift(from, box(8, 3)))).toBe(null)
 })

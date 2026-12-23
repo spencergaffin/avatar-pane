@@ -267,7 +267,7 @@ export const startedAt = (svg: string, ms: number) =>
  * One frame on screen: its lines, and where its character cells are. Cell (c, r)
  * has its top-left at ox + c*6*s, oy + r*12*s, in the pixels of the box.
  */
-export type Placed = { s: number; ox: number; oy: number; lines: string[]; hole?: { x: number; y: number } }
+export type Placed = { s: number; ox: number; oy: number; lines: string[]; hole?: { x: number; y: number }; /** The column its loop's rows are placed by, doubled (see `centerOf`). */ c2?: number }
 export type Box = { width: number; height: number }
 
 /** Where a loop's frames land in a box, as they are drawn here (fitted whole, centered, 6 units of padding). */
@@ -450,19 +450,25 @@ function partsOf(f: Film, play: Play, ms: number, look: SvgLook, when: Plan, lim
 }
 
 /**
+ * Placed frames as text on all the cells of the loop that `at` is a frame of, empty ones included. A film is laid out by how many
+ * rows and columns it has: with only those that a few frames happen to use, what they show lay beside where the loop has it.
+ */
+function onCells(frames: Placed[], { s: size, ox, oy }: Placed): string[] {
+  const cols = Math.round((FRAME.width - 2 * ox) / (CHAR_W * size)), rows = Math.round((FRAME.height - 2 * oy) / (LINE_H * size))
+  return frames.map(p => {
+    const dc = Math.round((p.ox - ox) / (CHAR_W * size)), dr = Math.round((p.oy - oy) / (LINE_H * size))
+    return Array.from({ length: rows }, (_, r) => Array.from({ length: cols }, (_, c) => p.lines[r - dr]?.[c - dc] ?? ' ').join('')).join('\n')
+  })
+}
+
+/**
  * A flight as drawings that share a clock: its frames, each already placed in the box, played once
  * from the takeoff, over whatever is under it, and out of sight at `end`. `bloom`: how wide its glow is, in pixels.
  */
 export function flightDrawings(frames: Placed[], ms: number, look: SvgLook, bloom: number, end: number, still?: Placed, limit = SVG_LIMIT): Drawing[] {
   if (still) {
     // on the cells of the loops it goes between, and drawn as they are: so what stands still is the very same in all three, to the pixel
-    const { s: size, ox, oy } = still
-    const cols = Math.round((FRAME.width - 2 * ox) / (CHAR_W * size)), rows = Math.round((FRAME.height - 2 * oy) / (LINE_H * size))
-    const texts = frames.map(p => {
-      const dc = Math.round((p.ox - ox) / (CHAR_W * size)), dr = Math.round((p.oy - oy) / (LINE_H * size))
-      return Array.from({ length: rows }, (_, r) => Array.from({ length: cols }, (_, c) => p.lines[r - dr]?.[c - dc] ?? ' ').join('')).join('\n')
-    })
-    return partsOf(film(texts, look, still.lines), { intro: frames.map((_, i) => i), loop: [frames.length - 1] }, ms, look, { begin: 0, on: 0, letters: LETTERS.takeoff, end }, limit)
+    return partsOf(film(onCells(frames, still), look, still.lines), { intro: frames.map((_, i) => i), loop: [frames.length - 1] }, ms, look, { begin: 0, on: 0, letters: LETTERS.takeoff, end }, limit)
   }
   const strips = frames.map(({ s, ox, oy, lines }) => {
     const c2 = centerOf([lines.join('\n')])
@@ -475,10 +481,8 @@ export function flightDrawings(frames: Placed[], ms: number, look: SvgLook, bloo
 
 /** A shift as drawings, as `flightDrawings` has a flight: its frames all lie on the same cells, as a loop's do, so what stands still in them is drawn once. */
 export function shiftDrawings(frames: Placed[], ms: number, look: SvgLook, end: number, limit = SVG_LIMIT): Drawing[] {
-  const cols = Math.max(...frames.flatMap(f => f.lines.map(l => l.length)))
-  const texts = frames.map(f => f.lines.map(l => l.trimEnd().padEnd(cols)).join('\n'))
   const last = frames.length - 1
-  return partsOf(film(texts, look), { intro: frames.map((_, i) => i), loop: [last] }, ms, look, { begin: 0, on: 0, letters: LETTERS.takeoff, end }, limit)
+  return partsOf(film(onCells(frames, frames[0]!), look, undefined, frames[last]!.c2), { intro: frames.map((_, i) => i), loop: [last] }, ms, look, { begin: 0, on: 0, letters: LETTERS.takeoff, end }, limit)
 }
 
 /**
@@ -571,7 +575,8 @@ export function apartStill(frames: string[]): { moving: string[]; still: string 
 }
 
 /** A loop's frames as SVG text, and how they lie in the box; worked out once. `stands`: the lines of what stands still in them, where that is known. */
-function film(frames: string[], look: SvgLook, stands?: string[]): Film {
+/** `middle`: the column its rows are placed by, doubled (see `centerOf`); its own if not given. */
+function film(frames: string[], look: SvgLook, stands?: string[], middle?: number): Film {
   const known = films.get(frames)
   if (known && known.glow === look.glow) return known.film
   const rows = frames.reduce((n, f) => Math.max(n, f.split('\n').length), 1)
@@ -579,7 +584,7 @@ function film(frames: string[], look: SvgLook, stands?: string[]): Film {
   const pad = 6
   const w = cols * CHAR_W + pad * 2
   const h = rows * LINE_H + pad * 2
-  const c2 = centerOf(frames)
+  const c2 = middle ?? centerOf(frames)
   const x0 = -(pad + (c2 * CHAR_W) / 2)
   const fit = Math.min(FRAME.width / w, FRAME.height / h)
   const tx = (FRAME.width - w * fit) / 2 - x0 * fit
