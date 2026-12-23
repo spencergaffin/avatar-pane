@@ -6,7 +6,7 @@ import { FRAME, LETTERS, bestSvg, carryOver, flightDrawings, shiftDrawings, loop
 import type { Drawing, Placed, Play, SvgLook } from './svg'
 import { dance, storm } from './dance'
 import type { Dance } from './dance'
-import { after, choose, flipBefore, mirror, shown } from './course'
+import { after, anyRound, choose, flipBefore, mirror, shown } from './course'
 import type { Course, Leg, Past } from './course'
 import { COMES, LONG, LONGER, murmuration, shadeOf, shift, SHIFTED } from './murmur'
 import type { End, Flight } from './murmur'
@@ -896,7 +896,7 @@ async function courseOf($: EngineInterface, skin: Skin, mode: Mode, way: { leg: 
   const cols = skin.draw!
   let round: string[] | null
   if (!way) {
-    const k = Math.floor(Math.random() * course.rounds)
+    const k = anyRound(course, Math.random)
     round = await file(k)
     if (!round) return null
     // it still faces the way it did when it was last seen: only a turn changes that

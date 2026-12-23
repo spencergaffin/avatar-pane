@@ -6,11 +6,11 @@
  * web between them, beaded with suckers. It is a model in 3D, all of it worked out here (nothing but Node is needed), drawn as
  * shaded characters like the other avatars.
  *
- * How it swims (SWIMS): a few rounds of 20 s, each unlike the others, near and far, in slow strokes. Each arm moves by itself, and
+ * How it swims (SWIMS): a few rounds of 20 s, each unlike the others, near and far, in slow strokes; in one of them it faces us (FRONT). Each arm moves by itself, and
  * each part of it does what the part before it did a moment ago, and stays a little behind where the body went, as things do in
  * water. Every wave fits a round a whole number of times, so that each can go round and round without a seam.
  *
- * What it does now and then (CLIPS): it goes over from one round to another, turns to swim the other way, or feels the side of
+ * What it does now and then (CLIPS): it goes over from one round to another, turns to swim the other way or to face us, or feels the side of
  * the tank with an arm. Each is a short film that sets out from one frame of a round and ends in one of a round again. The mod
  * picks what comes next, and when (see course.ts): so it is never the same twice. Swimming to the left is the same in a mirror.
  *
@@ -43,7 +43,7 @@ const ease = (x, a, b) => { const t = clamp((x - a) / (b - a)); return t * t * t
  * LONG, THICK: an arm, in pixels; FAN: how far they spread to the sides; WAVE: how much they bend as they flow. BAG: which way the
  * body hangs behind the head as it swims to the right, seen from above: to the left, and a little away from us.
  */
-const LONG = 326, THICK = 17, STEPS = 84, FAN = 0.95, WAVE = 0.8, BAG = Math.atan2(-0.38, -0.92)
+const LONG = 342, THICK = 17, STEPS = 84, FAN = 0.95, WAVE = 0.8, BAG = Math.atan2(-0.38, -0.92)
 
 /**
  * A round of swimming, `seconds` long: everything about it by the moment `t`, in seconds. x is to the right, y down, z toward us, all in
@@ -73,7 +73,7 @@ function round({ seconds, strokes, roam, seed, path, far }) {
   // which way its arms stream, and how strongly: away from where it is going
   const stream = u => -0.28 - 0.0097 * clamp(((path(u - 0.04 + 0.01)[0] - path(u - 0.04 - 0.01)[0]) / 0.02 / seconds), -26, 26)
   return {
-    seconds, bag: () => BAG, dim: () => 1,
+    seconds, bag: () => BAG, dim: () => 1, broad: () => 1, lean: t => leans({ place: v => place(v / seconds) }, t),
     place: t => place(t / seconds), near: t => far(t / seconds), open: t => open(t / seconds),
     yaw: t => 0.1 + 0.16 * roam * Math.sin((TAU * t) / seconds + 2.2), pitch: t => 0.12 + 0.08 * Math.sin((TAU * 2 * t) / seconds), nod: t => 0.12 * Math.sin((TAU * 2 * t) / seconds + 1),
     /** An arm: how long it is, how much room it leaves below it, where it is rooted, and a soft light that runs down it. */
@@ -109,23 +109,26 @@ const SWIMS = [
   { seconds: 20, strokes: 2, roam: 1, seed: 29, path: track(waves([1, 48, 2.4], [2, 26, 0.4]), waves([1, 20, 1.2], [3, 6, 0])), far: u => 1.01 + waves([1, 0.12, 4.4], [3, 0.04, 1])(u) },
   { seconds: 20, strokes: 3, roam: 1, seed: 46, path: track(waves([1, 40, 4.2], [3, 20, 2]), waves([1, 13, 4], [2, 13, 2.2])), far: u => 0.97 + waves([1, 0.07, 0.3], [2, 0.1, 3.4])(u) },
 ].map(round)
+/** One more round, facing us: it hangs there and looks about a little, its body behind it and a bit higher, so that it shows over the head. */
+const FRONT = SWIMS.push(front(round({ seconds: 20, strokes: 2, roam: 0.5, seed: 29, path: u => [waves([1, 26, 0.7], [2, 9, 2])(u), 8 + waves([1, 7, 1.2], [2, 5, 0])(u)], far: u => 1.04 + waves([1, 0.06, 4.4], [2, 0.03, 1])(u) }))) - 1
+function front(S) { return { ...S, bag: t => -TAU / 4 + 0.2 * Math.sin((TAU * t) / S.seconds + 0.4) + 0.12 * Math.sin((TAU * 2 * t) / S.seconds + 2), nod: t => 0.5 * S.nod(t) - 0.3, broad: () => 1.5 } }
 const SHORT_SWIM = round({ seconds: 6, strokes: 1, roam: 0.3, seed: 11, path: u => [44 + 0.3 * waves([1, 66, 0], [2, 10, 1])(u), 0.3 * waves([2, 14, 0.6])(u)], far: u => 1 + 0.3 * waves([1, 0.1, TAU / 4], [2, 0.09, TAU / 4])(u) })
 
 // ---- what can be done with a round: each gives something that is told by the moment as a round is ----
 
 /** The same, `by` seconds further on. */
-const later = (S, by) => ({ ...S, ...Object.fromEntries(['bag', 'dim', 'place', 'near', 'open', 'yaw', 'pitch', 'nod'].map(k => [k, t => S[k](t + by)])), glow: (i, s, t) => S.glow(i, s, t + by), bend: (i, s, t) => S.bend(i, s, t + by), ...(S.light ? { light: (t, ...at) => S.light(t + by, ...at) } : {}) })
+const later = (S, by) => ({ ...S, ...Object.fromEntries(['bag', 'dim', 'place', 'near', 'open', 'yaw', 'pitch', 'nod', 'lean', 'broad'].map(k => [k, t => S[k](t + by)])), glow: (i, s, t) => S.glow(i, s, t + by), bend: (i, s, t) => S.bend(i, s, t + by), ...(S.light ? { light: (t, ...at) => S.light(t + by, ...at) } : {}) })
 /** The same in a mirror. The arms are counted round it from the one that is nearest to where it was, on the side to which it turns. */
 const MIRROR = (() => { const at = SWIMS[0].build, a = Array.from({ length: 8 }, (_, i) => { const [x, , z] = at(i).root; return { i, a: Math.atan2(z, -x) } }).sort((p, q) => p.a - q.a); return Array.from({ length: 8 }, (_, i) => a[(i + 1) % 8].i) })()
 const flip = ([x, y, z]) => [-x, y, z]
-const mirrored = S => ({ ...S, place: t => flip(S.place(t)), yaw: t => -S.yaw(t), bag: t => -Math.PI - S.bag(t), build: i => { const b = S.build(MIRROR[i]); return { ...b, root: flip(b.root) } }, glow: (i, s, t) => S.glow(MIRROR[i], s, t), bend: (i, s, t) => { const b = S.bend(MIRROR[i], s, t); return { along: flip(b.along), under: flip(b.under) } }, ...(S.light ? { light: (t, i, q, a) => S.light(t, i < 0 ? i : MIRROR[i], q, -a) } : {}) })
+const mirrored = S => ({ ...S, place: t => flip(S.place(t)), yaw: t => -S.yaw(t), lean: t => -S.lean(t), bag: t => -Math.PI - S.bag(t), build: i => { const b = S.build(MIRROR[i]); return { ...b, root: flip(b.root) } }, glow: (i, s, t) => S.glow(MIRROR[i], s, t), bend: (i, s, t) => { const b = S.bend(MIRROR[i], s, t); return { along: flip(b.along), under: flip(b.under) } }, ...(S.light ? { light: (t, i, q, a) => S.light(t, i < 0 ? i : MIRROR[i], q, -a) } : {}) })
 /** Going over from one to another between the moments `from` and `to`: the body first, the arms' tips last, each arm in its own time. */
 const LAG = 1.1
 function between(A, B, from, to) {
   const e = (t, wait = 0) => ease(t - wait, from, to), own = i => 0.45 * ((i * 0.618) % 1), one = k => t => mix(A[k](t), B[k](t), e(t))
   const both = (a, b, w) => a.map((x, k) => mix(x, b[k], w))
   return {
-    seconds: A.seconds, place: t => both(A.place(t), B.place(t), e(t)), ...Object.fromEntries(['bag', 'dim', 'near', 'open', 'yaw', 'pitch', 'nod'].map(k => [k, one(k)])),
+    seconds: A.seconds, place: t => both(A.place(t), B.place(t), e(t)), ...Object.fromEntries(['bag', 'dim', 'near', 'open', 'yaw', 'pitch', 'nod', 'lean', 'broad'].map(k => [k, one(k)])),
     build: (i, t) => { const a = A.build(i, t), b = B.build(i, t), w = e(t); return { long: mix(a.long, b.long, w), room: mix(a.room, b.room, w), front: mix(a.front, b.front, w), root: both(a.root, b.root, w) } },
     glow: (i, s, t) => mix(A.glow(i, s, t), B.glow(i, s, t), e(t)),
     bend(i, s, t) {
@@ -240,13 +243,13 @@ export function thoughts(seed, seconds) {
 const wall = (v, most, from) => { const a = Math.abs(v) - most + from; return a <= 0 ? v : Math.sign(v) * (most - from + from * Math.tanh(a / from)) }
 
 /** How it leans into where it is going. */
-const leans = (S, t) => clamp((S.place(t + 0.35)[0] - S.place(t - 0.35)[0]) / 90, -0.3, 0.3)
+const leans = (S, t) => 0.3 * Math.tanh((S.place(t + 0.35)[0] - S.place(t - 0.35)[0]) / 27)
 
 /** Everything there is to see at moment `t` of a round, or of what has been made of one, as triangles into a picture `w` by `h` that knows how far off each point is. */
 export function draw(S, t, w, h, look) {
   const depth = new Float32Array(w * h).fill(-1e9), light = new Float32Array(w * h), whose = new Int8Array(w * h), sx = w / W, sy = h / H
   const size = look.size * S.near(t), here = S.place(t), bag = S.bag(t), ahead1 = -Math.cos(bag) / Math.cos(BAG + Math.PI)
-  const lean = S.lean ? S.lean(t) : leans(S, t), yaw = S.yaw(t), pitch = S.pitch(t)
+  const lean = S.lean(t), yaw = S.yaw(t), pitch = S.pitch(t)
   const cy = Math.cos(yaw), syw = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch), cl = Math.cos(lean), sl = Math.sin(lean)
   const turn = ([x, y, z]) => { [x, z] = [x * cy + z * syw, z * cy - x * syw]; [y, z] = [y * cp - z * sp, y * sp + z * cp]; return [x * cl - y * sl, x * sl + y * cl, z] }
   const see = p => { const [x, y, z] = turn(p), k = size / (1 - z / 1100); return [(W / 2 + wall(here[0] + x * k, W / 2 - 14, 80)) * sx, (H / 2 + wall(here[1] + y * k, H / 2 - 12, 40)) * sy, z] }
@@ -311,11 +314,12 @@ export function draw(S, t, w, h, look) {
   const about = ([x, y, z]) => [-Math.cos(bag) * x + Math.sin(bag) * z, y, -Math.sin(bag) * x - Math.cos(bag) * z]
   // (as it swims off, its neck comes round to where the arms trail)
   const neck = S.neck?.(t) ?? 0
-  let p = add(about([Math.sin(neck) * 52, Math.cos(neck) * 52, 0]), [0, 0, 4])
+  const low = 52 + 40 * (S.broad(t) - 1) // (seen from the front, where it is broader, it sits lower between the arms)
+  let p = add(about([Math.sin(neck) * low, Math.cos(neck) * low, 0]), [0, 0, 4])
   for (let i = 0; i <= M; i++) {
     const s = i / M, a = 0.12 + neck + (back - neck) * soft(s, 0.16, 0.62) // how far it leans back by here
     const dirn = about([-Math.sin(a), -Math.cos(a), 0]), X = about([Math.cos(a), -Math.sin(a), 0]), Z = about([0, 0, 1])
-    const r = Math.sqrt(clamp(1 - clamp((s - 0.72) / 0.28) ** 2.4)) * (mix(27, 26, soft(s, 0, 0.3)) + (15 + 3 * squeeze) * soft(s, 0.42, 0.74)) + 0.01
+    const r = Math.sqrt(clamp(1 - clamp((s - 0.72) / 0.28) ** 2.4)) * (mix(27, 26, soft(s, 0, 0.3)) + (15 + 3 * squeeze) * soft(s, 0.42, 0.74)) * mix(1, S.broad(t), soft(s, 0.05, 0.3)) + 0.01
     rings.push({ p, X, Z, dirn, r, s }); p = add(p, dirn, look.head / M)
   }
   const off = (t, at) => ((((t - at + Math.PI) % TAU) + TAU) % TAU) - Math.PI
@@ -372,11 +376,11 @@ export const LOOK = { size: 0.86, back: 1.95, head: 190, eyes: [rad(81), rad(-81
  * first, its arms streaming after it, and the cloud closes over it. The cloud billows, and is drawn out into a murmuration, which goes
  * round for as long as it is wanted. In seconds: LEAVES, from the first of it until there is only the flock; FLOCK, once round.
  */
-const LEAVES = 6, FLOCK = { seconds: 12, seed: 63, pace: 1, open: 1.1, size: 1.16, birds: 4200 }
-/** The dash: when it sets off and when it is at full speed; how fast that is (as how much smaller it gets in a second); where it goes to, far off, from the middle; and from when until when it fades into the ink. */
-const DASH = { from: 0.3, to: 1.15, speed: 1.55, goes: [-36, -50], fades: [1.15, 1.9] }
+const LEAVES = 6.6, FLOCK = { seconds: 12, seed: 63, pace: 1, open: 1.1, size: 1.16, birds: 4200 }
+/** The dash, plainly seen, from the lower right to the upper left: when it sets off and when it is at full speed; how fast that is (as how much smaller it gets in a second); how much sooner it gets across than it gets small; where it goes to, far off, from the middle; and from when until when it fades into the ink. */
+const DASH = { from: 0.3, to: 1.15, speed: 0.72, travels: 1.9, goes: [-150, -150], fades: [1.75, 2.5] }
 function swimsOff(S) {
-  const AXIS = unit([0.5, 0.78, 0.38]) // which way its arms trail
+  const AXIS = unit([0.72, 0.66, 0.3]) // which way its arms trail
   // how far it has gone at every moment: it gathers speed without a jolt, and never lets up
   const table = [0]; for (let i = 1; i <= 1200; i++) table.push(table[i - 1] + (DASH.speed * ease((i - 0.5) / 100, DASH.from, DASH.to)) / 100)
   const gone = t => { const x = clamp(t * 100, 0, 1199), i = Math.floor(x); return mix(table[i], table[i + 1], x - i) }, size = t => Math.exp(-gone(t))
@@ -385,8 +389,8 @@ function swimsOff(S) {
   const w = t => ease(t, 0, 1.3)
   return {
     ...S, drag: 0.2, near: t => S.near(t) * size(t), dim: t => 1 - soft(t, ...DASH.fades),
-    place: t => { const [x, y] = S.place(Math.min(t, 1) + 0.4 * Math.max(0, t - 1)), k = size(t), [X, Y] = DASH.goes; return [X + (x - X) * k, Y + (y - Y) * k, 0] },
-    lean: t => mix(leans(S, t), -0.24, w(t)), neck: t => 0.47 * w(t), nod: t => mix(S.nod(t), -0.9, w(t)), yaw: t => mix(S.yaw(t), 0.05, w(t)), open: t => mix(S.open(t), clamp(wide(t)), w(t)),
+    place: t => { const [x, y] = S.place(Math.min(t, 1) + 0.4 * Math.max(0, t - 1)), k = size(t) ** DASH.travels, [X, Y] = DASH.goes; return [X + (x - X) * k, Y + (y - Y) * k, 0] },
+    lean: t => mix(S.lean(t), -0.24, w(t)), neck: t => 0.47 * w(t), nod: t => mix(S.nod(t), -0.9, w(t)), yaw: t => mix(S.yaw(t), 0.05, w(t)), open: t => mix(S.open(t), clamp(wide(t)), w(t)),
     bend(i, s, t) {
       const b = S.bend(i, s, t), e = ease(t - 0.4 * s - 0.12 * ((i * 0.618) % 1), 0, 1.25); if (e <= 0) return b
       const at = Math.atan2(S.build(i, t).root[2], S.build(i, t).root[0]), out = turned([Math.cos(at), 0, Math.sin(at)])
@@ -399,11 +403,11 @@ function swimsOff(S) {
   }
 }
 /** The cloud of ink, as as many specks as the flock has birds, and how it becomes that. */
-const INK = { from: 0.2, puffs: 22, lasts: 1.2, out: 1.7, meets: 2.4, lifts: 1.5, turns: 3.1 }
+const INK = { from: 0.25, puffs: 24, lasts: 1.5, closes: [1.25, 2.2], out: 1.7, meets: 2.8, lifts: 2, turns: 3.1 }
 function ink(S, flock) {
   const n = flock.places(0).length, R = rng(5), frames = Math.round(LEAVES * FPS), bell = () => (R() + R() + R()) / 1.5 - 1
   // it comes out in puffs, one close on another, each bursting out its own way, rolling, and swelling as it slows down; the later ones stay about where it is by then
-  const puffs = Array.from({ length: INK.puffs }, (_, k) => { const u = k / (INK.puffs - 1), a = 0.5 + k * 2.4, v = mix(250, 150, u) * (0.45 + 0.55 * R()); return { at: INK.from + INK.lasts * u, vx: mix(-50, 0, u) + v * 1.0 * Math.cos(a), vy: mix(-30, 10, u) + v * 0.72 * Math.sin(a), r: 44 + 32 * R(), spin: (R() < 0.5 ? -1 : 1) * (1.9 + 1.8 * R()), tone: 0.65 + 0.7 * R() } })
+  const puffs = Array.from({ length: INK.puffs }, (_, k) => { const u = k / (INK.puffs - 1), a = 0.5 + k * 2.4, v = mix(250, 150, u) * (0.45 + 0.55 * R()); return { at: INK.from + INK.lasts * u, vx: mix(-30, 70, u) + v * 1.0 * Math.cos(a), vy: mix(-30, 10, u) + v * 0.72 * Math.sin(a), r: 44 + 32 * R(), spin: (R() < 0.5 ? -1 : 1) * (1.9 + 1.8 * R()), tone: 0.65 + 0.7 * R() } })
   const specks = Array.from({ length: n }, () => { const a = R() * TAU, r = Math.sqrt(R()) * (1 + 0.25 * bell()); return { puff: Math.floor(R() * puffs.length), late: 0.3 * R(), a, r, far: R() < 0.12 ? 1.2 + 0.6 * R() : 1 } })
   const from = t => { const [x, y] = S.place(t), k = LOOK.size * S.near(t); return [W / 2 + x + 20 * k, H / 2 + y + 45 * k] }
   const inked = (q, t) => {
@@ -423,6 +427,11 @@ function ink(S, flock) {
   const known = new Map(), kept = f => { let p = known.get(f); if (!p) { known.set(f, (p = at(f))); if (known.size > 16) known.delete(known.keys().next().value) } return p }
   return f => { const heavy = flock.heavy(f - frames), z = flock.places(f - frames); return flock.shades(SMOKE.map(([back, m]) => kept(f - back).map(([x, y, w, e], i) => [x, y, m * mix(0.44 * w, e > 0 ? heavy(z[bird[i]][2], bird[i]) : 0, e)]))).map(v => v * 1.08) }
 }
+/** The body in the ink: at first it swims in front of that, dark water close about it so that it stands out; as `shut` goes from 0 to 1 the ink closes over it. */
+const over = (body, smoke, shut, cols) => body.map((v, i) => {
+  let near = 0; for (const [d, w] of [[0, 1], [-1, 1], [1, 1], [-2, 0.6], [2, 0.6], [-cols, 0.8], [cols, 0.8]]) near = Math.max(near, w * soft(body[i + d] ?? 0, 0.4, 3))
+  return Math.max(smoke[i] * (1 - 0.9 * near * (1 - shut)), v * (1 - shut * soft(smoke[i], 0.5, 6)))
+})
 /** Its frames: those until there is only the flock, and then once round of that. */
 export function leaves(cols = COLS, rows = ROWS) {
   const flock = murmuration({ ...FLOCK, fps: FPS, cols, rows }), S = swimsOff(later(SWIMS[0], 9)), cloud = ink(S, flock), once = Math.round(LEAVES * FPS)
@@ -431,7 +440,7 @@ export function leaves(cols = COLS, rows = ROWS) {
     frame(f) {
       if (f >= once) return flock.frame(f - once)
       const t = f / FPS, smoke = t > INK.from ? cloud(f) : null, body = S.dim(t) > 0 ? shades(S, t, cols, rows, LOOK) : null
-      return text(!smoke ? body : !body ? smoke : body.map((v, i) => Math.max(smoke[i], v * (1 - soft(smoke[i], 0.5, 6)))), cols)
+      return text(!smoke ? body : !body ? smoke : over(body, smoke, soft(t, ...INK.closes), cols), cols)
     },
   }
 }
@@ -452,17 +461,25 @@ const CLIPS = [
   { kind: 'touch', from: 0, at: 1.3, arm: 1 },
   { kind: 'touch', from: 1, at: 12, arm: 2 },
   { kind: 'touch', from: 2, at: 8.7, arm: 3 },
+  // round to face us, and from there on to one side or the other
+  { kind: 'face', from: 0, at: 10, to: FRONT, into: 2 },
+  { kind: 'face', from: 1, at: 3, to: FRONT, into: 9 },
+  { kind: 'face', from: 2, at: 18, to: FRONT, into: 15 },
+  { kind: 'link', from: FRONT, at: 1, to: 1, into: 5 },
+  { kind: 'turn', from: FRONT, at: 6, to: 2, into: 3 },
+  { kind: 'link', from: FRONT, at: 11, to: 0, into: 12 },
+  { kind: 'turn', from: FRONT, at: 16, to: 1, into: 18 },
 ]
 /** A clip as something to be drawn, from 0 on, how many frames it has, and the frame of the round it comes to that is next. */
 export function clip({ kind, from, at, to = from, into = at, arm = 1 }, swims = SWIMS) {
-  const [sets, took] = kind === 'link' ? [0.2, 3.2] : [0.2, 3.7]
+  const [sets, took] = kind === 'turn' && from !== FRONT ? [0.2, 5.4] : kind === 'link' && from !== FRONT ? [0.2, 3.2] : [0.2, 4.2]
   const n = Math.round(FPS * (kind === 'touch' ? TOUCH : took + settled + 0.45)), A = later(swims[from], at), B = later(kind === 'turn' ? mirrored(swims[to]) : swims[to], into)
   return { S: kind === 'touch' ? later(touching(swims[from], at, arm), at) : between(A, B, sets, took), n, from, at: Math.round(at * FPS), to, into: (Math.round(into * FPS) + n) % (swims[to].seconds * FPS), kind }
 }
 
 const LABELS = { idle: 'Idle', thinking: 'Thinking', talking: 'Writing', tool: 'Running', done: 'Done' }
 /** How it thinks: swimming on just as it does when idle, frame for frame, with patterns of light all over its skin, others in each round. */
-const THINKING = [3, 8, 21]
+const THINKING = [3, 8, 21, 34]
 /** How it writes: as a flock, which flies like no other avatar's (its seed is its own), broad and slow, as a shoal does. */
 const WRITING = { seconds: 24, seed: 79, pace: 0.95, open: 1 }
 

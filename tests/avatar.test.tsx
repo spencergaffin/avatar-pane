@@ -1,5 +1,5 @@
 import { expect, mock, test } from 'claude-code/testing'
-import { after, choose, mirror, shown, type Course, type Leg } from '../hooks/course'
+import { after, anyRound, choose, faces, mirror, shown, type Course, type Leg } from '../hooks/course'
 import { chance, dance, storm, twist } from '../hooks/dance'
 import { COMES, DENSITY, finish, LONG as LONG_FLIGHT, murmuration, shadeOf, shift, type End } from '../hooks/murmur'
 import { apartStill, arrange, flightDrawings, FRAME, loopDrawings, placeLoop, shiftDrawings, type Placed } from '../hooks/svg'
@@ -655,7 +655,7 @@ test('a course, place by place: before a clip the round it sets out from, after 
 })
 
 test('what comes next on a course: by chance, turns and touches only now and then, and touches only at rest', () => {
-  const clip = (kind: 'link' | 'turn' | 'touch') => ({ kind, n: 100, from: 0, at: 0, to: 0, into: 0 })
+  const clip = (kind: 'link' | 'turn' | 'touch' | 'face') => ({ kind, n: 100, from: 0, at: 0, to: 0, into: 0 })
   const course: Course = { rounds: 1, clips: [clip('link'), clip('turn'), clip('touch')] }
   const leg: Leg = { round: 0, flip: false, into: 0, clip: null }
   for (const calm of [true, false]) {
@@ -683,6 +683,19 @@ test('what comes next on a course: by chance, turns and touches only now and the
     } else expect(at.touch!.length).toBe(0)
     // no beat to it: how far apart the turns are is seldom twice the same
     expect(new Set(apart(at.turn!).map(t => Math.round(t / 1000))).size).toBeGreaterThan(at.turn!.length * 0.2)
+  }
+  // it seldom faces us: it comes to that round only by a clip of its own, is soon off again, and seldom begins there
+  const front: Course = { rounds: 2, clips: [clip('link'), { ...clip('face'), to: 1 }, { ...clip('turn'), from: 1 }] }
+  expect([faces(front, 0), faces(front, 1)]).toEqual([false, true])
+  const random = chance(3)
+  const begins = Array.from({ length: 2000 }, () => anyRound(front, random))
+  expect(begins.filter(k => k === 1).length / 2000).toBeGreaterThan(0.06)
+  expect(begins.filter(k => k === 1).length / 2000).toBeLessThan(0.14)
+  expect(anyRound(course, random)).toBe(0)
+  for (const calm of [true, false]) {
+    const next = choose(front, { ...leg, round: 1 }, { turned: -Infinity, touched: 0, last: null }, 0, calm, 0, random)!
+    expect(next.clip).toBe(2)
+    expect(next.wait).toBeLessThan(9_001)
   }
   // the longer it has been at rest, the more it takes its time
   expect(choose(course, leg, { turned: 0, touched: 0, last: null }, 0, true, 3600_000, () => 0.5)!.wait).toBeGreaterThan(40_000)

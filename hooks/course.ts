@@ -2,12 +2,12 @@
 //
 // It is baked as a few `rounds`, each a loop unlike the others, and `clips`, short films that each set
 // out from one frame of a round and come out in one of a round again (see CLIPS in tools/bake-octopus.mjs):
-// from one round into another, a turn to go the other way, a feel of the tank's side. So at any moment the
+// from one round into another, a turn to go the other way or to face us, a feel of the tank's side. So at any moment the
 // app has a loop, which goes round and round by itself if nothing more ever comes, and now and then the mod
 // sends the next clip with the round it ends in. Going the other way is all of it in a mirror.
 
 export type Clip = {
-  kind: 'link' | 'turn' | 'touch'
+  kind: 'link' | 'turn' | 'touch' | 'face'
   /** How many frames it has. */
   n: number
   /** The round it sets out from, and the frame of that it has first. */
@@ -49,7 +49,16 @@ export type Past = { turned: number; touched: number; last: number | null }
 
 const S = 1000
 /** How long it swims on before it does something else, from and to: at rest, and while it thinks, when what it wears on its skin is to change more often. */
-const STAYS = { rest: [10 * S, 32 * S], busy: [6 * S, 16 * S] } as const
+const STAYS = { rest: [10 * S, 32 * S], busy: [6 * S, 16 * S], facing: [3 * S, 9 * S] } as const
+/** Whether a round is the one in which it faces us. */
+export const faces = (course: Course, round: number) => course.clips.some(c => c.kind === 'face' && c.to === round)
+/** Which round it is seen in first: any, but it seldom faces us. */
+export function anyRound(course: Course, random: () => number) {
+  const all = Array.from({ length: course.rounds }, (_, k) => k), about = random() < 0.1
+  const some = all.filter(k => faces(course, k) === about)
+  const from = some.length ? some : all
+  return from[Math.floor(random() * from.length)]!
+}
 /** Not before so long since the last turn, or touch. */
 const TURNS = 16 * S
 const TOUCHES = 70 * S
@@ -62,14 +71,15 @@ export function choose(course: Course, leg: Leg, past: Past, now: number, calm: 
   const likely = course.clips.map((c, i) => {
     if (c.from !== leg.round) return 0
     const again = past.last === i ? 0.3 : 1
-    if (c.kind === 'touch') return calm && now - past.touched > TOUCHES ? 1.6 * again : 0
+    if (c.kind === 'touch') return calm && now - past.touched > TOUCHES ? 2.1 * again : 0
+    if (c.kind === 'face') return (calm ? 1 : 0.32) * again
     if (c.kind === 'turn') return now - past.turned > TURNS ? 2.6 * again : 0
     return again
   })
   let left = random() * likely.reduce((a, b) => a + b, 0)
   const clip = likely.findIndex(l => l > 0 && (left -= l) <= 0)
   if (clip < 0) return null
-  const [least, most] = calm ? STAYS.rest : STAYS.busy
+  const [least, most] = faces(course, leg.round) ? STAYS.facing : calm ? STAYS.rest : STAYS.busy
   return { clip, wait: (least + (most - least) * random()) * (calm ? Math.min(2, 1 + long / (900 * S)) : 1) }
 }
 
