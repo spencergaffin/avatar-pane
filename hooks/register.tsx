@@ -6,7 +6,7 @@ import { CHAR_W, FRAME, LINE_H, LETTERS, bestSvg, carryOver, flightDrawings, shi
 import type { Drawing, Placed, Play, SvgLook } from './svg'
 import { dance, storm } from './dance'
 import type { Dance } from './dance'
-import { after, anyRound, choose, flipBefore, mirror, shown, ahead, GLIDE, glided, lively, thrown, FACES } from './course'
+import { after, anyRound, between, choose, did, lengthOf, mirror, shown, since, ahead, GLIDE, glided, lively, thrown, FACES } from './course'
 import type { Clip, Course, Leg, Past } from './course'
 import { COMES, LONG, LONGER, murmuration, shadeOf, shift, SHIFTED } from './murmur'
 import type { End, Flight } from './murmur'
@@ -228,6 +228,9 @@ type Loop = {
   begin: number
 }
 
+/** Where on its course something is to go on from; `brief`: its round is there only in case that nothing more comes in time. */
+type Going = { leg: Leg; from: number; brief?: boolean }
+
 type Change = {
   id: number
   when: When
@@ -239,6 +242,8 @@ type Change = {
   /** Whether it comes in over what was there before, at its own time. */
   over: boolean
   to: Loop
+  /** What it does on its course, from when on, and what it has done by then (see `settle`). */
+  marks: Mark[]
   /** The drawings as the app fetched them. */
   sent?: string[]
   fetched: Promise<void>
@@ -255,8 +260,10 @@ let wanted: { skin: string; mode: Mode } | null = null
 /** Since when, in `$.clock.now()` ms. */
 let wantedAt = 0
 let pumping = false
-/** What is next on the course of what is up (see course.ts), and when its clip begins, in `$.clock.now()` ms. */
-type Next = { on: Change; clip: number; at: number; /** Whether it is time to work it out. */ due: boolean }
+/** From `at` on, in `$.clock.now()` ms: a clip that it does, and so what it did last, and the way it faces. */
+type Mark = { at: number; past: Past; flip: boolean }
+/** What is next on the course of what is up (see course.ts): all that it does from its next clip on, and when that begins, in `$.clock.now()` ms; it goes up in time to take over at `hands`. */
+type Next = { on: Change; leg: Leg; marks: Mark[]; at: number; hands: number; /** Whether it is time to work it out. */ due: boolean }
 let next: Next | null = null
 /** What it did last on its course, which way it swims, and since when it has been at rest there. */
 const past: Past & { flip: boolean; rests: number | null } = { turned: -Infinity, touched: -Infinity, worked: -Infinity, lunged: -Infinity, hid: -Infinity, last: null, flip: false, rests: null }
@@ -275,7 +282,7 @@ const taken = new Map<string, number>()
 function changeOf(when: When, to: Loop, stays: Drawing[], flight: Flight | null, flying: Drawing[] = [], over = !!flight): Change {
   let fetch = () => {}
   const fetched = new Promise<void>(r => (fetch = r))
-  const change = { id: nextChange++, when, drawings: [...stays, ...flying], stays: stays.length, flight, over, to, fetched, fetch }
+  const change = { id: nextChange++, when, drawings: [...stays, ...flying], stays: stays.length, flight, over, to, marks: [], fetched, fetch }
   changes.set(change.id, change)
   return change
 }
@@ -313,7 +320,7 @@ function send(c: Change, t: number): string[] {
 }
 
 /** Something new to end in, `begin` ms into a change: a loop from its beginning, or, for one that is never the same (Flock), from anywhere in it. */
-async function restOf($: EngineInterface, skin: string, mode: Mode, when: When, begin: number, from: Mode | null, way?: { leg: Leg; from: number } | null, glides = false): Promise<Loop | null> {
+async function restOf($: EngineInterface, skin: string, mode: Mode, when: When, begin: number, from: Mode | null, way?: Going | null, glides = false): Promise<Loop | null> {
   const all = await allSkins($)
   const s = all[skin]
   if (!s) return null
@@ -349,6 +356,12 @@ const placeOf = ({ way, film }: Loop, k: number) => way!.from + (way!.glides ? g
 const onceSeen = (c: Change) => (c.to.film.once ? c.when.at + c.to.begin + c.to.play.intro.length * c.to.film.ms + AFTER_ONCE_MS : 0)
 const AFTER_ONCE_MS = 1000
 const AGAIN_MS = 10_000
+/**
+ * How long what it does next goes on for, at the least, when it is busy: so that is mostly something short and then a hunt. Each time that something new
+ * takes over it may be half a second early or late, as the app has it, and that was seen as a skip: so the fewer times, the better. (Of 30 s, that was 40
+ * drawings at a time.)
+ */
+const RUNS_MS = 8000
 
 /** Settles what comes next on the course of what has just come up, and has it sent in time. */
 async function goOn($: EngineInterface, c: Change) {
@@ -359,28 +372,74 @@ async function goOn($: EngineInterface, c: Change) {
   const calm = mode === 'idle'
   if (!calm) past.rests = null
   else past.rests ??= now
-  // the first time after so long a wait that the round comes to the frame a clip sets out from
-  const left = way.leg.clip === null ? 0 : course.clips[way.leg.clip]!.n // frames until its round begins
-  const begin = ({ at }: Clip, wait: number) => {
-    let t = c.when.at + c.to.begin + (left + ((at - way.leg.into + film.round!) % film.round!) - way.from - (way.glides ? ahead(course) : 0)) * film.ms
-    while (t < Math.max(now + wait, c.when.at + c.to.begin + (way.glides ? GLIDE * film.ms : 0))) t += film.round! * film.ms
-    return t
-  }
-  const what = choose(course, way.leg, past, now, calm, now - (past.rests ?? now), Math.random, (clip, wait) => begin(clip, wait) - now - wait)
-  if (!what) {
+  const { ms, round } = film as { ms: number; round: number }
+  /** When it comes to a place of its leg. */
+  const comesTo = (place: number) => c.when.at + c.to.begin + (place - way.from - (way.glides ? ahead(course) : 0)) * ms
+  // ---- what it does next: one thing at rest; when it is busy, as many as make a while (RUNS_MS) ----
+  const last = c.marks[c.marks.length - 1]
+  const soonest = Math.max(now + AHEAD_MS + 3 * work + 100, c.when.at + c.to.begin + (way.glides ? GLIDE * ms : 0))
+  const marks: Mark[] = []
+  let leg = way.leg, done: Past = last?.past ?? past, at = now, begins = 0
+  do {
+    const ends = marks.length ? begins + lengthOf(leg) * ms : comesTo(lengthOf(leg))
+    // the first time, after so long a wait, that the round comes to the frame a clip sets out from
+    const begin = (clip: Clip, wait: number) => {
+      let t = ends + ((clip.at - leg.into + round) % round) * ms
+      while (t < Math.max(at + wait, soonest)) t += round * ms
+      return t
+    }
+    const what = choose(course, leg, done, at, calm, at - (past.rests ?? at), Math.random, (clip, wait) => begin(clip, wait) - at - wait)
+    if (!what) break
+    const t = begin(course.clips[what.clip]!, what.wait)
+    // (from its first clip on: what comes before that is told once it is known when it takes over)
+    leg = marks.length ? after(course, leg, what.clip, Math.round((t - ends) / ms)) : after(course, { ...leg, parts: [] }, what.clip)
+    if (!marks.length) begins = t
+    done = did(course, done, what.clip, t, ms)
+    marks.push({ at: t, past: done, flip: leg.flip })
+    at = t - AHEAD_MS
+  } while (!calm && lengthOf(leg) * ms < RUNS_MS)
+  if (!marks.length) {
     // nothing that it may do just now: it is asked again in a while
     $.clock.after(AGAIN_MS, () => (current === c ? goOn($, c) : undefined))
     return
   }
-  const begins = begin(course.clips[what.clip]!, what.wait)
-  const mine: Next = { on: c, clip: what.clip, at: begins, due: false }
+  // ---- and when it takes over: some pictures early or late as it always is, it does so where that shows least ----
+  const hands = await stillest($, endAt(c, 0), Math.max(soonest, last?.at ?? 0, begins - (calm ? 6000 : 20_000)), begins, ms)
+  if (current !== c) return
+  const mine: Next = { on: c, leg, marks, at: begins, hands, due: false }
   next = mine
-  $.clock.after(Math.max(0, begins - now - AHEAD_MS - 3 * work), () => {
+  $.clock.after(Math.max(0, hands - (await $.clock.now()) - AHEAD_MS - 3 * work), () => {
     if (next !== mine || current !== c) return
     mine.due = true
     wanted ??= { skin: c.to.skin, mode } // (nothing has been asked for since the pane was opened)
     return pump($)
   })
+}
+
+/**
+ * Of the moments from `a` to `b` the one about which least changes for half a second, or one that is not much worse and later (all from there on is sent once more).
+ * While something hides that is a tenth of what it is at any other time. `seen`: what shows at a moment.
+ */
+async function stillest($: EngineInterface, seen: End, a: number, b: number, ms: number): Promise<number> {
+  let best = b, least = Infinity
+  for (let k = 0; b - k * 4 * ms >= a; k++) {
+    const t = b - k * 4 * ms
+    const [p, q, r] = [seen(t - 8 * ms + ms / 4), seen(t + ms / 4), seen(t + 8 * ms + ms / 4)]
+    const n = (changed(p, q) + changed(q, r)) * (1 + (b - t) / 10_000)
+    if (n < least) [best, least] = [t, n]
+    if (k % 8 === 7) await $.clock.sleep(0) // let the session's other work run in between
+  }
+  return best
+}
+
+/** Takes down what a change has done on its course by the moment `t`. */
+async function settle($: EngineInterface, c: Change, t: number) {
+  const mark = c.marks.filter(m => m.at <= t).at(-1)
+  if (!mark) return
+  Object.assign(past, mark.past)
+  if (past.flip === mark.flip) return
+  past.flip = mark.flip
+  await update($, doing, d => ({ ...d, flip: past.flip }))
 }
 
 /** When what a change ends in has all gone into its hole, for the first time (see `gone` in skins.ts), in `$.clock.now()` ms; null for one that goes on for ever. */
@@ -478,6 +537,16 @@ async function pump($: EngineInterface) {
   await label($)
 }
 
+/** How much changes from one picture to another. */
+function changed(a: Placed, b: Placed): number {
+  let n = 0
+  if (a.lines !== b.lines) a.lines.forEach((line, r) => {
+    const was = b.lines[r] ?? ''
+    if (line !== was) for (let c = Math.max(line.length, was.length) - 1; c >= 0; c--) n += Math.abs(shadeOf(line[c] ?? ' ') - shadeOf(was[c] ?? ' '))
+  })
+  return n
+}
+
 /** How many ms from now on, of up to `most` pictures, least changes in what is seen: in the seven pictures round that moment. */
 function calmest(seen: End, ms: number, most: number): number {
   const round = 3
@@ -485,12 +554,7 @@ function calmest(seen: End, ms: number, most: number): number {
   let last = seen(-round * ms + ms / 4)
   for (let k = 1 - round; k <= most + round; k++) {
     const next = seen(k * ms + ms / 4)
-    let n = 0
-    if (next.lines !== last.lines) next.lines.forEach((line, r) => {
-      const was = last.lines[r] ?? ''
-      if (line !== was) for (let c = Math.max(line.length, was.length) - 1; c >= 0; c--) n += Math.abs(shadeOf(line[c] ?? ' ') - shadeOf(was[c] ?? ' '))
-    })
-    moves.push(n)
+    moves.push(changed(next, last))
     last = next
   }
   let best = 0
@@ -545,8 +609,13 @@ async function fly($: EngineInterface, want: { skin: string; mode: Mode }) {
   const join = want.skin === was.to.skin && want.mode === was.to.mode && next?.due && next.on === was ? next : null
   let at = Math.max(Math.max(started + need() + TRIP_MS, lastFetch + FETCH_MS) + LEAD + 40, was.over ? was.when.at + TURN_MS : 0, end)
   if (join) {
-    while (join.at < at) join.at += was.to.film.round! * was.to.film.ms
-    at = join.at
+    // (too late for it: when its round comes to that place again)
+    const { ms, round } = was.to.film as { ms: number; round: number }
+    let late = 0
+    while (join.at + late < at) late += round * ms
+    at = late ? join.at + late : join.hands < at ? join.at - Math.floor((join.at - at) / ms) * ms : join.hands
+    join.at += late
+    for (const m of join.marks) m.at += late
     for (let t = started; t < at - AHEAD_MS - 2 * need(); t = await $.clock.now()) {
       await $.clock.sleep(Math.min(500, at - AHEAD_MS - 2 * need() - t))
       if (wanted !== want) return
@@ -572,6 +641,7 @@ async function fly($: EngineInterface, want: { skin: string; mode: Mode }) {
   // What is up and what takes over from it are always a few pictures apart: so it sets off when least moves, if it can wait for that.
   // (Not from what is still in the air, nor from what has its own time.)
   if (!join && !births && end === -Infinity && (!was.flight || at >= was.when.at + was.flight.lands)) at += calmest(endAt(was, at), was.to.film.ms, 24)
+  await settle($, was, at)
   // ---- where to, and through what ----
   working = true
   const when = { at }
@@ -580,7 +650,7 @@ async function fly($: EngineInterface, want: { skin: string; mode: Mode }) {
   // between two states that look much the same, and with nothing in the air, it only shifts
   const level = !was.flight || was.flight.shifts || at >= was.when.at + was.flight.lands
   const near = level && want.skin === was.to.skin && was.to.film.near.includes(want.mode)
-  const to = await restOf($, want.skin, want.mode, when, 0, was.to.mode, !same ? null : join ? { leg: after(same, was.to.way!.leg, join.clip), from: 0 } : { leg: was.to.way!.leg, from: placeAt(was, at + SHIFTED) }, !join && !near)
+  const to = await restOf($, want.skin, want.mode, when, 0, was.to.mode, !same ? null : join ? { leg: { ...join.leg, parts: [...between(was.to.way!.leg, placeAt(was, at), placeAt(was, join.at), was.to.film.round!), ...join.leg.parts] }, from: 0, brief: want.mode !== 'idle' } : { leg: was.to.way!.leg, from: placeAt(was, at + SHIFTED) }, !join && !near)
   if (!to) throw new Error('nothing to fly to')
   const [from, into]: [End, End] = [endAt(was, at), ms => frameOf(to, ms)]
   if (to.way?.glides && want.skin === was.to.skin && was.to.mode === 'talking') to.push = pushOf(from, into)
@@ -622,20 +692,9 @@ async function fly($: EngineInterface, want: { skin: string; mode: Mode }) {
   await label($)
   if (!(await within(UNSEEN_MS, change.fetched))) return afresh($)
   $.clock.after(Math.max(0, when.at + (f ? f.length : COVERED_MS) + AFTER_MS - (await $.clock.now())), () => tidy($, change))
-  if (join) {
-    const { kind, n } = same!.clips[join.clip]!
-    past.last = join.clip
-    if (kind === 'turn') past.turned = join.at
-    if (kind === 'touch') past.touched = join.at
-    if (kind === 'push' || kind === 'tread') past.worked = join.at
-    if (kind === 'lunge' || kind === 'grab' || kind === 'stalk' || kind === 'ambush') past.lunged = join.at + n * to.film.ms
-    if (kind === 'hide') past.hid = join.at
-  }
   if (to.way) {
-    if (past.flip !== to.way.leg.flip) {
-      past.flip = to.way.leg.flip
-      await update($, doing, d => ({ ...d, flip: past.flip }))
-    }
+    change.marks = join ? join.marks : same ? was.marks.filter(m => m.at > at) : []
+    for (const m of change.marks) $.clock.after(Math.max(0, m.at - now), () => (current === change ? settle($, change, m.at) : undefined))
     await goOn($, change)
   }
 }
@@ -979,7 +1038,7 @@ function filmOf($: EngineInterface, name: string, skin: Skin, mode: Mode, take =
  * What a state with a course shows (see course.ts): from a place on it on, or, if there is none to go on from, from anywhere in any of
  * its rounds. Only what is still to come of the clip is put in, with the round it ends in.
  */
-async function courseOf($: EngineInterface, skin: Skin, mode: Mode, way: { leg: Leg; from: number } | null, glides: boolean, back = false): Promise<Pick<Loop, 'film' | 'play' | 'way'> | null> {
+async function courseOf($: EngineInterface, skin: Skin, mode: Mode, way: Going | null, glides: boolean, back = false): Promise<Pick<Loop, 'film' | 'play' | 'way'> | null> {
   const look = skin.modes[mode]
   const { course, stream } = look
   if (!course || !stream) return null
@@ -999,39 +1058,57 @@ async function courseOf($: EngineInterface, skin: Skin, mode: Mode, way: { leg: 
     round = await file(k)
     if (!round) return null
     // it still faces the way it did when it was last seen: only a turn changes that
-    way = { leg: { round: k, flip: past.flip, into: glides ? lively(round, Math.random) : Math.floor(Math.random() * round.length), clip: null }, from: 0 }
+    way = { leg: { parts: [], round: k, flip: past.flip, into: glides ? lively(round, Math.random) : Math.floor(Math.random() * round.length) }, from: 0 }
   } else round = await file(way.leg.round)
   if (!round) return null
   const length = round.length
-  let { leg, from } = way
-  const clip = leg.clip === null ? null : course.clips[leg.clip]!
-  if (!clip || from >= clip.n + BEFORE) {
-    // its clip is over, and nothing more is seen of that
-    leg = { ...leg, clip: null, into: (((leg.into + from - (clip?.n ?? 0)) % length) + length) % length }
-    from = 0
-  }
-  const films = new Map<string, string[]>()
-  const add = async (k: number, flip: boolean) => {
-    const frames = k === leg.round && round ? round : await file(k)
+  // of what it has been through already, only a little is still asked for (see BEFORE)
+  const gone = way.leg.parts.length ? Math.max(0, way.from - BEFORE) : way.from
+  const leg = since(way.leg, gone, length)
+  const from = leg.parts.length ? way.from - gone : 0
+  if (!leg.parts.length) leg.into = (leg.into + way.from - gone) % length
+  const films = new Map<number, string[]>([[leg.round, round]])
+  const need = [...leg.parts.map(p => p.file), ...(leg.parts.length && from < BEFORE ? [shown(course, leg, -1, length).file] : [])]
+  for (const k of need) {
+    if (films.has(k)) continue
+    const frames = await file(k)
     if (!frames) throw new Error('a film of its course is missing')
-    films.set(`${k}/${flip}`, flip ? mirror(frames, cols) : frames)
-    await $.clock.sleep(0) // let the session's other work run in between
+    films.set(k, frames)
   }
-  await add(leg.round, leg.flip)
-  if (leg.clip !== null) {
-    const { file: k, flip } = shown(course, leg, 0, length)
-    await add(k, flip)
-    if (from < BEFORE && !films.has(`${clip!.from}/${flip}`)) await add(clip!.from, flip)
+  const mirrored = new Map<string, string>()
+  const seen = ({ file: k, frame, flip }: ReturnType<typeof shown>) => {
+    const text = films.get(k)![frame]!
+    if (!flip) return text
+    const id = `${k}/${frame}`
+    let other = mirrored.get(id)
+    if (other === undefined) mirrored.set(id, (other = mirror([text], cols)[0]!))
+    return other
   }
-  const loop = films.get(`${leg.round}/${leg.flip}`)!
-  const intro = leg.clip === null ? [] : films.get(`${course.rounds + leg.clip}/${flipBefore(course, leg)}`)!.slice(from)
-  const been = leg.clip === null ? 0 : Math.max(0, from - clip!.n) // (so many frames of its round have been, too)
+  /** All that `what` shows from one place to another. */
+  const run = async (what: Leg, a: number, b: number) => {
+    const frames: string[] = []
+    for (let k = a; k < b; k++) {
+      frames.push(seen(shown(course, what, k, length)))
+      if (k % 300 === 299) await $.clock.sleep(0) // let the session's other work run in between
+    }
+    return frames
+  }
+  const until = lengthOf(leg)
+  const intro = await run(leg, from, until)
+  const been = Math.max(0, from - until) // (so many frames of its round have been, too)
+  const loop = await run({ ...leg, parts: [], into: 0 }, 0, length)
   const place = placeLoop(loop, FRAME)
   const { ox, s } = place('')
   // (the round from where it comes in, so that its first drawing has a full turn)
   const first = (leg.into + been) % length
-  const frames = [...intro, ...loop.slice(first), ...loop.slice(0, first)]
-  const order = Array.from({ length }, (_, i) => intro.length + i)
+  let last = [...loop.slice(first), ...loop.slice(0, first)]
+  let order = Array.from({ length }, (_, i) => intro.length + i)
+  if (way.brief) {
+    // (after a while only every other picture of it: that is hardly ever seen, and as much again to load)
+    last = last.filter((_, i) => i < WHOLE || i % 2 === 0)
+    order = order.map((k, i) => (i < WHOLE ? k : intro.length + WHOLE + Math.floor((i - WHOLE) / 2)))
+  }
+  const frames = [...intro, ...last]
   // (as it glides in, it passes some of them by)
   const on = glides ? GLIDE + ahead(course) : 0
   const nth = (k: number) => (k < intro.length ? k : intro.length + ((k - intro.length) % length))
@@ -1045,15 +1122,14 @@ async function courseOf($: EngineInterface, skin: Skin, mode: Mode, way: { leg: 
       leg,
       from,
       glides,
-      at: at => {
-        const { file: k, frame, flip } = shown(course, leg, at, length)
-        return place(films.get(`${k}/${flip}`)![frame]!)
-      },
+      at: at => place(seen(shown(course, leg, at, length))),
     },
   }
 }
 /** How many frames before the place it begins at may be asked for: those of a shift. */
 const BEFORE = 80
+/** How many frames of a round that is only there in case are all there. An even number. */
+const WHOLE = 180
 
 const hex = (n: number) => Math.round(Math.min(255, Math.max(0, n))).toString(16).padStart(2, '0')
 const rgb = (c: string) => [1, 3, 5].map(i => parseInt(c.slice(i, i + 2), 16) || 0)

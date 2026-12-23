@@ -5,7 +5,8 @@
 // from one round into another, a turn to go the other way or to face us, a feel of the tank's side, a
 // little push or some treading of water. So at any moment the
 // app has a loop, which goes round and round by itself if nothing more ever comes, and now and then the mod
-// sends the next clip with the round it ends in. Going the other way is all of it in a mirror.
+// sends the next clip with the round it ends in: several of them at a time while it is busy, since only what
+// is sent at once is on one clock (see `goOn` in register.tsx). Going the other way is all of it in a mirror.
 
 export type Clip = {
   kind: 'link' | 'turn' | 'touch' | 'face' | 'push' | 'tread' | 'lunge' | 'grab' | 'stalk' | 'ambush' | 'hide'
@@ -20,33 +21,73 @@ export type Clip = {
 }
 export type Course = { rounds: number; clips: Clip[]; /** So much faster it is at first, as it lands (see `glided`). */ quick?: number }
 
-/** What is on: a round, in a mirror or not, from the frame `into` on; and the clip that led there, if one did. */
-export type Leg = { round: number; flip: boolean; into: number; clip: number | null }
+/** A stretch of one film (a round, or a clip: see `shown`): `n` frames of it, from the frame `at` on, in a mirror or not. */
+export type Part = { file: number; at: number; n: number; flip: boolean }
+/** What is on: some parts, one after another, and then a round, from the frame `into` on, round and round. */
+export type Leg = { parts: Part[]; round: number; flip: boolean; into: number }
 
-/** Whether a leg's clip, and the round before that, are in a mirror: a turn comes out the other way round. */
-export const flipBefore = (course: Course, leg: Leg) => (leg.clip !== null && course.clips[leg.clip]!.kind === 'turn' ? !leg.flip : leg.flip)
+/** How many frames it is before a leg comes to its round. */
+export const lengthOf = (leg: Leg) => leg.parts.reduce((n, p) => n + p.n, 0)
+
+const wrapped = (f: number, length: number) => ((f % length) + length) % length
 
 /**
- * What a leg shows at `place`, counted in frames from the beginning of its clip: a frame of the clip, or of a round. A round is
- * `length` frames long. Before the clip comes the round that it set out from.
+ * What a leg shows at `place`, counted in frames from its beginning: a frame of a round (`file`: which of them), or of a clip (which of those, counted on from
+ * the rounds). A round is `length` frames long. Before a clip that it begins with comes the round that sets out from.
  */
 export function shown(course: Course, leg: Leg, place: number, length: number): { file: number; frame: number; flip: boolean } {
-  const wrap = (f: number) => ((f % length) + length) % length
-  if (leg.clip === null) return { file: leg.round, frame: wrap(leg.into + place), flip: leg.flip }
-  const clip = course.clips[leg.clip]!
-  if (place >= clip.n) return { file: leg.round, frame: wrap(leg.into + place - clip.n), flip: leg.flip }
-  const flip = flipBefore(course, leg)
-  return place < 0 ? { file: clip.from, frame: wrap(clip.at + place), flip } : { file: course.rounds + leg.clip, frame: place, flip }
+  let left = place
+  for (const { file, at, n, flip } of leg.parts) {
+    if (left >= n) {
+      left -= n
+      continue
+    }
+    if (file < course.rounds) return { file, frame: wrapped(at + left, length), flip }
+    const clip = course.clips[file - course.rounds]!
+    return at + left < 0 ? { file: clip.from, frame: wrapped(clip.at + at + left, length), flip } : { file, frame: at + left, flip }
+  }
+  return { file: leg.round, frame: wrapped(leg.into + left, length), flip: leg.flip }
 }
 
-/** The leg after a clip. */
-export const after = (course: Course, leg: Leg, clip: number): Leg => {
-  const { kind, to, into } = course.clips[clip]!
-  return { round: to, flip: kind === 'turn' ? !leg.flip : leg.flip, into, clip }
+/** What a leg shows from the place `a` until `b`, as parts. */
+export function between(leg: Leg, a: number, b: number, length: number): Part[] {
+  const parts: Part[] = []
+  let begins = 0
+  for (const p of [...leg.parts, { file: leg.round, at: leg.into, n: Infinity, flip: leg.flip }]) {
+    const from = Math.max(a, begins), to = Math.min(b, begins + p.n)
+    if (to > from) parts.push({ ...p, at: p.n < Infinity ? p.at + from - begins : wrapped(p.at + from - begins, length), n: to - from })
+    begins += p.n
+  }
+  return parts
+}
+
+/** A leg from its place `a` on. */
+export function since(leg: Leg, a: number, length: number): Leg {
+  const n = lengthOf(leg)
+  return a >= n ? { ...leg, parts: [], into: wrapped(leg.into + a - n, length) } : { ...leg, parts: between(leg, a, n, length) }
+}
+
+/** A leg that goes on with a clip, once it has been on its round for `waits` frames more. A turn comes out the other way round. */
+export function after(course: Course, leg: Leg, clip: number, waits = 0): Leg {
+  const { kind, to, into, n } = course.clips[clip]!
+  const round = waits > 0 ? [{ file: leg.round, at: leg.into, n: waits, flip: leg.flip }] : []
+  return { parts: [...leg.parts, ...round, { file: course.rounds + clip, at: 0, n, flip: leg.flip }], round: to, flip: kind === 'turn' ? !leg.flip : leg.flip, into }
 }
 
 /** What it did last, and when (ms); `lunged`: when it was done with the last thing it hunted, in whatever way. */
 export type Past = { turned: number; touched: number; worked: number; lunged: number; hid: number; last: number | null }
+
+/** The same once it does a clip, from the moment `at` on, at so many ms a frame. */
+export function did(course: Course, past: Past, clip: number, at: number, ms: number): Past {
+  const { kind, n } = course.clips[clip]!
+  const now: Past = { ...past, last: clip }
+  if (kind === 'turn') now.turned = at
+  if (kind === 'touch') now.touched = at
+  if (kind === 'push' || kind === 'tread') now.worked = at
+  if (kind === 'lunge' || kind === 'grab' || kind === 'stalk' || kind === 'ambush') now.lunged = at + n * ms
+  if (kind === 'hide') now.hid = at
+  return now
+}
 
 const S = 1000
 /** How long it swims on before it does something else, from and to: at rest, and while it thinks, when it is livelier, and what it wears on its skin is to change more often. */

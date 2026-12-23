@@ -1,5 +1,5 @@
 import { expect, mock, test } from 'claude-code/testing'
-import { after, ahead, anyRound, choose, faces, FACES, GLIDE, glided, lively, mirror, shown, thrown, type Clip, type Course, type Leg } from '../hooks/course'
+import { after, ahead, anyRound, between, choose, faces, FACES, GLIDE, glided, lengthOf, lively, mirror, shown, since, thrown, type Clip, type Course, type Leg } from '../hooks/course'
 import { chance, dance, storm, twist } from '../hooks/dance'
 import { COMES, DENSITY, finish, LONG as LONG_FLIGHT, murmuration, shadeOf, shift, type End } from '../hooks/murmur'
 import { apartStill, arrange, AWAY, flightDrawings, FRAME, loopDrawings, OVER, placeLoop, shiftDrawings, type Placed } from '../hooks/svg'
@@ -53,13 +53,13 @@ const SWIM = (file: number) => Array.from({ length: file < 2 ? 300 : COURSE.clip
 /** Which files were read, in order. */
 const reads: string[] = []
 
-function disk(on: Parameters<Parameters<typeof test>[1]>[1], files: Record<string, string>) {
+function disk(on: Parameters<Parameters<typeof test>[1]>[1], files: Record<string, string>, squid: object = SQUID) {
   on('fs.list', () => ({ value: ['monkey', 'flock', 'black-hole', 'octopus', 'squid'].map(name => ({ name, kind: 'dir' as const, size: 0, mtimeMs: 0, isLink: false })) }))
   on('fs.read', (_, e) => {
     const path = String(e.path)
     reads.push(path)
     if (path.endsWith('/ascii/monkey/skin.json')) return { value: JSON.stringify(SKIN) }
-    if (/\/ascii\/(flock|black-hole|octopus|squid)\//.test(path)) return { value: path.endsWith('skin.json') ? JSON.stringify(path.includes('black-hole') ? HOLE : path.includes('octopus') ? OCTO : path.includes('squid') ? SQUID : FLOCK) : (/squid\/(idle|thinking)-64/.test(path) ? SWIM(Number(/-64-(\d)/.exec(path)?.[1] ?? 1) - 1) : /-64(-\d)?\.txt$/.test(path) ? LONG : CLOUD(40, 20)).join('\f') }
+    if (/\/ascii\/(flock|black-hole|octopus|squid)\//.test(path)) return { value: path.endsWith('skin.json') ? JSON.stringify(path.includes('black-hole') ? HOLE : path.includes('octopus') ? OCTO : path.includes('squid') ? squid : FLOCK) : (/squid\/(idle|thinking)-64/.test(path) ? SWIM(Number(/-64-(\d)/.exec(path)?.[1] ?? 1) - 1) : /-64(-\d)?\.txt$/.test(path) ? LONG : CLOUD(40, 20)).join('\f') }
     if (path.endsWith('.txt')) return { value: FRAMES.join('\f') }
     const name = Object.keys(files).find(f => path.endsWith(f))
     if (name) return { value: files[name]! }
@@ -269,8 +269,8 @@ test('the tuner edits a skin\'s settings and re-bakes it', async ($, on) => {
   await ui.unmount()
 })
 
-function pane($: Parameters<Parameters<typeof test>[1]>[0], on: Parameters<Parameters<typeof test>[1]>[1]) {
-  disk(on, {})
+function pane($: Parameters<Parameters<typeof test>[1]>[0], on: Parameters<Parameters<typeof test>[1]>[1], squid?: object) {
+  disk(on, {}, squid)
   const clock = mock.clock(on)
   on('command.register', () => ({ value: { command: 'avatar' } }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
@@ -619,7 +619,8 @@ test('a course: it goes on from round to clip to round without a break, now one 
       expect(loop.filter(f => right(f)[0] === 'CD'[clip]).every(f => (right(f) !== f) === flipped)).toBe(true)
       expect(loop.filter(f => right(f)[0] === 'CD'[clip]).length).toBe(n)
       const round = loop.filter(f => right(f)[0] === 'AB'[to])
-      expect(round.length).toBe(300)
+      // (while it is busy more is sure to come: of that round, then, only every other picture is there after a while)
+      expect(round.length).toBe(state === 'idle' ? 300 : 240)
       expect(round.every(f => (right(f) !== f) !== flipped)).toBe(true)
       on1 = round[0]!
     } else {
@@ -649,8 +650,8 @@ test('a course: it goes on from round to clip to round without a break, now one 
 })
 
 test('a course, place by place: before a clip the round it sets out from, after it the one it ends in', () => {
-  const leg: Leg = after(COURSE, { round: 0, flip: false, into: 0, clip: null }, 0)
-  expect(leg).toEqual({ round: 1, flip: true, into: 250, clip: 0 })
+  const leg: Leg = after(COURSE, { parts: [], round: 0, flip: false, into: 0 }, 0)
+  expect(leg).toEqual({ parts: [{ file: 2, at: 0, n: 40, flip: false }], round: 1, flip: true, into: 250 })
   expect(shown(COURSE, leg, -1, 300)).toEqual({ file: 0, frame: 99, flip: false })
   expect(shown(COURSE, leg, 0, 300)).toEqual({ file: 2, frame: 0, flip: false })
   expect(shown(COURSE, leg, 39, 300)).toEqual({ file: 2, frame: 39, flip: false })
@@ -659,10 +660,61 @@ test('a course, place by place: before a clip the round it sets out from, after 
   expect(mirror(['  ab\n\n c   '], 6)).toEqual(['  ba\n\n    c'])
 })
 
+test('while it is busy, a stretch of its course comes in one update, one clip after another; at rest one clip', { timeoutMs: 60000 }, async ($, on) => {
+  const links: Course = { rounds: 2, clips: [{ kind: 'link', n: 40, from: 0, at: 100, to: 1, into: 250 }, { kind: 'link', n: 60, from: 1, at: 200, to: 0, into: 10 }] }
+  const clock = pane($, on, { ...SQUID, modes: Object.fromEntries(Object.entries(SQUID.modes).map(([k, m]) => [k, 'course' in m ? { ...m, course: links } : m])) })
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const avatar = (args: string) => $.command.run({ command: 'avatar', args, origin: { kind: 'composer' }, presentation: { isFullscreen: true, columns: 120 } })
+  const pass = async (ms: number) => {
+    for (let t = 0; t < ms; t += 50) {
+      await clock.advance(50)
+      await clock.settle()
+    }
+  }
+  const clips = (svg: string) => [...svg.matchAll(/>\s*([CD])\d{3}\s*</g)].map(m => m[1]!)
+  await pass(500)
+  await avatar('squid')
+  await pass(8500)
+  for (const state of ['idle', 'thinking']) {
+    await avatar(`show ${state}`)
+    await pass(8000)
+    const before = changes(await layersOf(ui))
+    let up = await layersOf(ui)
+    for (let t = 0; t < 90_000 && changes(up).every(c => before.includes(c)); t += 50) {
+      await pass(50)
+      up = await layersOf(ui)
+    }
+    const now = up.filter(l => !before.includes(l.id.split('-')[0]!))
+    expect(new Set(now.flatMap(l => clips(l.svg))).size).toBe(state === 'idle' ? 1 : 2)
+  }
+  await ui.unmount()
+})
+
+test('a course, one thing after another: cut anywhere, it shows the very same from there on', () => {
+  let leg: Leg = after(COURSE, { parts: [], round: 0, flip: false, into: 280 }, 0)
+  // (on into the round that ends in, past its end, until it comes to where the next one sets out)
+  const next = COURSE.clips.findIndex(c => c.from === leg.round)
+  const waits = (COURSE.clips[next]!.at - leg.into + 300) % 300 + 300
+  leg = after(COURSE, leg, next, waits)
+  const n = lengthOf(leg)
+  expect(n).toBe(40 + waits + COURSE.clips[next]!.n)
+  const all = Array.from({ length: n + 400 }, (_, k) => shown(COURSE, leg, k, 300))
+  // each part begins with what would have come next
+  const { from, at } = COURSE.clips[next]!
+  expect(shown(COURSE, leg, 40 + waits - 1, 300)).toEqual({ file: from, frame: (at + 299) % 300, flip: true })
+  for (const a of [0, 7, 40, 55, 40 + waits + 3, n, n + 350]) {
+    const rest = since(leg, a, 300)
+    expect(Array.from({ length: 50 }, (_, k) => shown(COURSE, rest, k, 300))).toEqual(all.slice(a, a + 50))
+    const parts = between(leg, a, a + 50, 300)
+    expect(Array.from({ length: 50 }, (_, k) => shown(COURSE, { ...leg, parts }, k, 300))).toEqual(all.slice(a, a + 50))
+  }
+})
+
 test('what comes next on a course: by chance, turns and touches only now and then, and touches only at rest', () => {
   const clip = (kind: Clip['kind']) => ({ kind, n: 100, from: 0, at: 0, to: 0, into: 0 })
   const course: Course = { rounds: 1, clips: [clip('link'), clip('turn'), clip('touch'), clip('push'), clip('tread')] }
-  const leg: Leg = { round: 0, flip: false, into: 0, clip: null }
+  const leg: Leg = { parts: [], round: 0, flip: false, into: 0 }
   const worked: number[] = []
   for (const calm of [true, false]) {
     const random = chance(7)
@@ -729,7 +781,7 @@ test('what comes next on a course: by chance, turns and touches only now and the
 test('what comes next on a course: it hides only once it has been at rest for three and a half minutes, and lunges only now and then', () => {
   const clip = (kind: Clip['kind'], at = 0) => ({ kind, n: 100, from: 0, at, to: 0, into: 0 })
   const course: Course = { rounds: 1, clips: [clip('link'), clip('turn'), clip('hide', 9), clip('hide', 3), ...(['lunge', 'grab', 'stalk'] as const).flatMap(k => [clip(k), clip(k)]), clip('ambush')] } // (as many of each as a round has)
-  const leg: Leg = { round: 0, flip: false, into: 0, clip: null }
+  const leg: Leg = { parts: [], round: 0, flip: false, into: 0 }
   for (const calm of [true, false]) {
     const random = chance(11), past = { turned: -Infinity, touched: -Infinity, worked: -Infinity, lunged: -Infinity, hid: -Infinity, last: null as number | null }
     const hides: number[] = [], hunts: number[] = [], ways: Record<string, number> = {}

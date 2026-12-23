@@ -359,26 +359,26 @@ const lying = (b, to, w) => { const along = swing(b.along, to, w); return { alon
  */
 const LUNGE = 7.4
 function lunging(S, at, hand = foremost(S, at)[0]) {
-  const own = i => (i * 0.618) % 1, x = t => -12 * ease(t, 0, 0.9) * (1 - ease(t, 0.8, 1.5)) + 44 * ease(t, 0.8, 1.65) * (1 - ease(t, 1.9, LUNGE - 2.1)), y = t => -9 * ease(t, 0, 0.9) * (1 - ease(t, 0.85, 1.5)) + 10 * ease(t, 0.85, 1.65) * (1 - ease(t, 1.8, 4.2))
-  const eats = t => bump(t, 3.05, 0.42) // the head goes down to meet it
-  const pulls = t => ease(t - at, 1.5, 3.1), off = t => ease(t - at, 3.1, 5.6)
+  const own = i => (i * 0.618) % 1, goes = t => ease(t, 0.85, 2.25), x = t => -6 * ease(t, 0, 1.1) * (1 - goes(t)) + 38 * goes(t) * (1 - ease(t, 2.1, LUNGE - 2.1)), y = t => 9 * goes(t) * (1 - ease(t, 2, 4.6))
+  const eats = t => bump(t, 3.15, 0.5) // the head goes down to meet it
+  const pulls = t => ease(t - at, 1.7, 3.2), off = t => ease(t - at, 3.2, 5.6), strikes = t => ease(t - at, 0.75, 1.5)
   const own1 = { ...S, keeps: (i, t) => (i === hand ? pulls(t) * (1 - off(t)) : 0), place: t => { const [a, b, z] = S.place(t); return [a + x(t - at), b + y(t - at) + 5 * eats(t - at), z] } }
-  const holds = holding(own1, hand, t => { const e = pulls(t); return { to: comesLoose([mix(218, UNDER[0], e), mix(120, UNDER[1], e) + 10 * Math.sin(Math.PI * e), mix(30, UNDER[2], e)], off(t)), bows: 0.45 + 0.35 * Math.sin(Math.PI * e), folds: e * (1 - off(t)) } })
+  const holds = holding(own1, hand, t => { const e = pulls(t), h = strikes(t); return { to: comesLoose([mix(mix(204, 246, h), UNDER[0], e), mix(mix(122, 116, h), UNDER[1], e) + 10 * Math.sin(Math.PI * e), mix(mix(60, 30, h), UNDER[2], e)], off(t)), bows: mix(1, 0.45, e) + 0.35 * Math.sin(Math.PI * e), folds: e * (1 - off(t)) } })
   return {
-    ...own1, holds: t => ({ arm: hand, big: 15 * ease(t - at, 1.15, 1.6) * (1 - ease(t - at, 2.3, 2.75)), over: mix(BENEATH, -70, ease(t - at, 1.75, 2.2)) }), lean: t => S.lean(t) + 0.2 * ease(t - at, 0.75, 1.3) * (1 - ease(t - at, 1.4, 3.2)) - 0.06 * bump(t - at, 0.7, 0.3), nod: t => S.nod(t) + 0.16 * bump(t - at, 1.5, 0.5) + 0.12 * eats(t - at),
+    ...own1, holds: t => ({ arm: hand, big: 15 * ease(t - at, 1.25, 1.65) * (1 - ease(t - at, 2.45, 2.9)), over: mix(BENEATH, -70, ease(t - at, 1.9, 2.35)) }), lean: t => S.lean(t) + 0.11 * goes(t - at) * (1 - ease(t - at, 2, 4.6)), nod: t => S.nod(t) + 0.08 * bump(t - at, 1.7, 0.7) + 0.12 * eats(t - at),
     // what it has caught is felt all the way up
-    glow: (i, s, t) => S.glow(i, s, t) + 0.8 * bump(t - at - 0.5 * s, 1.5, 0.5) + 0.6 * soft(S.build(i, t).root[0] / 13, 0.45, 0.65) * bump(t - at + 0.5 * s, 3.3, 0.5),
+    glow: (i, s, t) => S.glow(i, s, t) + 0.8 * bump(t - at - 0.5 * s, 1.6, 0.5) + 0.6 * soft(S.build(i, t).root[0] / 13, 0.45, 0.65) * bump(t - at + 0.5 * s, 3.3, 0.5),
     bend(i, s, t) {
       const b = S.bend(i, s, t), root = S.build(i, t).root, X = root[0] / 13, Z = root[2] / 13, T = t - at - 0.14 * own(i), ahead = soft(X, 0.45, 0.65), behind = soft(-X, 0.1, 0.6) // (those in the middle go on with what they are at)
-      if (i === hand) { const w = ease(T - 0.25 * s, 0.4, 1.5) * (1 - ease(T - 0.5 * (1 - s), 3.5, 6.2)); return w > 0 ? lying(b, holds(s, t), w) : b }
-      const has = ease(T - 0.25 * s, 0.5, 1.45) * (1 - ease(T - 0.7 * (1 - s), 3.3, 6.2)) * ahead, push = 0.65 * ease(T - 0.25 * s, 0.7, 1.4) * (1 - ease(T - 0.6 * s, 1.5, 4)) * behind
+      if (i === hand) { const w = ease(T - 0.2 * s, -0.5, 0.75) * (1 - ease(T - 0.5 * (1 - s), 3.6, 6.2)); return w > 0 ? lying(b, holds(s, t), w) : b }
+      const has = ease(T - 0.4 * s, 0.7, 2.1) * (1 - ease(T - 0.7 * (1 - s), 3.3, 6.2)) * ahead, push = 0.65 * ease(T - 0.4 * s, 0.7, 2) * (1 - ease(T - 0.6 * s, 1.5, 4)) * behind
       if (has + push <= 0) return b
       const lies = (h, g, w) => lying(b, unit([h[0] * Math.cos(g), Math.sin(g), h[2] * Math.cos(g)]), w)
       const h = unit(X || Z ? [X, 0, Z] : [1, 0, 0])
       if (has <= 0) return lies(h, 0.8 + 0.3 * own(i) + 0.25 * s * Math.sin(TAU * (0.4 * T - 0.6 * s)), push)
       // thrown out; closed over it; and loose again
       const thrown = mix(0.35 + 0.35 * own(i + 2), 0.75, s), shut = mix(0.3 + 0.3 * own(i + 2), 1.5, soft(s, 0.12, 0.95)), loose = mix(0.4, 1.4, soft(s, 0, 0.8))
-      return lies(unit([1, 0, 0.55 * Z]), mix(mix(thrown, shut, ease(T - 0.3 * s, 1.35, 2.2)), loose, ease(T - 0.6 * (1 - s), 2.6, 4.4)), has)
+      return lies(unit([1, 0, 0.55 * Z]), mix(mix(thrown, shut, ease(T - 0.3 * s, 1.6, 2.9)), loose, ease(T - 0.6 * (1 - s), 2.6, 4.4)), has)
     },
   }
 }
