@@ -627,6 +627,19 @@ test('a course: it goes on from round to clip to round without a break, now one 
     expect(changes(up).length).toBe(1)
   }
   expect(turns).toBe(3)
+  // only a turn changes which way it faces: it is the same after states with no course of their own
+  for (const other of ['talking', 'done', 'talking']) {
+    const flipped = right(on1) !== on1
+    await avatar(`show ${other}`)
+    await pass(12_000)
+    const before = changes(await layersOf(ui))
+    await avatar('show thinking')
+    const { loop } = await comes(before, 14_000)
+    expect(loop.length).toBeGreaterThan(200)
+    expect(loop.every(f => (right(f) !== f) === flipped)).toBe(true)
+    on1 = loop[0]!
+    await pass(5000)
+  }
   await ui.unmount()
 })
 
@@ -661,18 +674,18 @@ test('what comes next on a course: by chance, turns and touches only now and the
       if (kind === 'touch') past.touched = t
     }
     const apart = (ts: number[]) => ts.slice(1).map((t, i) => t - ts[i]!)
-    expect(Math.min(...waits)).toBeGreaterThan(calm ? 15_000 : 7_000)
-    expect(Math.min(...apart(at.turn!))).toBeGreaterThan(45_000)
+    expect(Math.min(...waits)).toBeGreaterThan(calm ? 9_900 : 5_900)
+    expect(Math.min(...apart(at.turn!))).toBeGreaterThan(16_000)
     expect(at.turn!.length).toBeGreaterThan(20)
     if (calm) {
       expect(at.touch!.length).toBeGreaterThan(5)
-      expect(Math.min(...apart(at.touch!))).toBeGreaterThan(150_000)
+      expect(Math.min(...apart(at.touch!))).toBeGreaterThan(70_000)
     } else expect(at.touch!.length).toBe(0)
     // no beat to it: how far apart the turns are is seldom twice the same
-    expect(new Set(apart(at.turn!).map(t => Math.round(t / 1000))).size).toBeGreaterThan(at.turn!.length * 0.45)
+    expect(new Set(apart(at.turn!).map(t => Math.round(t / 1000))).size).toBeGreaterThan(at.turn!.length * 0.2)
   }
   // the longer it has been at rest, the more it takes its time
-  expect(choose(course, leg, { turned: 0, touched: 0, last: null }, 0, true, 3600_000, () => 0.5)!.wait).toBeGreaterThan(100_000)
+  expect(choose(course, leg, { turned: 0, touched: 0, last: null }, 0, true, 3600_000, () => 0.5)!.wait).toBeGreaterThan(40_000)
 })
 
 test('a murmuration leaves from any frame and lands on the loop as it plays', { timeoutMs: 20000 }, () => {

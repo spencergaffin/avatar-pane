@@ -15,8 +15,8 @@
  * picks what comes next, and when (see course.ts): so it is never the same twice. Swimming to the left is the same in a mirror.
  *
  * It thinks with its skin: it swims on just the same, and patterns of light run all over it (see `thoughts`).
- * It writes as a murmuration (see bake-flock.mjs), one of its own. When it is done it lets out a cloud of ink and
- * swims off, and the ink becomes a murmuration (see `leaves`).
+ * It writes as a murmuration (see bake-flock.mjs), one of its own. When it is done it lets out a burst of ink and
+ * dashes off into that, and the ink becomes a murmuration (see `leaves`).
  */
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
@@ -43,7 +43,7 @@ const ease = (x, a, b) => { const t = clamp((x - a) / (b - a)); return t * t * t
  * LONG, THICK: an arm, in pixels; FAN: how far they spread to the sides; WAVE: how much they bend as they flow. BAG: which way the
  * body hangs behind the head as it swims to the right, seen from above: to the left, and a little away from us.
  */
-const LONG = 403, THICK = 17, STEPS = 84, FAN = 0.95, WAVE = 0.8, BAG = Math.atan2(-0.38, -0.92)
+const LONG = 326, THICK = 17, STEPS = 84, FAN = 0.95, WAVE = 0.8, BAG = Math.atan2(-0.38, -0.92)
 
 /**
  * A round of swimming, `seconds` long: everything about it by the moment `t`, in seconds. x is to the right, y down, z toward us, all in
@@ -69,7 +69,7 @@ function round({ seconds, strokes, roam, seed, path, far }) {
   }).sort((a, b) => a.at - b.at)
   const stroke = u => { const p = strokes * u + 0.05 * Math.sin(TAU * u + 1); return p + 0.09 * Math.sin(TAU * p) }
   const open = u => 0.5 + 0.5 * Math.cos(TAU * stroke(u)) // how far open the arms are, 0 to 1
-  const place = u => { const [x, y] = path(u); return [x, y + 15 * Math.cos(TAU * (stroke(u) - 0.17)) - 122, 0] } // every stroke lifts it
+  const place = u => { const [x, y] = path(u); return [x, y + 15 * Math.cos(TAU * (stroke(u) - 0.17)) - 102, 0] } // every stroke lifts it
   // which way its arms stream, and how strongly: away from where it is going
   const stream = u => -0.28 - 0.0097 * clamp(((path(u - 0.04 + 0.01)[0] - path(u - 0.04 - 0.01)[0]) / 0.02 / seconds), -26, 26)
   return {
@@ -143,9 +143,10 @@ const settled = LAG + 0.45
  * first and tip last, strokes along it, leans on it a little, so that the body gives, and comes away again.
  */
 const TOUCH = 11.6
-function touching(S, at) {
-  const arm = Array.from({ length: 8 }, (_, i) => i).reduce((a, i) => (S.build(i).root[0] > S.build(a).root[0] ? i : a), 0)
-  const leans = t => 20 * ease(t - at, 0.4, 4) * (1 - ease(t - at, 5.6, 9)) - 15 * bump(t - at, 7, 1.1) * ease(t - at, 0, 3) * (1 - ease(t - at, 7.6, 9.2))
+function touching(S, at, nth = 1) {
+  const arm = Array.from({ length: 8 }, (_, i) => i).sort((a, b) => S.build(b).root[0] - S.build(a).root[0])[nth]
+  const far = clamp(100 - S.place(at + 5)[0], 20, 48) // how far it has to come over to be close enough to the glass
+  const leans = t => far * ease(t - at, 0.4, 4) * (1 - ease(t - at, 5.6, 9)) - 15 * bump(t - at, 7, 1.1) * ease(t - at, 0, 3) * (1 - ease(t - at, 7.6, 9.2))
   const place = t => { const [x, y, z] = S.place(t); return [x + leans(t), y, z] }
   // the way it lies along the glass: out from the body, up to the side, and up along that
   const lies = new Map()
@@ -238,11 +239,14 @@ export function thoughts(seed, seconds) {
 /** Near the box's edge things bend away from it: nothing gets farther out than `most`, and it begins `from` before that. */
 const wall = (v, most, from) => { const a = Math.abs(v) - most + from; return a <= 0 ? v : Math.sign(v) * (most - from + from * Math.tanh(a / from)) }
 
+/** How it leans into where it is going. */
+const leans = (S, t) => clamp((S.place(t + 0.35)[0] - S.place(t - 0.35)[0]) / 90, -0.3, 0.3)
+
 /** Everything there is to see at moment `t` of a round, or of what has been made of one, as triangles into a picture `w` by `h` that knows how far off each point is. */
 export function draw(S, t, w, h, look) {
   const depth = new Float32Array(w * h).fill(-1e9), light = new Float32Array(w * h), whose = new Int8Array(w * h), sx = w / W, sy = h / H
-  const size = look.size * S.near(t), here = S.place(t), ahead = S.place(t + 0.35), behind = S.place(t - 0.35), bag = S.bag(t), ahead1 = -Math.cos(bag) / Math.cos(BAG + Math.PI)
-  const lean = clamp((ahead[0] - behind[0]) / 90, -0.3, 0.3), yaw = S.yaw(t), pitch = S.pitch(t)
+  const size = look.size * S.near(t), here = S.place(t), bag = S.bag(t), ahead1 = -Math.cos(bag) / Math.cos(BAG + Math.PI)
+  const lean = S.lean ? S.lean(t) : leans(S, t), yaw = S.yaw(t), pitch = S.pitch(t)
   const cy = Math.cos(yaw), syw = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch), cl = Math.cos(lean), sl = Math.sin(lean)
   const turn = ([x, y, z]) => { [x, z] = [x * cy + z * syw, z * cy - x * syw]; [y, z] = [y * cp - z * sp, y * sp + z * cp]; return [x * cl - y * sl, x * sl + y * cl, z] }
   const see = p => { const [x, y, z] = turn(p), k = size / (1 - z / 1100); return [(W / 2 + wall(here[0] + x * k, W / 2 - 14, 80)) * sx, (H / 2 + wall(here[1] + y * k, H / 2 - 12, 40)) * sy, z] }
@@ -364,29 +368,30 @@ export const octopus = (S, t, cols = COLS, rows = ROWS, look = LOOK) => text(sha
 export const LOOK = { size: 0.86, back: 1.95, head: 190, eyes: [rad(81), rad(-81)], knob: { at: 0.38, wide: 13, high: 17 }, web: 0.8, gain: 3.4 }
 
 /**
- * How it is done: it lets out a cloud of ink and swims off behind it, into the distance: an umbrella of arms opens, closes and
- * drives it on, body first, its arms trailing after it, and again, smaller each time. The cloud billows, and is drawn out into a
- * murmuration, which goes round for as long as it is wanted. In seconds: LEAVES, from the first of it until there is only the flock; FLOCK, once round.
+ * How it is done: something has startled it. It lets out a burst of ink and is off behind that, in one long dash into the distance, body
+ * first, its arms streaming after it, and the cloud closes over it. The cloud billows, and is drawn out into a murmuration, which goes
+ * round for as long as it is wanted. In seconds: LEAVES, from the first of it until there is only the flock; FLOCK, once round.
  */
-const LEAVES = 9, FLOCK = { seconds: 12, seed: 63, pace: 1, open: 1.1 }
-/** When it thrusts, how hard, and how wide it opens for it. */
-const THRUSTS = [{ at: 1.5, force: 0.62, wide: 0.52 }, { at: 3.3, force: 0.8, wide: 0.44 }, { at: 5, force: 1.1, wide: 0.4 }]
+const LEAVES = 6, FLOCK = { seconds: 12, seed: 63, pace: 1, open: 1.1, size: 1.16, birds: 4200 }
+/** The dash: when it sets off and when it is at full speed; how fast that is (as how much smaller it gets in a second); where it goes to, far off, from the middle; and from when until when it fades into the ink. */
+const DASH = { from: 0.3, to: 1.15, speed: 1.55, goes: [-36, -50], fades: [1.15, 1.9] }
 function swimsOff(S) {
-  const AXIS = unit([0.44, 0.86, 0.26]), GOES = [-215, -178] // which way its arms trail, and where it goes to, far off
-  // how far it has gone: each thrust picks up quickly and dies away
-  const gone = t => THRUSTS.reduce((n, { at, force }) => { const x = Math.max(0, t - at); return n + force * (1 - Math.exp(-x * 1.25) * (1 + 1.25 * x)) }, 0), size = t => Math.exp(-gone(t))
-  const wide = t => THRUSTS.reduce((g, { at, wide }, k) => mix(g, 0.13, ease(t, at - 0.1, at + 1.05)) + (wide - 0.13) * ease(t, at - (k ? 0.9 : 1.45), at) * (1 - ease(t, at - 0.1, at + 1.05)), 0.42)
+  const AXIS = unit([0.5, 0.78, 0.38]) // which way its arms trail
+  // how far it has gone at every moment: it gathers speed without a jolt, and never lets up
+  const table = [0]; for (let i = 1; i <= 1200; i++) table.push(table[i - 1] + (DASH.speed * ease((i - 0.5) / 100, DASH.from, DASH.to)) / 100)
+  const gone = t => { const x = clamp(t * 100, 0, 1199), i = Math.floor(x); return mix(table[i], table[i + 1], x - i) }, size = t => Math.exp(-gone(t))
+  const wide = t => mix(mix(0.42, 0.5, ease(t, 0, 0.6)), 0.1, ease(t, 0.35, 1.45))
   const turned = v => { const c = cross([0, 1, 0], AXIS), k = AXIS[1]; return add(add(v.map(x => x * k), cross(c, v)), c, dot(c, v) / (1 + k)) } // from round the upright to round AXIS
-  const w = t => ease(t, 0.1, 2)
+  const w = t => ease(t, 0, 1.3)
   return {
-    ...S, drag: 0.25, near: t => S.near(t) * size(t), dim: t => mix(0.45, 1, soft(size(t), 0.12, 0.6)) * (1 - soft(t, 6.3, 7.4)),
-    place: t => { const [x, y] = S.place(Math.min(t, 2) + 0.35 * Math.max(0, t - 2)), k = size(t); return [GOES[0] + (x - GOES[0]) * k, GOES[1] + (y - GOES[1]) * k, 0] },
-    neck: t => 0.47 * w(t), nod: t => mix(S.nod(t), -0.9, w(t)), yaw: t => mix(S.yaw(t), 0.05, w(t)), open: t => mix(S.open(t), clamp(wide(t)), w(t)),
+    ...S, drag: 0.2, near: t => S.near(t) * size(t), dim: t => 1 - soft(t, ...DASH.fades),
+    place: t => { const [x, y] = S.place(Math.min(t, 1) + 0.4 * Math.max(0, t - 1)), k = size(t), [X, Y] = DASH.goes; return [X + (x - X) * k, Y + (y - Y) * k, 0] },
+    lean: t => mix(leans(S, t), -0.24, w(t)), neck: t => 0.47 * w(t), nod: t => mix(S.nod(t), -0.9, w(t)), yaw: t => mix(S.yaw(t), 0.05, w(t)), open: t => mix(S.open(t), clamp(wide(t)), w(t)),
     bend(i, s, t) {
-      const b = S.bend(i, s, t), e = ease(t - 0.8 * s - 0.25 * ((i * 0.618) % 1), 0.05, 1.9); if (e <= 0) return b
+      const b = S.bend(i, s, t), e = ease(t - 0.4 * s - 0.12 * ((i * 0.618) % 1), 0, 1.25); if (e <= 0) return b
       const at = Math.atan2(S.build(i, t).root[2], S.build(i, t).root[0]), out = turned([Math.cos(at), 0, Math.sin(at)])
       const over = 1 - 1.15 * Math.max(0, -out[1]) // (the uppermost open less: none is to lie flat, which in characters is a straight line)
-      const g = wide(t - 0.55 * s) * mix(0.75, 1.1, soft(s, 0, 0.35)) * over + 0.12 * s * Math.sin(TAU * (0.5 * t - 0.8 * s) + 2.1 * i), beside = cross(AXIS, out), r = 0.13 * s * Math.sin(TAU * (0.4 * t - 0.7 * s) + 1.3 * i)
+      const g = wide(t - 0.3 * s) * mix(0.75, 1.1, soft(s, 0, 0.35)) * over + 0.12 * s * Math.sin(TAU * (0.9 * t - 0.8 * s) + 2.1 * i), beside = cross(AXIS, out), r = 0.13 * s * Math.sin(TAU * (0.7 * t - 0.7 * s) + 1.3 * i)
       const to = unit(add(add(AXIS.map(x => x * Math.cos(g)), out, Math.sin(g)), beside, r)), inn = add(out.map(x => -x * Math.cos(g)), AXIS, Math.sin(g))
       const along = unit(b.along.map((x, k) => mix(x, to[k], e))), under = b.under.map((x, k) => mix(x, inn[k], e))
       return { along, under: unit(add(under, along, -dot(under, along))) }
@@ -394,38 +399,39 @@ function swimsOff(S) {
   }
 }
 /** The cloud of ink, as as many specks as the flock has birds, and how it becomes that. */
+const INK = { from: 0.2, puffs: 22, lasts: 1.2, out: 1.7, meets: 2.4, lifts: 1.5, turns: 3.1 }
 function ink(S, flock) {
-  const n = flock.places(0).length, R = rng(5), frames = LEAVES * FPS, bell = () => (R() + R() + R()) / 1.5 - 1
-  // it comes out in puffs, one after another, each going its own way, rolling, and swelling as it slows down
-  const puffs = Array.from({ length: 11 }, (_, k) => { const a = [0.2, 1.1, -0.7, 0.55, 1.9, -0.2, 2.5, 0.9, -1.2, 0.1, 1.5][k], v = 60 + 105 * R(); return { at: 1.35 + 0.1 * k, vx: 62 + v * 1.1 * Math.cos(a), vy: 78 + v * 0.75 * Math.sin(a), r: 22 + 24 * R(), spin: (R() < 0.5 ? -1 : 1) * (1.2 + 1.4 * R()), tone: 0.55 + 0.75 * R(), a: R() * TAU } })
-  const specks = Array.from({ length: n }, () => { const a = R() * TAU, r = Math.sqrt(R()) * (1 + 0.25 * bell()); return { puff: Math.floor(R() * puffs.length), late: 0.22 * R(), a, r, far: R() < 0.12 ? 1.2 + 0.6 * R() : 1 } })
-  const from = t => { const [x, y] = S.place(t), k = LOOK.size * S.near(t); return [W / 2 + x + 20 * k, H / 2 + y + 62 * k] }
+  const n = flock.places(0).length, R = rng(5), frames = Math.round(LEAVES * FPS), bell = () => (R() + R() + R()) / 1.5 - 1
+  // it comes out in puffs, one close on another, each bursting out its own way, rolling, and swelling as it slows down; the later ones stay about where it is by then
+  const puffs = Array.from({ length: INK.puffs }, (_, k) => { const u = k / (INK.puffs - 1), a = 0.5 + k * 2.4, v = mix(250, 150, u) * (0.45 + 0.55 * R()); return { at: INK.from + INK.lasts * u, vx: mix(-50, 0, u) + v * 1.0 * Math.cos(a), vy: mix(-30, 10, u) + v * 0.72 * Math.sin(a), r: 44 + 32 * R(), spin: (R() < 0.5 ? -1 : 1) * (1.9 + 1.8 * R()), tone: 0.65 + 0.7 * R() } })
+  const specks = Array.from({ length: n }, () => { const a = R() * TAU, r = Math.sqrt(R()) * (1 + 0.25 * bell()); return { puff: Math.floor(R() * puffs.length), late: 0.3 * R(), a, r, far: R() < 0.12 ? 1.2 + 0.6 * R() : 1 } })
+  const from = t => { const [x, y] = S.place(t), k = LOOK.size * S.near(t); return [W / 2 + x + 20 * k, H / 2 + y + 45 * k] }
   const inked = (q, t) => {
-    const f = puffs[q.puff], born = f.at + q.late, age = Math.max(0, t - born), [x0, y0] = from(Math.min(t, born)), go = (1 - Math.exp(-1.7 * age)) / 1.7, grown = 3 + f.r * (1 - Math.exp(-1.25 * age)) * (1 + 0.13 * age) * q.far
+    const f = puffs[q.puff], born = f.at + q.late, age = Math.max(0, t - born), [x0, y0] = from(Math.min(t, born)), go = (1 - Math.exp(-INK.out * age)) / INK.out, grown = 3 + f.r * (1 - Math.exp(-1.9 * age)) * (1 + 0.1 * age) * q.far
     const a = q.a + f.spin * (1 - Math.exp(-0.8 * age)) * (1.5 - q.r)
     let x = x0 + f.vx * go + grown * q.r * Math.cos(a), y = y0 + f.vy * go + 0.8 * grown * q.r * Math.sin(a) - 5 * age
-    const stir = 10 * soft(age, 0.1, 2.4); for (const [l, v, p] of [[37, 0.8, 0], [19, -1.1, 2], [12, 0.9, 4]]) { const X = x, Y = y; x += stir * Math.sin(Y / l + v * t + p); y += stir * 0.8 * Math.sin(X / l - v * t + 1.7 * p + 1) }
-    return [x, y, soft(age, 0, 0.12) * f.tone * (0.06 + 1.5 * soft(noise(3.6 * q.r * Math.cos(q.a) + 7 * q.puff, 3.6 * q.r * Math.sin(q.a) + 3, 17), 0.42, 0.68))]
+    const stir = 17 * soft(age, 0.1, 1.8); for (const [l, v, p] of [[37, 0.8, 0], [19, -1.1, 2], [12, 0.9, 4]]) { const X = x, Y = y; x += stir * Math.sin(Y / l + v * t + p); y += stir * 0.8 * Math.sin(X / l - v * t + 1.7 * p + 1) }
+    return [x, y, soft(age, 0, 0.45) * f.tone * (0.06 + 1.5 * soft(noise(3.6 * q.r * Math.cos(q.a) + 7 * q.puff, 3.6 * q.r * Math.sin(q.a) + 3, 17), 0.42, 0.68))]
   }
   // each speck becomes the bird that is most nearly where it is, taken from left to right and from top to bottom
-  const MEET = 5.2, order = pts => { const by = pts.map((p, i) => [p[0], p[1], i]).sort((a, b) => a[0] - b[0]), rows = 48, out = []; for (let i = 0; i < n; i += Math.ceil(n / rows)) out.push(...by.slice(i, i + Math.ceil(n / rows)).sort((a, b) => a[1] - b[1])); return out.map(p => p[2]) }
-  const bird = new Int32Array(n), here = specks.map(q => inked(q, MEET)), there = order(flock.places((MEET + 1.4 - LEAVES) * FPS)); order(here).forEach((speck, k) => (bird[speck] = there[k]))
+  const order = pts => { const by = pts.map((p, i) => [p[0], p[1], i]).sort((a, b) => a[0] - b[0]), rows = 48, out = []; for (let i = 0; i < n; i += Math.ceil(n / rows)) out.push(...by.slice(i, i + Math.ceil(n / rows)).sort((a, b) => a[1] - b[1])); return out.map(p => p[2]) }
+  const bird = new Int32Array(n), here = specks.map(q => inked(q, INK.meets)), there = order(flock.places(Math.round((INK.meets + 1.3 - LEAVES) * FPS))); order(here).forEach((speck, k) => (bird[speck] = there[k]))
   const [mx, my] = here.reduce((m, p) => [m[0] + p[0] / n, m[1] + p[1] / n], [0, 0])
   // it is drawn out from one side, round the middle, as a flock lifts off
-  const wait = here.map(([x, y]) => { const a = Math.atan2(y - my, x - mx) + 0.012 * Math.hypot(x - mx, y - my); return 1.4 * (0.5 - 0.5 * Math.cos(a - 0.6)) })
-  const at = f => { const t = f / FPS, flown = flock.places(f - frames); return specks.map((q, i) => { const e = ease(t, 4.2 + wait[i], 7.5 + wait[i]), b = flown[bird[i]]; if (e >= 1) return [b[0], b[1], 1, 1]; const [x, y, w] = inked(q, t), dx = b[0] - x, dy = b[1] - y, bow = 0.3 * Math.sin(Math.PI * e); return [x + dx * e - dy * bow, y + dy * e + dx * bow, w, e] }) }
+  const wait = here.map(([x, y]) => { const a = Math.atan2(y - my, x - mx) + 0.012 * Math.hypot(x - mx, y - my); return 1.2 * (0.5 - 0.5 * Math.cos(a - 0.6)) })
+  const at = f => { const t = f / FPS, flown = flock.places(f - frames); return specks.map((q, i) => { const e = ease(t, INK.lifts + wait[i], INK.lifts + INK.turns + wait[i]), b = flown[bird[i]]; if (e >= 1) return [b[0], b[1], 1, 1]; const [x, y, w] = inked(q, t), dx = b[0] - x, dy = b[1] - y, bow = 0.3 * Math.sin(Math.PI * e); return [x + dx * e - dy * bow, y + dy * e + dx * bow, w, e] }) }
   const known = new Map(), kept = f => { let p = known.get(f); if (!p) { known.set(f, (p = at(f))); if (known.size > 16) known.delete(known.keys().next().value) } return p }
   return f => { const heavy = flock.heavy(f - frames), z = flock.places(f - frames); return flock.shades(SMOKE.map(([back, m]) => kept(f - back).map(([x, y, w, e], i) => [x, y, m * mix(0.44 * w, e > 0 ? heavy(z[bird[i]][2], bird[i]) : 0, e)]))).map(v => v * 1.08) }
 }
 /** Its frames: those until there is only the flock, and then once round of that. */
 export function leaves(cols = COLS, rows = ROWS) {
-  const flock = murmuration({ ...FLOCK, fps: FPS, cols, rows }), S = swimsOff(later(SWIMS[0], 9)), cloud = ink(S, flock)
+  const flock = murmuration({ ...FLOCK, fps: FPS, cols, rows }), S = swimsOff(later(SWIMS[0], 9)), cloud = ink(S, flock), once = Math.round(LEAVES * FPS)
   return {
-    n: LEAVES * FPS + flock.N, once: LEAVES * FPS,
+    n: once + flock.N, once,
     frame(f) {
-      if (f >= LEAVES * FPS) return flock.frame(f - LEAVES * FPS)
-      const t = f / FPS, smoke = t > 1.1 ? cloud(f) : null, body = S.dim(t) > 0 ? shades(S, t, cols, rows, LOOK) : null
-      return text(!smoke ? body : !body ? smoke : body.map((v, i) => Math.max(smoke[i], v * (1 - clamp(smoke[i] / 6)))), cols)
+      if (f >= once) return flock.frame(f - once)
+      const t = f / FPS, smoke = t > INK.from ? cloud(f) : null, body = S.dim(t) > 0 ? shades(S, t, cols, rows, LOOK) : null
+      return text(!smoke ? body : !body ? smoke : body.map((v, i) => Math.max(smoke[i], v * (1 - soft(smoke[i], 0.5, 6)))), cols)
     },
   }
 }
@@ -443,14 +449,15 @@ const CLIPS = [
   { kind: 'turn', from: 1, at: 11, to: 0, into: 12 },
   { kind: 'turn', from: 2, at: 16, to: 1, into: 4 },
   { kind: 'turn', from: 0, at: 17, to: 1, into: 18.5 },
-  { kind: 'touch', from: 0, at: 1.3 },
-  { kind: 'touch', from: 2, at: 8.7 },
+  { kind: 'touch', from: 0, at: 1.3, arm: 1 },
+  { kind: 'touch', from: 1, at: 12, arm: 2 },
+  { kind: 'touch', from: 2, at: 8.7, arm: 3 },
 ]
 /** A clip as something to be drawn, from 0 on, how many frames it has, and the frame of the round it comes to that is next. */
-export function clip({ kind, from, at, to = from, into = at }, swims = SWIMS) {
+export function clip({ kind, from, at, to = from, into = at, arm = 1 }, swims = SWIMS) {
   const [sets, took] = kind === 'link' ? [0.2, 3.2] : [0.2, 3.7]
   const n = Math.round(FPS * (kind === 'touch' ? TOUCH : took + settled + 0.45)), A = later(swims[from], at), B = later(kind === 'turn' ? mirrored(swims[to]) : swims[to], into)
-  return { S: kind === 'touch' ? later(touching(swims[from], at), at) : between(A, B, sets, took), n, from, at: Math.round(at * FPS), to, into: (Math.round(into * FPS) + n) % (swims[to].seconds * FPS), kind }
+  return { S: kind === 'touch' ? later(touching(swims[from], at, arm), at) : between(A, B, sets, took), n, from, at: Math.round(at * FPS), to, into: (Math.round(into * FPS) + n) % (swims[to].seconds * FPS), kind }
 }
 
 const LABELS = { idle: 'Idle', thinking: 'Thinking', talking: 'Writing', tool: 'Running', done: 'Done' }

@@ -1,6 +1,6 @@
 {
   "name": "avatar-pane",
-  "version": "0.27.0",
+  "version": "0.28.0",
   "description": "An animated avatar in a side pane that reacts when Claude is thinking, writing or running tools",
   "types": "./types/index.d.ts",
   "userConfig": {

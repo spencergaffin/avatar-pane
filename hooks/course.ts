@@ -49,10 +49,10 @@ export type Past = { turned: number; touched: number; last: number | null }
 
 const S = 1000
 /** How long it swims on before it does something else, from and to: at rest, and while it thinks, when what it wears on its skin is to change more often. */
-const STAYS = { rest: [16 * S, 55 * S], busy: [8 * S, 20 * S] } as const
-/** A turn, and still more a touch, is for now and then: not before so long since the last. */
-const TURNS = 45 * S
-const TOUCHES = 150 * S
+const STAYS = { rest: [10 * S, 32 * S], busy: [6 * S, 16 * S] } as const
+/** Not before so long since the last turn, or touch. */
+const TURNS = 16 * S
+const TOUCHES = 70 * S
 
 /**
  * What comes next, and how long to wait for it at the least: by chance, but seldom the same as the last time, and nothing that it has only
@@ -62,15 +62,15 @@ export function choose(course: Course, leg: Leg, past: Past, now: number, calm: 
   const likely = course.clips.map((c, i) => {
     if (c.from !== leg.round) return 0
     const again = past.last === i ? 0.3 : 1
-    if (c.kind === 'touch') return calm && now - past.touched > TOUCHES ? 0.7 * again : 0
-    if (c.kind === 'turn') return now - past.turned > TURNS ? 1.1 * again : 0
+    if (c.kind === 'touch') return calm && now - past.touched > TOUCHES ? 1.6 * again : 0
+    if (c.kind === 'turn') return now - past.turned > TURNS ? 2.6 * again : 0
     return again
   })
   let left = random() * likely.reduce((a, b) => a + b, 0)
   const clip = likely.findIndex(l => l > 0 && (left -= l) <= 0)
   if (clip < 0) return null
   const [least, most] = calm ? STAYS.rest : STAYS.busy
-  return { clip, wait: (least + (most - least) * random()) * (calm ? Math.min(4, 1 + long / (600 * S)) : 1) }
+  return { clip, wait: (least + (most - least) * random()) * (calm ? Math.min(2, 1 + long / (900 * S)) : 1) }
 }
 
 /** Frames in a mirror, each on a grid `cols` wide. */

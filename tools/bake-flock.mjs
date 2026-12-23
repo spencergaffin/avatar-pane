@@ -31,7 +31,7 @@ const RAMP = ' .,-~:;=!*#$@', TAU = Math.PI * 2
 export const SMOKE = [[12, .06], [9, .09], [6, .13], [3, .2], [0, .52]]
 
 const rng = s => () => { s = (s + 0x6d2b79f5) | 0; let t = Math.imul(s ^ (s >>> 15), 1 | s); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296 }
-export function murmuration({ seed, seconds, fps, cols, rows, pace = 1, birds = 3400, open = 1, W = 560, H = 462 }) {
+export function murmuration({ seed, seconds, fps, cols, rows, pace = 1, birds = 3400, open = 1, size = 1, W = 560, H = 462 }) {
   const R = rng(seed), N = Math.round(seconds * fps), cw = W / cols, ch = H / rows
   // a value that wanders: a few waves, each a whole number of times round the loop
   const wander = (lo, hi, slow, n = 4) => { const w = Array.from({ length: n }, (_, i) => [Math.max(1, Math.round(seconds * pace / slow * (.6 + i * .55 + R() * .3))), R() * TAU, 1 / (1 + i * .5)]), sum = w.reduce((s, x) => s + x[2], 0) * .62; const at = u => lo + (hi - lo) * (.5 + .5 * Math.tanh(1.25 * w.reduce((s, [k, p, a]) => s + a * Math.sin(TAU * k * u + p), 0) / sum)), M = N * 4, table = Float64Array.from({ length: M + 1 }, (_, i) => at(i / M)); return u => { const x = (u - Math.floor(u)) * M, i = Math.floor(x); return table[i] + (table[i + 1] - table[i]) * (x - i) } }
@@ -50,7 +50,7 @@ export function murmuration({ seed, seconds, fps, cols, rows, pace = 1, birds = 
     let ex = 0, ey = 0; for (const e of eddies) { const dx = x - e.x(u), dy = y - e.y(u), g = e.a(u) * Math.exp(-(dx * dx + dy * dy) / (2 * e.r * e.r)) / e.r; ex -= dy * g; ey += dx * g }
     x += ex * 1.1; y += ey * 1.1
     for (const w of waves) { const m = 13 * Math.sin(TAU * ((x * Math.cos(w.a) + y * Math.sin(w.a)) / w.len - w.k * u) + w.p); x += Math.cos(w.a) * m; y += Math.sin(w.a) * m }
-    x += b.j * 9 * b.far; y += b.l * 8 * b.far
+    x = x * size + b.j * 9 * b.far; y = y * size + b.l * 8 * b.far
     const wall = (v, most, soft) => { const a = Math.abs(v); return a < most - soft ? v : Math.sign(v) * (most - soft + soft * Math.tanh((a - most + soft) / soft)) }
     return [W / 2 + wall(x, 250, 80), H / 2 + wall(y, 196, 70), z]
   }

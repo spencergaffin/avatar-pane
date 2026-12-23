@@ -899,8 +899,8 @@ async function courseOf($: EngineInterface, skin: Skin, mode: Mode, way: { leg: 
     const k = Math.floor(Math.random() * course.rounds)
     round = await file(k)
     if (!round) return null
-    // as like as not it still swims the way it did when it was last seen
-    way = { leg: { round: k, flip: Math.random() < 0.7 ? past.flip : !past.flip, into: Math.floor(Math.random() * round.length), clip: null }, from: 0 }
+    // it still faces the way it did when it was last seen: only a turn changes that
+    way = { leg: { round: k, flip: past.flip, into: Math.floor(Math.random() * round.length), clip: null }, from: 0 }
   } else round = await file(way.leg.round)
   if (!round) return null
   const length = round.length
