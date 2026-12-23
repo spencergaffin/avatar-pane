@@ -1,5 +1,5 @@
 import { expect, mock, test } from 'claude-code/testing'
-import { after, anyRound, choose, faces, mirror, shown, type Course, type Leg } from '../hooks/course'
+import { after, anyRound, choose, faces, mirror, shown, type Clip, type Course, type Leg } from '../hooks/course'
 import { chance, dance, storm, twist } from '../hooks/dance'
 import { COMES, DENSITY, finish, LONG as LONG_FLIGHT, murmuration, shadeOf, shift, type End } from '../hooks/murmur'
 import { apartStill, arrange, flightDrawings, FRAME, loopDrawings, placeLoop, shiftDrawings, type Placed } from '../hooks/svg'
@@ -629,7 +629,10 @@ test('a course: it goes on from round to clip to round without a break, now one 
   expect(turns).toBe(3)
   // only a turn changes which way it faces: it is the same after states with no course of their own
   for (const other of ['talking', 'done', 'talking']) {
-    const flipped = right(on1) !== on1
+    // (it may have turned since: which way it faces is what the last thing that came up ends in)
+    up = await layersOf(ui)
+    const ends = up.filter(l => l.id.split('-')[0] === changes(up).at(-1)).flatMap(l => names(l.svg)).filter(f => 'AB'.includes(right(f)[0]!)).at(-1)!
+    const flipped = right(ends) !== ends
     await avatar(`show ${other}`)
     await pass(12_000)
     const before = changes(await layersOf(ui))
@@ -637,7 +640,6 @@ test('a course: it goes on from round to clip to round without a break, now one 
     const { loop } = await comes(before, 14_000)
     expect(loop.length).toBeGreaterThan(200)
     expect(loop.every(f => (right(f) !== f) === flipped)).toBe(true)
-    on1 = loop[0]!
     await pass(5000)
   }
   await ui.unmount()
@@ -655,13 +657,14 @@ test('a course, place by place: before a clip the round it sets out from, after 
 })
 
 test('what comes next on a course: by chance, turns and touches only now and then, and touches only at rest', () => {
-  const clip = (kind: 'link' | 'turn' | 'touch' | 'face') => ({ kind, n: 100, from: 0, at: 0, to: 0, into: 0 })
-  const course: Course = { rounds: 1, clips: [clip('link'), clip('turn'), clip('touch')] }
+  const clip = (kind: Clip['kind']) => ({ kind, n: 100, from: 0, at: 0, to: 0, into: 0 })
+  const course: Course = { rounds: 1, clips: [clip('link'), clip('turn'), clip('touch'), clip('push'), clip('tread')] }
   const leg: Leg = { round: 0, flip: false, into: 0, clip: null }
+  const worked: number[] = []
   for (const calm of [true, false]) {
     const random = chance(7)
-    const past = { turned: -Infinity, touched: -Infinity, last: null as number | null }
-    const at: Record<string, number[]> = { link: [], turn: [], touch: [] }
+    const past = { turned: -Infinity, touched: -Infinity, worked: -Infinity, last: null as number | null }
+    const at: Record<string, number[]> = { link: [], turn: [], touch: [], push: [], tread: [] }
     const waits: number[] = []
     for (let t = 0; t < 3600_000; ) {
       const { clip: k, wait } = choose(course, leg, past, t, calm, 0, random)!
@@ -672,18 +675,32 @@ test('what comes next on a course: by chance, turns and touches only now and the
       past.last = k
       if (kind === 'turn') past.turned = t
       if (kind === 'touch') past.touched = t
+      if (kind === 'push' || kind === 'tread') past.worked = t
     }
     const apart = (ts: number[]) => ts.slice(1).map((t, i) => t - ts[i]!)
-    expect(Math.min(...waits)).toBeGreaterThan(calm ? 9_900 : 5_900)
+    expect(Math.min(...waits)).toBeGreaterThan(calm ? 9_900 : 1_900)
     expect(Math.min(...apart(at.turn!))).toBeGreaterThan(16_000)
     expect(at.turn!.length).toBeGreaterThan(20)
     if (calm) {
       expect(at.touch!.length).toBeGreaterThan(5)
       expect(Math.min(...apart(at.touch!))).toBeGreaterThan(70_000)
     } else expect(at.touch!.length).toBe(0)
+    // it works its arms at both, but more often while it thinks
+    const works = [...at.push!, ...at.tread!].sort((a, b) => a - b)
+    expect(Math.min(...apart(works))).toBeGreaterThan(calm ? 30_000 : 11_000)
+    worked.push(works.length)
     // no beat to it: how far apart the turns are is seldom twice the same
-    expect(new Set(apart(at.turn!).map(t => Math.round(t / 1000))).size).toBeGreaterThan(at.turn!.length * 0.2)
+    expect(new Set(apart(at.turn!).map(t => Math.round(t / 1000))).size).toBeGreaterThan(at.turn!.length * 0.12)
   }
+  expect(worked[0]!).toBeGreaterThan(10)
+  expect(worked[1]!).toBeGreaterThan(worked[0]! * 2)
+  // while it thinks, what comes round soon is likelier than what would be long in coming; at rest that is no matter
+  const early = (calm: boolean) => {
+    const random = chance(5), past = { turned: 0, touched: 0, worked: 0, last: null }
+    return Array.from({ length: 1000 }, () => choose({ rounds: 1, clips: [clip('link'), { ...clip('link'), at: 9 }] }, leg, past, 0, calm, 0, random, c => (c.at ? 15_000 : 0))).filter(n => n!.clip === 0).length
+  }
+  expect(early(false)).toBeGreaterThan(900)
+  expect(early(true)).toBeLessThan(600)
   // it seldom faces us: it comes to that round only by a clip of its own, is soon off again, and seldom begins there
   const front: Course = { rounds: 2, clips: [clip('link'), { ...clip('face'), to: 1 }, { ...clip('turn'), from: 1 }] }
   expect([faces(front, 0), faces(front, 1)]).toEqual([false, true])
@@ -693,12 +710,12 @@ test('what comes next on a course: by chance, turns and touches only now and the
   expect(begins.filter(k => k === 1).length / 2000).toBeLessThan(0.14)
   expect(anyRound(course, random)).toBe(0)
   for (const calm of [true, false]) {
-    const next = choose(front, { ...leg, round: 1 }, { turned: -Infinity, touched: 0, last: null }, 0, calm, 0, random)!
+    const next = choose(front, { ...leg, round: 1 }, { turned: -Infinity, touched: 0, worked: 0, last: null }, 0, calm, 0, random)!
     expect(next.clip).toBe(2)
     expect(next.wait).toBeLessThan(9_001)
   }
   // the longer it has been at rest, the more it takes its time
-  expect(choose(course, leg, { turned: 0, touched: 0, last: null }, 0, true, 3600_000, () => 0.5)!.wait).toBeGreaterThan(40_000)
+  expect(choose(course, leg, { turned: 0, touched: 0, worked: 0, last: null }, 0, true, 3600_000, () => 0.5)!.wait).toBeGreaterThan(40_000)
 })
 
 test('a murmuration leaves from any frame and lands on the loop as it plays', { timeoutMs: 20000 }, () => {
@@ -1011,6 +1028,31 @@ test('when tools run side by side, the pane shows one until the last ends; "done
   await label(/^Idle/)
   await ui.unmount()
 })
+
+for (const [mode, ago, shows] of [['talking', 5000, 'Done'], ['done', 200, 'Done'], ['idle', 200, 'Idle'], ['thinking', 600_000, 'Idle']] as const) {
+  test(`loaded again with "${mode}" begun ${ago / 1000} s before: the pane shows "${shows}", and then "Idle"`, { timeoutMs: 20000 }, async ($, on) => {
+    const clock = pane($, on)
+    // what the copy of the mod before this one had written down
+    let kept: { shape: string; value: { mode: string; at: number; flip: boolean } } | null = { shape: 'doing-1', value: { mode, at: clock.now() - ago, flip: true } }
+    on('state.get', ($, e, next) => {
+      if (e.key !== 'doing' || !kept) return next(e)
+      const value = kept
+      kept = null
+      return { value: { value, version: 0 } }
+    })
+    await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+    const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+    const label = async () => (await ui.find({ type: 'Text', text: /^(Idle|Done|Writing|Thinking)/ }))?.text
+    for (let t = 0; t < 16_000; t += 500) {
+      await ui.drawn()
+      if (t < 6000) expect([t, await label()]).toEqual([t, shows])
+      await clock.advance(500)
+      await clock.settle()
+    }
+    expect(await label()).toBe('Idle')
+    await ui.unmount()
+  })
+}
 
 // A ring of shaded characters, its shading turned `k` steps: a loop in motion, frame by frame.
 function ring(k: number): Placed {

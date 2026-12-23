@@ -1,5 +1,7 @@
 export type Mode = 'idle' | 'thinking' | 'talking' | 'tool' | 'done'
 export type Mood = { mode: Mode; tool: string | null }
+/** What Claude is doing, since when (`$.clock.now()` ms), and whether what swims about is facing the other way: kept over a reload. */
+export type Doing = { mode: Mode; at: number; flip: boolean }
 /** One drawing on the pane, from the bottom up: which change it went up with, and which of that change's drawings it is. */
 export type Layer = { change: number; part: number; skin: string; mode: Mode }
 /** All that is up on the desktop app; `turn` counts the times it was all taken away. */
@@ -24,6 +26,7 @@ declare module 'claude-code' {
   interface PluginState {
     'avatar-pane': {
       mood: Shaped<Mood>
+      doing: Shaped<Doing>
       skin: string
       view: string
       tune: Shaped<Tune>

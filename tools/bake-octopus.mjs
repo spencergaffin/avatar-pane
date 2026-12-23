@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /*
- * Bakes the octopus (`/avatar octopus`): node tools/bake-octopus.mjs [state ...]
+ * Bakes the octopus (`/avatar octopus`): node tools/bake-octopus.mjs [state ...] [share, such as 2/4]
  *
  * An octopus under water: a calm eye on the side of its head, the body hanging behind it like a bag, eight long arms with a
  * web between them, beaded with suckers. It is a model in 3D, all of it worked out here (nothing but Node is needed), drawn as
@@ -10,8 +10,8 @@
  * each part of it does what the part before it did a moment ago, and stays a little behind where the body went, as things do in
  * water. Every wave fits a round a whole number of times, so that each can go round and round without a seam.
  *
- * What it does now and then (CLIPS): it goes over from one round to another, turns to swim the other way or to face us, or feels the side of
- * the tank with an arm. Each is a short film that sets out from one frame of a round and ends in one of a round again. The mod
+ * What it does now and then (CLIPS): it goes over from one round to another, turns to swim the other way or to face us, feels the side of
+ * the tank with an arm, or works its arms a little: a slight push, or treading water. Each is a short film that sets out from one frame of a round and ends in one of a round again. The mod
  * picks what comes next, and when (see course.ts): so it is never the same twice. Swimming to the left is the same in a mirror.
  *
  * It thinks with its skin: it swims on just the same, and patterns of light run all over it (see `thoughts`).
@@ -143,9 +143,12 @@ const settled = LAG + 0.45
 
 /**
  * It feels the side of the tank: from the moment `at` on, for TOUCH seconds. The arm on that side reaches out and unrolls up the glass, root
- * first and tip last, strokes along it, leans on it a little, so that the body gives, and comes away again.
+ * first and tip last, strokes along it, leans on it a little, so that the body gives, and comes away again. On its way it swings
+ * toward us: straight out, it would be longer than there is room, and had to be squeezed in all at once.
  */
 const TOUCH = 11.6
+/** When the arm sets out, is up, sets out back and is down again, in seconds: at its root, and how much later at its tip. SWING: how far it comes toward us meanwhile. */
+const UP = { on: [0.1, 1.6], up: [4, 2.4], off: [5.9, 2.2], down: [9.3, 2.2] }, SWING = 0.4
 function touching(S, at, nth = 1) {
   const arm = Array.from({ length: 8 }, (_, i) => i).sort((a, b) => S.build(b).root[0] - S.build(a).root[0])[nth]
   const far = clamp(100 - S.place(at + 5)[0], 20, 48) // how far it has to come over to be close enough to the glass
@@ -167,10 +170,34 @@ function touching(S, at, nth = 1) {
     ...S, place,
     bend(i, s, t) {
       const b = S.bend(i, s, t); if (i !== arm) return b
-      const w = ease(t - at, 0.2 + 0.9 * s, 4.4 + 1.3 * s) * (1 - ease(t - at, 6.9 + 0.7 * s, 10.7 + 0.7 * s)); if (w <= 0) return b
-      const turn = Math.atan2(b.along[1], b.along[0]), now = turn < -TAU / 4 ? turn + TAU : turn, to = mix(now, way(t)(s), w), flat = mix(Math.hypot(b.along[0], b.along[1]), 0.985, w)
-      const along = unit([Math.cos(to) * flat, Math.sin(to) * flat, mix(b.along[2], 0.12, w)]), glass = [-Math.sin(to), Math.cos(to), 0.75], under = b.under.map((x, k) => mix(x, glass[k], w))
+      const R = k => UP[k][0] + UP[k][1] * s, w = ease(t - at, R('on'), R('up')) * (1 - ease(t - at, R('off'), R('down'))); if (w <= 0) return b
+      const turn = Math.atan2(b.along[1], b.along[0]), now = turn < -TAU / 4 ? turn + TAU : turn, to = mix(now, way(t)(s), w), flat = mix(Math.hypot(b.along[0], b.along[1]), 0.985, w) * (1 - SWING * 4 * w * (1 - w))
+      const along = unit([Math.cos(to) * flat, Math.sin(to) * flat, mix(b.along[2], Math.sqrt(1 - flat * flat), soft(w, 0, 0.5))]), glass = [-Math.sin(to), Math.cos(to), 0.75], under = b.under.map((x, k) => mix(x, glass[k], w))
       return { along, under: unit(add(under, along, -dot(under, along))) }
+    },
+  }
+}
+
+/**
+ * It works a little to stay where it is, from the moment `at` on. A push: the arms open a bit, sweep down one after another, and that lifts
+ * it. Treading water: each arm paddles a few times, at its own beat. Both are slight, and no two arms do them at once or equally much.
+ */
+const PUSH = 7.2, TREAD = 7.4
+function working(S, at, kind) {
+  const own = i => (i * 0.618) % 1, much = i => 0.7 + 0.5 * ((i * 0.38 + 0.2) % 1)
+  const lifts = kind === 'push' ? T => 5 * ease(T, 0, 1.4) * (1 - ease(T, 1.3, 2.6)) - 23 * ease(T, 1.4, 3.2) * (1 - ease(T, 2.8, PUSH - 2)) : T => -8 * ease(T, 0.2, 2.4) * (1 - ease(T, 2.8, TREAD - 2))
+  // (the arms are where the body was up to two seconds before, so it has to be done with that long before the end)
+  // how far an arm is turned at a place along it: less than nothing up and out, more than that down
+  const turns = kind === 'push'
+    ? (T, i, s) => { const x = T - 0.7 * own(i) - 0.7 * s; return -0.42 * ease(x, 0, 1.7) * (1 - ease(x, 1.2, 2.9)) + 0.4 * ease(x, 1.2, 2.9) * (1 - ease(x, 2.7, 5.2)) }
+    : (T, i, s) => 0.27 * Math.sin(TAU * (T / (2 + 0.5 * own(i + 3)) - own(i) - 0.4 * s)) * ease(T, 0, 2) * (1 - ease(T, TREAD - 2.4, TREAD))
+  return {
+    ...S, place: t => { const [x, y, z] = S.place(t); return [x, y + lifts(t - at), z] },
+    bend(i, s, t) {
+      const b = S.bend(i, s, t), by = turns(t - at, i, s) * much(i) * soft(s, 0, 0.25); if (!by) return b
+      // out, to the side it is rooted on, but never so far that it comes to lie flat; or down
+      const out = S.build(i, t).root.map(x => x / 13), along = unit(by < 0 ? add(b.along, out, -by * soft(b.along[1], 0.3, 1)) : add(b.along, [0, 1, 0], 1.3 * by))
+      return { along, under: unit(add(b.under, along, -dot(b.under, along))) }
     },
   }
 }
@@ -369,7 +396,7 @@ function shades(S, t, cols, rows, look) {
 const text = (v, cols) => Array.from({ length: v.length / cols }, (_, r) => { let l = ''; for (let c = 0; c < cols; c++) { const x = v[r * cols + c]; l += RAMP[x < 0.55 ? 0 : Math.min(12, Math.round(x))] } return l.trimEnd() }).join('\n')
 /** The picture at moment `t`, in characters. */
 export const octopus = (S, t, cols = COLS, rows = ROWS, look = LOOK) => text(shades(S, t, cols, rows, look), cols)
-export const LOOK = { size: 0.86, back: 1.95, head: 190, eyes: [rad(81), rad(-81)], knob: { at: 0.38, wide: 13, high: 17 }, web: 0.8, gain: 3.4 }
+export const LOOK = { size: 0.86, back: 1.95, head: 190, eyes: [rad(81), rad(-81)], knob: { at: 0.38, wide: 11, high: 14.5 }, web: 0.8, gain: 3.4 }
 
 /**
  * How it is done: something has startled it. It lets out a burst of ink and is off behind that, in one long dash into the distance, body
@@ -469,12 +496,23 @@ const CLIPS = [
   { kind: 'turn', from: FRONT, at: 6, to: 2, into: 3 },
   { kind: 'link', from: FRONT, at: 11, to: 0, into: 12 },
   { kind: 'turn', from: FRONT, at: 16, to: 1, into: 18 },
+  // a little work with its arms to stay where it is
+  { kind: 'push', from: 0, at: 4 },
+  { kind: 'push', from: 0, at: 13 },
+  { kind: 'push', from: 1, at: 7 },
+  { kind: 'push', from: 1, at: 17 },
+  { kind: 'push', from: 2, at: 4 },
+  { kind: 'push', from: 2, at: 12 },
+  { kind: 'tread', from: 0, at: 9 },
+  { kind: 'tread', from: 1, at: 2 },
+  { kind: 'tread', from: 2, at: 17 },
+  { kind: 'tread', from: FRONT, at: 4 },
 ]
 /** A clip as something to be drawn, from 0 on, how many frames it has, and the frame of the round it comes to that is next. */
 export function clip({ kind, from, at, to = from, into = at, arm = 1 }, swims = SWIMS) {
   const [sets, took] = kind === 'turn' && from !== FRONT ? [0.2, 5.4] : kind === 'link' && from !== FRONT ? [0.2, 3.2] : [0.2, 4.2]
-  const n = Math.round(FPS * (kind === 'touch' ? TOUCH : took + settled + 0.45)), A = later(swims[from], at), B = later(kind === 'turn' ? mirrored(swims[to]) : swims[to], into)
-  return { S: kind === 'touch' ? later(touching(swims[from], at, arm), at) : between(A, B, sets, took), n, from, at: Math.round(at * FPS), to, into: (Math.round(into * FPS) + n) % (swims[to].seconds * FPS), kind }
+  const alone = { touch: TOUCH, push: PUSH, tread: TREAD }[kind], n = Math.round(FPS * (alone ?? took + settled + 0.45)), A = later(swims[from], at), B = later(kind === 'turn' ? mirrored(swims[to]) : swims[to], into)
+  return { S: kind === 'touch' ? later(touching(swims[from], at, arm), at) : alone ? later(working(swims[from], at, kind), at) : between(A, B, sets, took), n, from, at: Math.round(at * FPS), to, into: (Math.round(into * FPS) + n) % (swims[to].seconds * FPS), kind }
 }
 
 const LABELS = { idle: 'Idle', thinking: 'Thinking', talking: 'Writing', tool: 'Running', done: 'Done' }
@@ -503,8 +541,9 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   bakes['talking-48'] = file => save(file, flock({ ...WRITING, seconds: 5, birds: 1500 }, 48, 20), 48, 20)
   bakes[`done-${COLS}`] = file => save(file, range(gone.n).map(gone.frame))
   bakes['done-48'] = file => save(file, flock({ ...FLOCK, seconds: 5, birds: 1500 }, 48, 20), 48, 20)
-  const asked = process.argv.slice(2)
-  for (const [file, make] of Object.entries(bakes)) if (!asked.length || asked.some(a => file === a || file.startsWith(`${a}-`))) make(file)
+  // which to bake, by name; and of those a share, such as 2/4, to bake them in several processes at once
+  const [part, parts] = (process.argv.slice(2).find(a => /^\d+\/\d+$/.test(a)) ?? '1/1').split('/').map(Number), asked = process.argv.slice(2).filter(a => !a.includes('/'))
+  Object.entries(bakes).filter(([file]) => !asked.length || asked.some(a => file === a || file.startsWith(`${a}-`))).filter((_, i) => i % parts === part - 1).forEach(([file, make]) => make(file))
   const flocks = o => murmuration({ ...o, fps: FPS, cols: 62, rows: 26 }).frame(60)
   const still = { idle: octopus(SWIMS[0], 1, 72, 30), thinking: octopus(swims.thinking[0], 1, 72, 30), talking: flocks(WRITING), done: flocks(FLOCK) }
   const course = { rounds: SWIMS.length, clips: CLIPS.map(c => { const { S, ...rest } = clip(c); return rest }) }

@@ -7,7 +7,7 @@ import type { Drawing, Placed, Play, SvgLook } from './svg'
 import { dance, storm } from './dance'
 import type { Dance } from './dance'
 import { after, anyRound, choose, flipBefore, mirror, shown } from './course'
-import type { Course, Leg, Past } from './course'
+import type { Clip, Course, Leg, Past } from './course'
 import { COMES, LONG, LONGER, murmuration, shadeOf, shift, SHIFTED } from './murmur'
 import type { End, Flight } from './murmur'
 import { defaultSkin, skins as drawnSkins } from './skins'
@@ -20,6 +20,11 @@ const STORE_WIDTH = 'width'
 const MODES: Mode[] = ['idle', 'thinking', 'talking', 'tool', 'done']
 
 const mood = atom({ plugin: 'avatar-pane', key: 'mood' } as const, { mode: 'idle', tool: null }, { shape: 'mood-1' })
+/**
+ * What Claude is doing, as of `at`, and which way what swims is facing, besides what the pane shows: all that a reload of the mod must not
+ * forget. (One that Claude has just changed is loaded again the moment its turn ends, right as the pane is to show "done".)
+ */
+const doing = atom({ plugin: 'avatar-pane', key: 'doing' } as const, { mode: 'idle', at: 0, flip: false }, { shape: 'doing-1' })
 const skinName = atom({ plugin: 'avatar-pane', key: 'skin' } as const, '')
 const view = atom({ plugin: 'avatar-pane', key: 'view' } as const, 'avatar')
 const tune = atom({ plugin: 'avatar-pane', key: 'tune' } as const, { skin: '', mode: 'done', status: '', busy: false }, { shape: 'tune-1' })
@@ -32,7 +37,9 @@ type Options = { skin?: string; speed?: number }
 
 const FADE_MS = 300 // cross-fade between states
 const DONE_MS = 8000 // how long "done" lasts: the flight there takes the first half
+const SEEN_MS = 6000 // and how long it is up at the least, the flight there included
 const LOOK_MS = 500 // how often it is looked whether it is up
+const JUST_MS = 120_000 // a state begun longer ago than this, before a reload, is nothing that has only just ended
 const MOST_MS = 30_000 // how long it lasts at the most, if it is something to be seen to its end
 const GLOW = 0.25 // glow strength, as Charlight's own default
 // Every skin draws in the same box, so a tall shape and a wide one come out the same size:
@@ -57,18 +64,25 @@ let live: Mood = { mode: 'idle', tool: null }
 
 async function setMood($: EngineInterface, mode: Mode, tool: string | null = null) {
   live = { mode, tool }
+  const at = await $.clock.now()
+  await update($, doing, d => ({ ...d, mode, at }))
   if (held) return
   await showMood($, mode, tool)
 }
 
-/** Back to "idle" in a while, unless something changes first. */
-function restSoon($: EngineInterface, waited = 0) {
-  // what comes to an end of its own is waited for by the flight back (see `fly`): so that may be asked for as soon as it is up
+/** Back to "idle" in a while, unless something changes first: not before what is on has been seen, however late it came up. */
+async function restSoon($: EngineInterface, waited = 0) {
+  const now = await $.clock.now()
+  if (live.mode !== 'done') return // something has begun since
   const c = current?.to.mode === live.mode ? current : null
-  const seenBy = c && onceSeen(c)
-  if (seenBy && waited < MOST_MS) doneTimer = $.clock.after(LOOK_MS, async () => ((await $.clock.now()) >= seenBy ? void setMood($, 'idle') : restSoon($, waited + LOOK_MS)))
-  else if ((c?.sent && c.to.gone !== undefined) || waited >= DONE_MS) void setMood($, 'idle')
-  else doneTimer = $.clock.after(LOOK_MS, () => restSoon($, waited + LOOK_MS))
+  const once = c ? onceSeen(c) : 0
+  // still on its way there, or it has only just come up
+  const coming = c?.sent ? now < (once || c.when.at + SEEN_MS) : flies && pumping
+  // what comes to an end of its own is waited for by the flight back (see `fly`): so that may be asked for as soon as it is up
+  const over = c?.sent && c.to.gone !== undefined
+  if (over || (once ? !coming : waited >= DONE_MS && !coming) || waited >= MOST_MS) return void setMood($, 'idle')
+  doneTimer?.cancel()
+  doneTimer = $.clock.after(LOOK_MS, () => restSoon($, waited + LOOK_MS))
 }
 
 /** The words `/avatar show` takes for each state: its own name, or what the pane calls it. */
@@ -243,7 +257,7 @@ let pumping = false
 type Next = { on: Change; clip: number; at: number; /** Whether it is time to work it out. */ due: boolean }
 let next: Next | null = null
 /** What it did last on its course, which way it swims, and since when it has been at rest there. */
-const past: Past & { flip: boolean; rests: number | null } = { turned: -Infinity, touched: -Infinity, last: null, flip: false, rests: null }
+const past: Past & { flip: boolean; rests: number | null } = { turned: -Infinity, touched: -Infinity, worked: -Infinity, last: null, flip: false, rests: null }
 let lastFetch = -Infinity
 /** How long a flight takes to work out, in ms, learned as they are. */
 let work = 1500
@@ -341,18 +355,20 @@ async function goOn($: EngineInterface, c: Change) {
   const calm = mode === 'idle'
   if (!calm) past.rests = null
   else past.rests ??= now
-  const what = choose(course, way.leg, past, now, calm, now - (past.rests ?? now), Math.random)
+  // the first time after so long a wait that the round comes to the frame a clip sets out from
+  const ahead = way.leg.clip === null ? 0 : course.clips[way.leg.clip]!.n // frames until its round begins
+  const begin = ({ at }: Clip, wait: number) => {
+    let t = c.when.at + c.to.begin + (ahead + ((at - way.leg.into + film.round!) % film.round!) - way.from) * film.ms
+    while (t < now + wait) t += film.round! * film.ms
+    return t
+  }
+  const what = choose(course, way.leg, past, now, calm, now - (past.rests ?? now), Math.random, (clip, wait) => begin(clip, wait) - now - wait)
   if (!what) {
     // nothing that it may do just now: it is asked again in a while
     $.clock.after(AGAIN_MS, () => (current === c ? goOn($, c) : undefined))
     return
   }
-  // the first time after that wait that the round comes to the frame the clip sets out from
-  const { at } = course.clips[what.clip]!
-  const ahead = way.leg.clip === null ? 0 : course.clips[way.leg.clip]!.n // frames until its round begins
-  const until = ahead + ((at - way.leg.into + film.round!) % film.round!) - way.from
-  let begins = c.when.at + c.to.begin + until * film.ms
-  while (begins < now + what.wait) begins += film.round! * film.ms
+  const begins = begin(course.clips[what.clip]!, what.wait)
   const mine: Next = { on: c, clip: what.clip, at: begins, due: false }
   next = mine
   $.clock.after(Math.max(0, begins - now - AHEAD_MS - 3 * work), () => {
@@ -542,9 +558,13 @@ async function fly($: EngineInterface, want: { skin: string; mode: Mode }) {
     past.last = join.clip
     if (kind === 'turn') past.turned = join.at
     if (kind === 'touch') past.touched = join.at
+    if (kind === 'push' || kind === 'tread') past.worked = join.at
   }
   if (to.way) {
-    past.flip = to.way.leg.flip
+    if (past.flip !== to.way.leg.flip) {
+      past.flip = to.way.leg.flip
+      await update($, doing, d => ({ ...d, flip: past.flip }))
+    }
     await goOn($, change)
   }
 }
@@ -1056,8 +1076,16 @@ export const register: Register = (on, options) => {
     // A reload of the mod forgets the drawings that were up: the pane starts afresh from its state.
     await update($, stage, st => (st.layers.length ? { layers: [], turn: st.turn + 1 } : st))
     await update($, plain, st => (st.layers.length ? { ...st, layers: st.layers.slice(-1).map(({ carry: _, ...l }) => l) } : st))
-    // It also forgot what was to end the state it was in: "done", or one held to watch it.
-    if ((await read($, mood)).mode !== 'idle') restSoon($)
+    // It is loaded again when a turn that changed it ends: so what Claude was doing until just now is done, and that is to be seen.
+    const was = await read($, doing)
+    past.flip = was.flip
+    const showed = (await read($, mood)).mode
+    if (was.mode !== 'idle' || showed !== 'idle') {
+      // (a copy of the mod from before this was written down left only what the pane showed)
+      const ended = was.at ? was.mode !== 'idle' && (await $.clock.now()) - was.at < JUST_MS : showed !== 'idle'
+      await setMood($, ended ? 'done' : 'idle')
+      if (ended) await restSoon($)
+    }
     void $.ui.open({ id: PANE, title: TITLE, columns: 80 })
 
     return next(e)
@@ -1161,7 +1189,7 @@ export const register: Register = (on, options) => {
     const done = await next(e)
     if (e.agentId === undefined) {
       await setMood($, 'done')
-      restSoon($)
+      await restSoon($)
     }
 
     return done
