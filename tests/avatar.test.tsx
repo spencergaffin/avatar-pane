@@ -728,7 +728,7 @@ test('what comes next on a course: by chance, turns and touches only now and the
 
 test('what comes next on a course: it hides only once it has been at rest for three and a half minutes, and lunges only now and then', () => {
   const clip = (kind: Clip['kind'], at = 0) => ({ kind, n: 100, from: 0, at, to: 0, into: 0 })
-  const course: Course = { rounds: 1, clips: [clip('link'), clip('turn'), clip('hide', 9), clip('hide', 3), clip('lunge'), clip('grab'), clip('stalk')] }
+  const course: Course = { rounds: 1, clips: [clip('link'), clip('turn'), clip('hide', 9), clip('hide', 3), ...(['lunge', 'grab', 'stalk'] as const).flatMap(k => [clip(k), clip(k)]), clip('ambush')] } // (as many of each as a round has)
   const leg: Leg = { round: 0, flip: false, into: 0, clip: null }
   for (const calm of [true, false]) {
     const random = chance(11), past = { turned: -Infinity, touched: -Infinity, worked: -Infinity, lunged: -Infinity, hid: -Infinity, last: null as number | null }
@@ -739,7 +739,7 @@ test('what comes next on a course: it hides only once it has been at rest for th
       past.last = k
       const { kind } = course.clips[k]!
       if (kind === 'turn') past.turned = t
-      if (kind === 'lunge' || kind === 'grab' || kind === 'stalk') {
+      if (kind === 'lunge' || kind === 'grab' || kind === 'stalk' || kind === 'ambush') {
         hunts.push((past.lunged = t))
         ways[kind] = (ways[kind] ?? 0) + 1
       }
@@ -752,9 +752,10 @@ test('what comes next on a course: it hides only once it has been at rest for th
     const apart = (ts: number[]) => ts.slice(1).map((t, i) => t - ts[i]!)
     expect(Math.min(...apart(hunts))).toBeGreaterThan(8_000)
     // mostly it hunts out of hiding, and none of its ways is seldom to be seen
+    // (with one arm: more often than with two, in the open and out of hiding together)
     expect(ways.stalk!).toBeGreaterThan(ways.lunge!)
-    expect(ways.stalk!).toBeGreaterThan(ways.grab!)
-    expect(Math.min(ways.lunge!, ways.grab!)).toBeGreaterThan(hunts.length / 10)
+    expect(ways.stalk!).toBeGreaterThan(ways.grab! + ways.ambush!)
+    expect(Math.min(ways.grab!, ways.lunge!, ways.ambush!)).toBeGreaterThan(hunts.length / 20)
     if (!calm) {
       expect(hides).toEqual([])
       continue

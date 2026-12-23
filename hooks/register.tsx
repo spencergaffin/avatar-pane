@@ -628,7 +628,7 @@ async function fly($: EngineInterface, want: { skin: string; mode: Mode }) {
     if (kind === 'turn') past.turned = join.at
     if (kind === 'touch') past.touched = join.at
     if (kind === 'push' || kind === 'tread') past.worked = join.at
-    if (kind === 'lunge' || kind === 'grab' || kind === 'stalk') past.lunged = join.at + n * to.film.ms
+    if (kind === 'lunge' || kind === 'grab' || kind === 'stalk' || kind === 'ambush') past.lunged = join.at + n * to.film.ms
     if (kind === 'hide') past.hid = join.at
   }
   if (to.way) {

@@ -8,7 +8,7 @@
 // sends the next clip with the round it ends in. Going the other way is all of it in a mirror.
 
 export type Clip = {
-  kind: 'link' | 'turn' | 'touch' | 'face' | 'push' | 'tread' | 'lunge' | 'grab' | 'stalk' | 'hide'
+  kind: 'link' | 'turn' | 'touch' | 'face' | 'push' | 'tread' | 'lunge' | 'grab' | 'stalk' | 'ambush' | 'hide'
   /** How many frames it has. */
   n: number
   /** The round it sets out from, and the frame of that it has first. */
@@ -68,8 +68,8 @@ const TOUCHES = 70 * S
 const WORKS = { rest: 30 * S, busy: 11 * S } as const
 /** Nor so soon after the last thing it hunted, as it forages. */
 const HUNTS = 8 * S
-/** How likely it is to go after something in each of its ways: a lunge; something it has to tug loose with two arms; most often, one of these out of hiding. */
-const WAYS = { lunge: 1.7, grab: 3.5, stalk: 7 } as const
+/** How likely it is to go after something in each of its ways: a lunge with one arm; something it has to tug loose with two; most often, that lunge out of hiding (`stalk`), and seldom the two arms out of there (`ambush`). */
+const WAYS = { lunge: 1.5, grab: 3.2, stalk: 9, ambush: 5 } as const
 /** It hides once it has been at rest for so long, and then again now and then, not before so long since the last time. */
 export const HIDES = { first: 210 * S, again: 300 * S } as const
 
@@ -97,7 +97,7 @@ export function choose(course: Course, leg: Leg, past: Past, now: number, calm: 
     if (c.kind === 'face') return (calm ? 3.6 : 0.9) * again
     if (c.kind === 'turn') return now - past.turned > TURNS ? (calm ? 3.8 : 2.6) * again : 0
     if (c.kind === 'push' || c.kind === 'tread') return now - past.worked > (calm ? WORKS.rest : WORKS.busy) ? (calm ? 1.7 : 1.6) * again : 0
-    if (c.kind === 'lunge' || c.kind === 'grab' || c.kind === 'stalk') return now - past.lunged > HUNTS ? WAYS[c.kind] * again : 0
+    if (c.kind === 'lunge' || c.kind === 'grab' || c.kind === 'stalk' || c.kind === 'ambush') return now - past.lunged > HUNTS ? WAYS[c.kind] * again : 0
     return again
   })
   let left = random() * likely.reduce((a, b) => a + b, 0)
