@@ -785,9 +785,7 @@ function loopPart(f: Film, plays0: Play, ms: number, look: SvgLook, when: Plan, 
     `<g id="z"><g id="f"><g id="a"><g id="b"><g fill-opacity="${FAINT}">${backdrop(look.background)}</g><g class="H">${backdrop(look.background)}</g>` +
     `<g transform="${f.place}"><g${f.glow ? ' filter="url(#g)"' : ''}><g clip-path="url(#c)">${f.still ? `<g class="H">${f.still}</g>` : ''}<g id="i"><g id="r"><g class="H">${strip}</g></g></g></g></g></g>` +
     `</g></g></g></g>`
-  // Never quite solid: a browser draws letters a little softer in what is solid than in what fades, so with each change from
-  // one drawing to the next their look changed for as long as it took.
-  const still = lettering(look.ink) + apart('z') + '#z{opacity:.999}' + css
+  const still = lettering(look.ink) + apart('z') + css
   // Laid out one drawing after another; of many, each a while before its first turn, which may be long after the change.
   const turn = intro?.turns.find(t => t.part === p)?.from ?? play.intro.length + (loop.turns.find(t => t.part === p)?.from ?? 0)
   const letters = (at: number) => {
