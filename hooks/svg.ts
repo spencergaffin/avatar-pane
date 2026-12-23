@@ -435,14 +435,24 @@ export function loopDrawings(frames: string[], play: Play, ms: number, look: Svg
 type Plan = { begin: number; on?: number; letters?: number; end?: number }
 
 function partsOf(f: Film, play: Play, ms: number, look: SvgLook, when: Plan, limit: number): Drawing[] {
-  const total = f.strips.reduce((n, x) => n + x.length + 40, 0) // (`still` goes in each, and is short)
-  for (let n = Math.max(1, Math.ceil(total / limit)); n <= f.strips.length; n++) {
-    const cuts = [0]
+  const sizes = f.strips.map(x => x.length + 40) // (`still` goes in each, and is short)
+  /** The frames from `a` to `b` in drawings of about the same size, `more` than the fewest that might do: where each begins. */
+  const cut = (a: number, b: number, more: number) => {
+    const total = sizes.slice(a, b).reduce((x, y) => x + y, 0)
+    const n = Math.max(1, Math.ceil(total / limit)) + more
+    const cuts = [a]
     let run = 0
-    for (let i = 0; i < f.strips.length - 1 && cuts.length < n; i++) {
-      run += f.strips[i]!.length + 40
+    for (let i = a; i < b - 1 && cuts.length < n; i++) {
+      run += sizes[i]!
       if (run >= (total * cuts.length) / n) cuts.push(i + 1)
     }
+    return cuts
+  }
+  // What is seen but once, where it has frames of its own, has drawings of its own: they then have but one thing to do, and no hand-over is a near one.
+  const own = play.intro.reduce((a, b) => Math.max(a, b), -1) + 1
+  const apart = own > 0 && play.loop.every(i => i >= own)
+  for (let more = 0; more < f.strips.length; more++) {
+    const cuts = apart ? [...cut(0, own, more), ...cut(own, f.strips.length, more)] : cut(0, f.strips.length, more)
     const parts = cuts.map((_, p) => loopPart(f, play, ms, look, when, cuts, p))
     if (parts.every(d => d(1000).length <= limit)) return parts
   }
@@ -632,7 +642,7 @@ function loopPart(f: Film, play: Play, ms: number, look: SvgLook, when: Plan, cu
     /** Whether, after its `i`th turn, it may stay until the next: when that comes soon, and all that is seen until then covers it. */
     const stays = (i: number) => {
       let gone = 0
-      for (let j = i + 1; j < i + turns.length; j++) {
+      for (let j = i + 1; j < i + turns.length + (round ? 1 : 0); j++) {
         const t = turns[j] ?? (round ? turns[j - turns.length] : undefined)
         if (!t) return false
         if (t.part === p) return gone <= AHEAD + LATE
@@ -673,8 +683,8 @@ function loopPart(f: Film, play: Play, ms: number, look: SvgLook, when: Plan, cu
   const wait = lead
   let css = ''
   // what an element does: its keyframes, played for so long, from the start of the order or after the intro
-  const plays: { id: string; once: boolean }[] = []
-  const give = (id: string, once: boolean, h: { still?: string; keys?: string }) => {
+  const plays: { id: string; once?: number }[] = []
+  const give = (id: string, once: number | undefined, h: { still?: string; keys?: string }) => {
     if (h.keys) {
       css += `@keyframes ${id}{${h.keys}}`
       plays.push({ id, once })
@@ -684,18 +694,23 @@ function loopPart(f: Film, play: Play, ms: number, look: SvgLook, when: Plan, cu
     const next = partOf(play.loop[0]!)
     // the loop's first drawing gets ready as the intro ends; from there on the loop's own animations rule
     const last = intro.turns[intro.turns.length - 1]!.part
+    const fresh = next === p && p > last && !intro.runs.length // on top of what the intro ends in, and not seen yet: it needs time to be painted
     if (next === p && last !== p) {
-      intro.moves.push([lead - READY, play.loop[0]!])
-      if (p < last) intro.shows.push([lead - READY, 1])
+      intro.moves.push([fresh ? Math.max(0, lead - AHEAD) : lead - READY, play.loop[0]!])
+      if (fresh) intro.shows.push([Math.max(0, lead - AHEAD), WAITS])
+      else if (p < last) intro.shows.push([lead - READY, 1])
     }
+    // What the intro ends in, if it has no more to do after that, stays a little under the loop's first drawing, in case that is late.
+    const longer = last === p && next > p && !loop.moves.length ? Math.min(LATER, loop.turns[0]!.to * ms) : 0
+    if (longer) intro.shows = [...intro.shows.filter(([t, on]) => on || t < lead - 1), [lead + longer, 0]]
     if (!intro.moves.length) intro.moves.push([0, first])
     if (!intro.shows.length || !intro.shows.some(([t]) => t <= 0)) intro.shows.push([0, 0])
-    give('i', true, held(intro.moves, lead, false, move, HOME))
+    give('i', lead, held(intro.moves, lead, false, move, loop.moves.length ? HOME : intro.moves[intro.moves.length - 1]![1]))
     // one that has no part in what comes after stays out of sight then
-    if (shared) give('a', true, held(intro.shows, lead, false, show, loop.moves.length ? 1 : 0))
+    if (shared) give('a', lead + longer, held(intro.shows, lead + longer, false, show, loop.moves.length ? 1 : 0))
   }
-  if (play.loop.length > 1 && loop.moves.length) give('r', false, held(loop.moves, length, true, move))
-  if (shared && (loop.moves.length || !intro?.runs.length)) give('b', false, loop.shows.length ? held(loop.shows, length, true, show) : { still: show(loop.moves.length ? 1 : 0) })
+  if (play.loop.length > 1 && loop.moves.length) give('r', undefined, held(loop.moves, length, true, move))
+  if (shared && (loop.moves.length || !intro?.runs.length)) give('b', undefined, loop.shows.length ? held(loop.shows, length, true, show) : { still: show(loop.moves.length ? 1 : 0) })
 
   let strip = ''
   for (let i = first; i < end; i++) strip += `<g transform="translate(0 ${fx(place[i - first]! * f.step, 3)})">${f.strips[i]}</g>`
@@ -727,7 +742,7 @@ function loopPart(f: Film, play: Play, ms: number, look: SvgLook, when: Plan, cu
     const times =
       (when.on === undefined ? (look.fade ? `#f{animation:f ${look.fade}ms ease-out both}@keyframes f{from{opacity:0}to{opacity:1}}` : '') : when.end === undefined ? faint('f', zero + when.on) : lasts('f', zero + when.on, zero + when.end)) +
       (letters(at) > 0 ? later(Math.round(letters(at)), when.end === undefined ? undefined : zero + when.end + 40) : '') +
-      plays.map(({ id, once }) => (once ? `#${id}{animation:${id} ${fx(lead, 1)}ms step-end ${fx(at, 1)}ms both}` : `#${id}{animation:${id} ${fx(length, 1)}ms step-end ${fx(at + wait, 1)}ms infinite${wait ? '' : ' both'}}`)).join('')
+      plays.map(({ id, once }) => (once !== undefined ? `#${id}{animation:${id} ${fx(once, 1)}ms step-end ${fx(at, 1)}ms both}` : `#${id}{animation:${id} ${fx(length, 1)}ms step-end ${fx(at + wait, 1)}ms infinite${wait ? '' : ' both'}}`)).join('')
     return root(`<style>${times}</style><style>${still}</style>`, defs, inside)
   }
   return Object.assign(drawing, { seen })

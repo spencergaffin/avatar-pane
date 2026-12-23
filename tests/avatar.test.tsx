@@ -1,4 +1,5 @@
 import { expect, mock, test } from 'claude-code/testing'
+import { after, choose, mirror, shown, type Course, type Leg } from '../hooks/course'
 import { chance, dance, storm, twist } from '../hooks/dance'
 import { COMES, DENSITY, finish, LONG as LONG_FLIGHT, murmuration, shadeOf, shift, type End } from '../hooks/murmur'
 import { apartStill, arrange, flightDrawings, FRAME, loopDrawings, placeLoop, shiftDrawings, type Placed } from '../hooks/svg'
@@ -43,8 +44,11 @@ const HOLE = { ...FLOCK, modes: { ...FLOCK.modes, done: { ...FLOCK.modes.done, a
 // The octopus, half made: only idle and writing have a picture of their own
 const OCTO = { ...FLOCK, modes: Object.fromEntries(Object.entries(FLOCK.modes).map(([m, look]) => [m, m === 'idle' || m === 'talking' ? look : { ...look, as: 'idle' }])) }
 
-// One that thinks just as it idles, frame for frame, in three takes
-const SQUID = { ...FLOCK, modes: { ...FLOCK.modes, idle: { ...FLOCK.modes.idle, near: ['thinking'], step: true }, thinking: { ...FLOCK.modes.thinking, near: ['idle', 'thinking'], step: true, takes: 3 } } }
+// One that swims a course: two rounds of 300 frames, a turn out of the first one into the other, and one back. It thinks just as it idles, frame for frame.
+const COURSE: Course = { rounds: 2, clips: [{ kind: 'turn', n: 40, from: 0, at: 100, to: 1, into: 250 }, { kind: 'turn', n: 60, from: 1, at: 200, to: 0, into: 10 }] }
+const SQUID = { ...FLOCK, modes: { ...FLOCK.modes, idle: { ...FLOCK.modes.idle, near: ['thinking'], course: COURSE, stream: { dir: 'ascii/squid', sizes: [['48', 48]], count: 20 } }, thinking: { ...FLOCK.modes.thinking, near: ['idle'], course: COURSE, stream: { dir: 'ascii/squid', sizes: [['48', 48]], count: 20 } }, done: { ...FLOCK.modes.done, anywhere: false, once: 200 } } }
+/** The frames of its files: each says which it is, a letter for the file and a number, on every line. */
+const SWIM = (file: number) => Array.from({ length: file < 2 ? 300 : COURSE.clips[file - 2]!.n }, (_, i) => Array.from({ length: 20 }, (_, y) => `${' '.repeat((i + y) % 9)}${'ABCD'[file]}${String(i).padStart(3, '0')}`.padEnd(y < 19 || i ? 0 : 64)).join('\n'))
 
 /** Which files were read, in order. */
 const reads: string[] = []
@@ -55,7 +59,7 @@ function disk(on: Parameters<Parameters<typeof test>[1]>[1], files: Record<strin
     const path = String(e.path)
     reads.push(path)
     if (path.endsWith('/ascii/monkey/skin.json')) return { value: JSON.stringify(SKIN) }
-    if (/\/ascii\/(flock|black-hole|octopus|squid)\//.test(path)) return { value: path.endsWith('skin.json') ? JSON.stringify(path.includes('black-hole') ? HOLE : path.includes('octopus') ? OCTO : path.includes('squid') ? SQUID : FLOCK) : (/-64(-\d)?\.txt$/.test(path) ? LONG : CLOUD(40, 20)).join('\f') }
+    if (/\/ascii\/(flock|black-hole|octopus|squid)\//.test(path)) return { value: path.endsWith('skin.json') ? JSON.stringify(path.includes('black-hole') ? HOLE : path.includes('octopus') ? OCTO : path.includes('squid') ? SQUID : FLOCK) : (/squid\/(idle|thinking)-64/.test(path) ? SWIM(Number(/-64-(\d)/.exec(path)?.[1] ?? 1) - 1) : /-64(-\d)?\.txt$/.test(path) ? LONG : CLOUD(40, 20)).join('\f') }
     if (path.endsWith('.txt')) return { value: FRAMES.join('\f') }
     const name = Object.keys(files).find(f => path.endsWith(f))
     if (name) return { value: files[name]! }
@@ -494,6 +498,35 @@ test('a state that comes to an end of its own is seen through to it once, then "
   await ui.unmount()
 })
 
+test('a state seen once and then going round: "idle" waits until its first part has been, and takes off after that', { timeoutMs: 30000 }, async ($, on) => {
+  const clock = pane($, on)
+  on('turn.complete', () => ({ text: '' }))
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  let t = 0
+  const seen: { id: string; t: number }[] = []
+  const pass = async (ms: number) => {
+    for (const end = t + ms; t < end; t += 50) {
+      await clock.advance(50)
+      await clock.settle()
+      for (const id of changes(await layersOf(ui))) if (!seen.some(s => s.id === id)) seen.push({ id, t })
+    }
+  }
+  await pass(500)
+  await $.command.run({ command: 'avatar', args: 'squid', origin: { kind: 'composer' }, presentation: { isFullscreen: true, columns: 120 } })
+  await pass(7000)
+  const before = seen.length
+  await $.turn.complete({ reason: 'answer', answer: 'Done.', durationMs: 1000, isAborted: false, turnId: 't1' })
+  await pass(20000)
+  const [done, idle, ...more] = seen.slice(before)
+  expect(more).toEqual([])
+  // up with it, a flight, and all the 200 frames that are seen once
+  const took = idle!.t - done!.t
+  expect(took).toBeGreaterThan(900 + 2300 + 200 * 33.4)
+  expect(took).toBeLessThan(900 + 2300 + 200 * 33.4 + 3000)
+  await ui.unmount()
+})
+
 test('a state with no picture of its own goes on as another: the loop plays on, and only the label changes', { timeoutMs: 20000 }, async ($, on) => {
   const clock = pane($, on)
   on('turn.complete', () => ({ text: '' }))
@@ -531,7 +564,7 @@ test('a state with no picture of its own goes on as another: the loop plays on, 
   await ui.unmount()
 })
 
-test('states that move alike keep step: one goes on where the other was, and once a take has been seen, another', { timeoutMs: 30000 }, async ($, on) => {
+test('a course: it goes on from round to clip to round without a break, now one way and now the other, also from idle to thinking', { timeoutMs: 60000 }, async ($, on) => {
   const clock = pane($, on)
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
@@ -542,44 +575,104 @@ test('states that move alike keep step: one goes on where the other was, and onc
       await clock.settle()
     }
   }
-  // which frames its flight shows: each says its number at the end of its lines, and between two that differ there would be other signs there
-  const flown = async (before: string[]) => {
+  // the frames a drawing has, by the names they give themselves; from the other side a name is read backwards
+  const names = (svg: string) => [...new Set([...svg.matchAll(/>\s*([A-D]\d{3}|\d{3}[A-D])\s*</g)].map(m => m[1]!))]
+  const right = (name: string) => (/^[A-D]/.test(name) ? name : [...name].reverse().join(''))
+  const isFlight = (svg: string) => svg.includes('style(--g:1)')
+  /** What comes up next, once it does: the frames of its flight, and all those it plays after that. */
+  const comes = async (before: string[], most: number) => {
     let up = await layersOf(ui)
-    for (let t = 0; t < 14000 && changes(up).every(c => before.includes(c)); t += 50) {
+    for (let t = 0; t < most && changes(up).every(c => before.includes(c)); t += 50) {
       await pass(50)
       up = await layersOf(ui)
     }
-    const own = changes(up).filter(c => !before.includes(c))
-    const flight = up.filter(l => own.some(c => changes([l]).includes(c)) && l.svg.includes('style(--g:1)'))
-    expect(flight.length).toBe(1)
-    return [...new Set([...flight[0]!.svg.matchAll(/~\.(\d+)\s*</g)].map(m => Number(m[1])))].sort((a, b) => a - b)
-  }
-  const inARow = (n: number[]) => {
-    expect(n.length).toBeGreaterThan(60)
-    expect(n.length).toBeLessThan(80)
-    expect(n.filter(k => !n.includes((k + 1) % 300)).length).toBe(1)
+    const own = up.filter(l => !before.includes(l.id.split('-')[0]!))
+    return { flight: own.filter(l => isFlight(l.svg)).flatMap(l => names(l.svg)), loop: own.filter(l => !isFlight(l.svg)).flatMap(l => names(l.svg)) }
   }
   await pass(500)
   await avatar('squid')
   await pass(7000)
-  let before = changes(await layersOf(ui))
-  await avatar('show thinking')
-  inARow(await flown(before))
-  await pass(4000)
-  // it is held there: and yet, once the loop has been round, the next take comes in, in step as well
-  for (let n = 0; n < 2; n++) {
-    before = changes(await layersOf(ui))
-    expect(before.length).toBe(1)
-    inARow(await flown(before))
-    await pass(4000)
+  let up = await layersOf(ui)
+  expect(changes(up).length).toBe(1)
+  let on1 = names(up[0]!.svg)[0]!
+  let turns = 0
+  let held = 'idle'
+  for (const state of ['idle', 'idle', 'thinking', 'thinking', 'idle']) {
+    const before = changes(up)
+    const same = state === held
+    held = state
+    if (!same) await avatar(`show ${state}`)
+    const { flight, loop } = await comes(before, same ? 280_000 : 14_000)
+    // a clip just takes over, with nothing in between; to another state it shifts
+    expect(flight.length > 60 && flight.length < 80).toBe(!same)
+    expect(flight.length === 0).toBe(same)
+    const file = right(on1)[0]!
+    const flipped = right(on1) !== on1
+    if (same) {
+      const clip = COURSE.clips.findIndex(c => 'AB'[c.from] === file)
+      const { n, to } = COURSE.clips[clip]!
+      turns++
+      // the clip and the round after that; and it comes out the other way round
+      expect(loop.filter(f => right(f)[0] === 'CD'[clip]).every(f => (right(f) !== f) === flipped)).toBe(true)
+      expect(loop.filter(f => right(f)[0] === 'CD'[clip]).length).toBe(n)
+      const round = loop.filter(f => right(f)[0] === 'AB'[to])
+      expect(round.length).toBe(300)
+      expect(round.every(f => (right(f) !== f) !== flipped)).toBe(true)
+      on1 = round[0]!
+    } else {
+      expect(flight.concat(loop).every(f => (right(f) !== f) === flipped && right(f)[0] === file)).toBe(true)
+    }
+    await pass(5000)
+    up = await layersOf(ui)
+    expect(changes(up).length).toBe(1)
   }
-  expect(new Set(reads.filter(path => /thinking-64/.test(path))).size).toBeGreaterThan(1)
-  before = changes(await layersOf(ui))
-  await avatar('show idle')
-  inARow(await flown(before))
-  await pass(14000)
-  expect(changes(await layersOf(ui)).length).toBe(1)
+  expect(turns).toBe(3)
   await ui.unmount()
+})
+
+test('a course, place by place: before a clip the round it sets out from, after it the one it ends in', () => {
+  const leg: Leg = after(COURSE, { round: 0, flip: false, into: 0, clip: null }, 0)
+  expect(leg).toEqual({ round: 1, flip: true, into: 250, clip: 0 })
+  expect(shown(COURSE, leg, -1, 300)).toEqual({ file: 0, frame: 99, flip: false })
+  expect(shown(COURSE, leg, 0, 300)).toEqual({ file: 2, frame: 0, flip: false })
+  expect(shown(COURSE, leg, 39, 300)).toEqual({ file: 2, frame: 39, flip: false })
+  expect(shown(COURSE, leg, 40, 300)).toEqual({ file: 1, frame: 250, flip: true })
+  expect(shown(COURSE, leg, 95, 300)).toEqual({ file: 1, frame: 5, flip: true })
+  expect(mirror(['  ab\n\n c   '], 6)).toEqual(['  ba\n\n    c'])
+})
+
+test('what comes next on a course: by chance, turns and touches only now and then, and touches only at rest', () => {
+  const clip = (kind: 'link' | 'turn' | 'touch') => ({ kind, n: 100, from: 0, at: 0, to: 0, into: 0 })
+  const course: Course = { rounds: 1, clips: [clip('link'), clip('turn'), clip('touch')] }
+  const leg: Leg = { round: 0, flip: false, into: 0, clip: null }
+  for (const calm of [true, false]) {
+    const random = chance(7)
+    const past = { turned: -Infinity, touched: -Infinity, last: null as number | null }
+    const at: Record<string, number[]> = { link: [], turn: [], touch: [] }
+    const waits: number[] = []
+    for (let t = 0; t < 3600_000; ) {
+      const { clip: k, wait } = choose(course, leg, past, t, calm, 0, random)!
+      waits.push(wait)
+      t += wait
+      const { kind } = course.clips[k]!
+      at[kind]!.push(t)
+      past.last = k
+      if (kind === 'turn') past.turned = t
+      if (kind === 'touch') past.touched = t
+    }
+    const apart = (ts: number[]) => ts.slice(1).map((t, i) => t - ts[i]!)
+    expect(Math.min(...waits)).toBeGreaterThan(calm ? 15_000 : 7_000)
+    expect(Math.min(...apart(at.turn!))).toBeGreaterThan(45_000)
+    expect(at.turn!.length).toBeGreaterThan(20)
+    if (calm) {
+      expect(at.touch!.length).toBeGreaterThan(5)
+      expect(Math.min(...apart(at.touch!))).toBeGreaterThan(150_000)
+    } else expect(at.touch!.length).toBe(0)
+    // no beat to it: how far apart the turns are is seldom twice the same
+    expect(new Set(apart(at.turn!).map(t => Math.round(t / 1000))).size).toBeGreaterThan(at.turn!.length * 0.45)
+  }
+  // the longer it has been at rest, the more it takes its time
+  expect(choose(course, leg, { turned: 0, touched: 0, last: null }, 0, true, 3600_000, () => 0.5)!.wait).toBeGreaterThan(100_000)
 })
 
 test('a murmuration leaves from any frame and lands on the loop as it plays', { timeoutMs: 20000 }, () => {
@@ -636,45 +729,54 @@ test('the dance: twists with one, two or three turns, the other way round first,
 
 test('a loop in several drawings shows the right frame at every moment, even when they are a picture apart', () => {
   const frames = Array.from({ length: 30 }, (_, i) => `${String.fromCharCode(97 + (i % 26))}${i}`.padEnd(40, i % 2 ? 'x' : 'y'))
-  const play = dance({ clips: [10, 6, 14], round: 2 }, 3, 2, 3)
-  const ms = 1000 / 30
-  const look = { background: '#04110b', ink: '#bdf7c8', mid: '', faint: '', ramp: null, glow: 0.25 }
-  const parts = loopDrawings(frames, play, ms, look, { begin: 200, on: 100 }, 5600).map(d => d(500))
-  expect(parts.length).toBeGreaterThan(2)
-  // each element's animation: how long, from when, and what it says when
-  const timing = (svg: string, id: string) => {
-    const m = new RegExp(`#${id}\\{animation:${id} ([\\d.]+)ms step-end ([\\d.]+)ms( infinite)?( both)?`).exec(svg)
-    return m ? { whole: Number(m[1]), from: Number(m[2]), again: !!m[3], keys: keys(svg, id) } : null
-  }
-  const says = (a: ReturnType<typeof timing>, t: number, base: string, before: boolean) => {
-    if (!a) return base
-    let u = t - a.from
-    if (u < 0) return before ? a.keys[0]![1] : base
-    if (!a.again && u >= a.whole) return a.keys[a.keys.length - 1]![1]
-    u %= a.whole
-    return a.keys.filter(([at]) => at <= (u / a.whole) * 100 + 1e-7).pop()![1]
-  }
-  const drawn = parts.map(svg => ({
-    svg,
-    own: [...svg.matchAll(/<g transform="translate\(0 ([\d.]+)\)"><text[^>]*>(\w+)/g)].map(m => ({ y: Number(m[1]), text: m[2]! })),
-    times: { i: timing(svg, 'i'), a: timing(svg, 'a'), r: timing(svg, 'r'), b: timing(svg, 'b') },
-  }))
-  const SHOWN = 'opacity:1;transform:translateX(0px)'
-  const see = (t: number, apart: number) => {
-    let top: string | undefined
-    drawn.forEach((d, k) => {
-      const at = t + (k % 2 ? apart : 0)
-      if (['a', 'b'].some(id => says(d.times[id as 'a' | 'b'], at, SHOWN, id === 'a') !== SHOWN)) return
-      const down = -said(says(d.times.i, at, 'translateY(0px)', true)) - said(says(d.times.r, at, 'translateY(0px)', false))
-      top = d.own.find(o => Math.abs(o.y - down) < 0.01)?.text ?? 'none'
-    })
-    return top
-  }
-  const order = [...play.intro, ...play.loop, ...play.loop]
-  for (let k = 1; k < order.length - 1; k += 1) {
-    const t = 700 + k * ms + 12
-    expect(see(t, 0)).toBe(frames[order[k]!]!)
-    for (const apart of [-16, 16]) expect([order[k - 1], order[k], order[k + 1]].map(f => frames[f!]!)).toContain(see(t, apart))
+  const all = frames.map((_, i) => i)
+  // the second: some frames are seen once, and only the others go round (see `once` in skins.ts)
+  for (const play of [dance({ clips: [10, 6, 14], round: 2 }, 3, 2, 3), { intro: all.slice(0, 12), loop: all.slice(12) }]) {
+    const ms = 1000 / 30
+    const look = { background: '#04110b', ink: '#bdf7c8', mid: '', faint: '', ramp: null, glow: 0.25 }
+    const parts = loopDrawings(frames, play, ms, look, { begin: 200, on: 100 }, play.intro.length === 12 ? 4700 : 5600).map(d => d(500))
+    expect(parts.length).toBeGreaterThan(2)
+    // each element's animation: how long, from when, and what it says when
+    const timing = (svg: string, id: string) => {
+      const m = new RegExp(`#${id}\\{animation:${id} ([\\d.]+)ms step-end ([\\d.]+)ms( infinite)?( both)?`).exec(svg)
+      return m ? { whole: Number(m[1]), from: Number(m[2]), again: !!m[3], keys: keys(svg, id) } : null
+    }
+    const says = (a: ReturnType<typeof timing>, t: number, base: string, before: boolean) => {
+      if (!a) return base
+      let u = t - a.from
+      if (u < 0) return before ? a.keys[0]![1] : base
+      // (without a last keyframe of its own it goes back to what it is without the animation)
+      if (!a.again && u >= a.whole) return a.keys[a.keys.length - 1]![0] === 100 ? a.keys[a.keys.length - 1]![1] : base
+      u %= a.whole
+      return a.keys.filter(([at]) => at <= (u / a.whole) * 100 + 1e-7).pop()![1]
+    }
+    const drawn = parts.map(svg => ({
+      svg,
+      own: [...svg.matchAll(/<g transform="translate\(0 ([\d.]+)\)"><text[^>]*>(\w+)/g)].map(m => ({ y: Number(m[1]), text: m[2]! })),
+      times: { i: timing(svg, 'i'), a: timing(svg, 'a'), r: timing(svg, 'r'), b: timing(svg, 'b') },
+    }))
+    const SHOWN = 'opacity:1;transform:translateX(0px)'
+    const see = (t: number, apart: number, late?: number) => {
+      let top: string | undefined
+      drawn.forEach((d, k) => {
+        const at = t + (k === late ? -100 : k % 2 ? apart : 0)
+        if (['a', 'b'].some(id => says(d.times[id as 'a' | 'b'], at, SHOWN, id === 'a') !== SHOWN)) return
+        const down = -said(says(d.times.i, at, 'translateY(0px)', true)) - said(says(d.times.r, at, 'translateY(0px)', false))
+        top = d.own.find(o => Math.abs(o.y - down) < 0.01)?.text ?? 'none'
+      })
+      return top
+    }
+    const order = [...play.intro, ...play.loop, ...play.loop]
+    for (let k = 1; k < order.length - 1; k += 1) {
+      const t = 700 + k * ms + 12
+      expect(see(t, 0)).toBe(frames[order[k]!]!)
+      for (const apart of [-16, 16]) expect([order[k - 1], order[k], order[k + 1]].map(f => frames[f!]!)).toContain(see(t, apart))
+    }
+    // where the one goes over into the other there is something to see even when the next drawing is a good deal late
+    if (play.intro.length !== 12) continue
+    const next = drawn.findIndex(d => d.own.some(o => o.text === frames[12]))
+    expect(drawn[next]!.own.some(o => o.text === frames[11])).toBe(false)
+    for (let t = 700 + 12 * ms; t < 700 + 12 * ms + 95; t += 8) expect(see(t, 0, next)).toBe(frames[11]!)
   }
 })
 

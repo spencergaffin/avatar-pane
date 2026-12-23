@@ -27,6 +27,8 @@ const STATES = {
   done: { label: 'Done', seconds: 20, seed: 12, pace: 1.1, open: 1.2 },
 }
 const RAMP = ' .,-~:;=!*#$@', TAU = Math.PI * 2
+/** The smoke behind the birds: how many frames ago they were there, and how much of them is still seen. */
+export const SMOKE = [[12, .06], [9, .09], [6, .13], [3, .2], [0, .52]]
 
 const rng = s => () => { s = (s + 0x6d2b79f5) | 0; let t = Math.imul(s ^ (s >>> 15), 1 | s); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296 }
 export function murmuration({ seed, seconds, fps, cols, rows, pace = 1, birds = 3400, open = 1, W = 560, H = 462 }) {
@@ -55,11 +57,15 @@ export function murmuration({ seed, seconds, fps, cols, rows, pace = 1, birds = 
   const gauss = (s, n) => { const k = Array.from({ length: n * 2 + 1 }, (_, i) => Math.exp(-((i - n) ** 2) / 2 / s / s)), t = k.reduce((a, b) => a + b); return k.map(v => v / t) }, kx = gauss(1.15, 3), ky = gauss(.6, 2)
   // where every bird is in a frame; kept for the smoke behind it
   const places = new Map(), all = f => { const n = ((f % N) + N) % N; let p = places.get(n); if (!p) { places.set(n, (p = B.map(b => at(b, n / N)))); if (places.size > 16) places.delete(places.keys().next().value) } return p }
-  const frame = f => { let g = new Float32Array(cols * rows); const put = (x, y, w) => { const X = x / cw - .5, Y = y / ch - .5, i = Math.floor(X), j = Math.floor(Y), a = X - i, b = Y - j; for (const [di, dj, m] of [[0, 0, (1 - a) * (1 - b)], [1, 0, a * (1 - b)], [0, 1, (1 - a) * b], [1, 1, a * b]]) { const c = i + di, r = j + dj; if (c >= 0 && r >= 0 && c < cols && r < rows) g[r * cols + c] += w * m } }
-    const u0 = f / N; for (const [back, w] of [[12, .06], [9, .09], [6, .13], [3, .2], [0, .52]]) all(f - back).forEach(([x, y, z], i) => { const b = B[i]; put(x, y, w * Math.max(.12, .62 + .62 * z + .3 * Math.sin(b.p * 5 + b.q * 3 + TAU * u0 * Math.round(seconds * pace / 5)))) })
+  // a picture of some places, each [x, y, how heavy], as how bright each character is (0 to 12)
+  const shades = lists => { let g = new Float32Array(cols * rows); const put = (x, y, w) => { const X = x / cw - .5, Y = y / ch - .5, i = Math.floor(X), j = Math.floor(Y), a = X - i, b = Y - j; for (const [di, dj, m] of [[0, 0, (1 - a) * (1 - b)], [1, 0, a * (1 - b)], [0, 1, (1 - a) * b], [1, 1, a * b]]) { const c = i + di, r = j + dj; if (c >= 0 && r >= 0 && c < cols && r < rows) g[r * cols + c] += w * m } }
+    for (const list of lists) for (const [x, y, w] of list) put(x, y, w)
     const m = new Float32Array(g.length), o = new Float32Array(g.length); for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) { let s = 0; for (let i = -3; i <= 3; i++) if (c + i >= 0 && c + i < cols) s += g[r * cols + c + i] * kx[i + 3]; m[r * cols + c] = s } for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) { let s = 0; for (let i = -2; i <= 2; i++) if (r + i >= 0 && r + i < rows) s += m[(r + i) * cols + c] * ky[i + 2]; o[r * cols + c] = s }
-    const gain = cols * rows / birds * .44; return Array.from({ length: rows }, (_, r) => { let l = ''; for (let c = 0; c < cols; c++) { const v = 12 * (1 - Math.exp(-o[r * cols + c] * gain * .95)); l += RAMP[v < .55 ? 0 : Math.min(12, Math.round(v * 1.08))] } return l.trimEnd() }).join('\n') }
-  return { N, frame }
+    const gain = cols * rows / birds * .44; return o.map(d => 12 * (1 - Math.exp(-d * gain * .95))) }
+  // how much of each bird is seen, `back` frames ago as the smoke behind it
+  const heavy = f => { const u0 = f / N; return (z, i) => { const b = B[i]; return Math.max(.12, .62 + .62 * z + .3 * Math.sin(b.p * 5 + b.q * 3 + TAU * u0 * Math.round(seconds * pace / 5))) } }
+  const frame = f => { const w = heavy(f), v = shades(SMOKE.map(([back, m]) => all(f - back).map(([x, y, z], i) => [x, y, m * w(z, i)]))); return Array.from({ length: rows }, (_, r) => { let l = ''; for (let c = 0; c < cols; c++) { const x = v[r * cols + c]; l += RAMP[x < .55 ? 0 : Math.min(12, Math.round(x * 1.08))] } return l.trimEnd() }).join('\n') }
+  return { N, frame, places: all, heavy, shades }
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

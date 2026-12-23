@@ -21,6 +21,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 
 import type { Mode } from '../types'
+import type { Course } from './course'
 
 export type SkinMode = {
   color: string
@@ -60,10 +61,12 @@ export type SkinMode = {
   /** States whose picture is much the same as this one's: from here to there it only shifts (see `shift` in murmur.ts), and nothing flies. */
   near?: Mode[]
   /**
-   * It moves just as the states `near` it that say so too, frame for frame: from one to the other it goes on from the same moment.
-   * If there are several `takes` of it, and it is near itself, it goes over into another of them each time one has been seen.
+   * It swims about for as long as it likes, never the same twice over: its rounds in `<mode>-<draw>.txt`, `-2` and on, and after those
+   * its clips (see course.ts). A state `near` it that has the same course goes on from the same moment of it, frame for frame.
    */
-  step?: boolean
+  course?: Course
+  /** So many frames of it are seen once, and only what comes after them goes round. The avatar doesn't go back to "idle" before they have been. */
+  once?: number
   ink?: string
   ink2?: string
 }
