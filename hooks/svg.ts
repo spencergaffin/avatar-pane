@@ -27,6 +27,28 @@ const SCALINGS: [number, string][] = [
 ]
 export const apart = (id: string) => SCALINGS.map(([d, z]) => `@media (resolution:${d}dppx){#${id}{zoom:${z}}#${id} text{zoom:${d}}}`).join('')
 
+/**
+ * A film strip that moves by itself is painted once and then pushed along. The browser shows such a painting to the pixel only
+ * where the strip is a whole number of the screen's pixels from where it was painted, and the scale it is drawn at is, to the last
+ * bit, the one it was painted at. Else its letters come out blurred, but sharp again whenever the page paints them anew: that was a
+ * flicker. So the frames are `--y` apart, a whole number of pixels however large the app draws it; what they lie in is moved by `--q`,
+ * for the same reason; and the drawing is only so wide (`--n` times its own size, up to 2 px less than there is room for) that all the
+ * factors of its scale are numbers a computer holds exactly. How large it is drawn only the drawing itself knows. (Where the
+ * browser can't work this out, the frames are `step` apart, which is right at the default width.) `--d` is the screen's scaling, and
+ * `--s` its pixels to one of ours: plain numbers, for lengths may be zoomed (see `apart`). `--e1`, `--e2` and so on, up to
+ * `steps`, are ways to the side: so many NUDGEs, or as near to that as whole pixels come.
+ */
+export const NUDGE = 0.75
+const whole = (step: number, fit: number, steps: number) => {
+  const ways = (one: (px: string) => string) => Array.from({ length: steps }, (_, i) => `--e${i + 1}:${one(fx((i + 1) * NUDGE, 2))};`).join('')
+  const of = (side: string, n: number) => `tan(atan2(100${side},${n}px))`
+  const { width: w, height: h } = FRAME, over = `(${of('vh', 1)}*var(--d) - ${h}*var(--s))/2`
+  return `svg{--d:1;--y:${fx(step, 3)};${ways(px => `calc(${px}px/${fx(fit, 9)})`)}}` +
+    SCALINGS.map(([d]) => `@media (resolution:${d}dppx){svg{--d:${d}}}`).join('') +
+    `@supports (width:round(up,1px,1px)){svg{--n:calc(round(down,min(${of('vw', w)},${of('vh', h)})*256,1)/256);width:calc(var(--n)*${w}px);margin:0 auto;--s:calc(var(--n)*var(--d));` +
+    `--y:calc(round(up,${fx(step * fit, 4)}*var(--s) - .01,1)/var(--s)/${fx(fit, 9)});--f:calc(1px/var(--s)/${fx(fit, 9)});${ways(px => `calc(round(${px}*var(--s),1)*var(--f))`)}--q:calc((round(${over},1) - ${over})/var(--s))}#z{transform:translateY(calc(var(--q)*1px))}}`
+}
+
 export type SvgLook = {
   background: string
   /** The characters' ink (middle and faint are kept for older callers; one ink is drawn). */
@@ -446,12 +468,12 @@ function held<T>(marks: [number, T][], length: number, cyclic: boolean, write: (
  * It begins `begin` ms into the change, on the first frame until then, and turns up at `on`
  * (under what covers it); without `on` it fades in as it loads. `letters`: when it is laid out (see `later`).
  */
-export function loopDrawings(frames: string[], play: Play, ms: number, look: SvgLook, when: { begin: number; on?: number; letters?: number }, limit = SVG_LIMIT): Drawing[] {
+export function loopDrawings(frames: string[], play: Play, ms: number, look: SvgLook, when: { begin: number; on?: number; letters?: number; thrown?: [number, number][] }, limit = SVG_LIMIT): Drawing[] {
   return partsOf(film(frames, look), play, ms, look, when, limit)
 }
 
-/** When a set of drawings plays, in ms of the change (see `loopDrawings`); `end`: when it is over, and out of sight. */
-type Plan = { begin: number; on?: number; letters?: number; end?: number }
+/** When a set of drawings plays, in ms of the change (see `loopDrawings`); `end`: when it is over, and out of sight. `thrown`: how far to the side, and down, each of the first frames of its intro is. */
+type Plan = { begin: number; on?: number; letters?: number; end?: number; thrown?: [number, number][] }
 
 function partsOf(f: Film, play: Play, ms: number, look: SvgLook, when: Plan, limit: number): Drawing[] {
   const sizes = f.strips.map(x => x.length + 40) // (`still` goes in each, and is short)
@@ -505,7 +527,7 @@ export function flightDrawings(frames: Placed[], ms: number, look: SvgLook, bloo
     const c2 = centerOf([lines.join('\n')])
     return `<g transform="matrix(${fx(s, 6)} 0 0 ${fx(s, 6)} ${fx(ox + (c2 * CHAR_W * s) / 2, 2)} ${fx(oy, 2)})">${lines.map((l, y) => textLine(l, c2, (y + 1) * LINE_H - 3)).join('')}</g>`
   })
-  const f: Film = { strips, step: FRAME.height, place: 'translate(0 0)', w: FRAME.width, h: FRAME.height, x0: 0, glow: glowOf(look.glow, bloom) }
+  const f: Film = { strips, step: FRAME.height, fit: 1, place: 'scale(1)', inner: '', w: FRAME.width, h: FRAME.height, x0: 0, glow: glowOf(look.glow, bloom) }
   const last = frames.length - 1
   return partsOf(f, { intro: frames.map((_, i) => i), loop: [last] }, ms, look, { begin: 0, on: 0, letters: LETTERS.takeoff, end }, limit)
 }
@@ -578,7 +600,7 @@ export function arrange(n: number, shown: number[][]): number[] {
   return best
 }
 
-type Film = { strips: string[]; /** What is the same in every frame, drawn once. */ still?: string; step: number; place: string; w: number; h: number; x0: number; glow: string }
+type Film = { strips: string[]; /** What is the same in every frame, drawn once. */ still?: string; step: number; /** The scale it is drawn at; `place` is that as a transform, and what is in it is moved to its place by `inner` (see `whole`). */ fit: number; place: string; inner: string; w: number; h: number; x0: number; glow: string }
 const films = new WeakMap<string[], { glow: number; film: Film }>()
 
 /**
@@ -617,7 +639,7 @@ function film(frames: string[], look: SvgLook, stands?: string[], middle?: numbe
   const h = rows * LINE_H + pad * 2
   const c2 = middle ?? centerOf(frames)
   const x0 = -(pad + (c2 * CHAR_W) / 2)
-  const fit = Math.min(FRAME.width / w, FRAME.height / h)
+  const fit = Math.round(Math.min(FRAME.width / w, FRAME.height / h) * 512) / 512 // (exactly held: see `whole`)
   const tx = (FRAME.width - w * fit) / 2 - x0 * fit
   const ty = (FRAME.height - h * fit) / 2
   const { moving, still } = stands ? { moving: frames.map(f => f.split('\n').map((l, r) => (stands[r]?.trim() ? [...l].map((ch, c) => (ch === stands[r]![c] ? ' ' : ch)).join('') : l)).join('\n')), still: stands.join('\n') } : apartStill(frames)
@@ -625,9 +647,8 @@ function film(frames: string[], look: SvgLook, stands?: string[], middle?: numbe
   const made: Film = {
     strips: moving.map(f => written(f)),
     still: written(still, scattered),
-    // a whole number of pixels apart, so each frame lands on the same pixel grid
-    step: Math.ceil(h * fit - 1e-6) / fit,
-    place: `matrix(${fx(fit, 8)} 0 0 ${fx(fit, 8)} ${fx(tx, 3)} ${fx(ty, 3)})`,
+    step: FRAME.height / fit,
+    fit, place: `scale(${fx(fit, 9)})`, inner: ` transform="translate(${fx(tx / fit, 4)} ${fx(ty / fit, 4)})"`,
     w, h, x0,
     glow: glowOf(look.glow, w / 40, { x: x0 - 40, y: -40, w: w + 80, h: h + 80 }),
   }
@@ -669,7 +690,14 @@ function loopPart(f: Film, plays0: Play, ms: number, look: SvgLook, when: Plan, 
   let place: number[] = [] // of its frames on the strip: see `arrange`
   /** Slides the strip to a frame; HOME, where the other of the two orders has it. */
   const HOME = -1
-  const move = (frame: number) => `transform:translateY(${frame === HOME ? 0 : fx(-place[nth.get(frame)!]! * f.step, 3)}px)`
+  const move = (frame: number) => `transform:translateY(calc(var(--y)*${frame === HOME ? 0 : -place[nth.get(frame)!]!}px))`
+  /** The same in the intro, at a moment of it: thrown to the side by so much, in whole NUDGEs. */
+  const moved = ([frame, t]: [number, number]) => {
+    const [x, y] = (when.thrown?.[Math.round(t / ms)] ?? [0, 0]).map(d => Math.round(d / NUDGE)) as [number, number]
+    // (all of them written alike, so that the browser takes them for one kind of move)
+    const way = (n: number) => (n ? `var(--e${Math.abs(n)})*${Math.sign(n)}` : '0px')
+    return when.thrown?.length ? `transform:translate(calc(${way(x)}),calc(var(--y)*${frame === HOME ? 0 : -place[nth.get(frame)!]!}px + ${way(y)}))` : move(frame)
+  }
   const show = (on: number) =>
     on === WAITS ? `opacity:1;transform:translateX(${ASIDE}px)`
       : on === RISES || on === FALLS ? `opacity:${on === RISES ? FAINT : 1};transform:translateX(0px);animation-timing-function:linear`
@@ -730,7 +758,7 @@ function loopPart(f: Film, plays0: Play, ms: number, look: SvgLook, when: Plan, 
       const ahead = last ? Math.max(0, Math.min(AHEAD, last.part > p ? lasts(last) - HAND - SPARE : lasts(last), (from - left) / 2)) : 0
       moves.push([!last ? from : was ? Math.min(left + (from - left > LONG_TURN ? LATER : LATE) + 10, from - ahead) : 0, order[t.from]!])
       const run = [...order.slice(t.from, t.to), ...Array.from({ length: cyclic ? more : Math.min(more, order.length - t.to) }, (_, j) => order[(t.to + j) % order.length]!)]
-      run.forEach((frame, j) => { if (j) moves.push([from + j * ms, frame]) })
+      run.forEach((frame, j) => { if (j || (when.thrown && !cyclic)) moves.push([from + j * ms, frame]) })
       runs.push(run)
       if (!last) shows.push([0, 1])
       else if (!was || !stays(was.i)) {
@@ -769,7 +797,7 @@ function loopPart(f: Film, plays0: Play, ms: number, look: SvgLook, when: Plan, 
   if (intro) {
     if (!intro.moves.length) intro.moves.push([0, first])
     if (!intro.shows.length || !intro.shows.some(([t]) => t <= 0)) intro.shows.push([0, 0])
-    give('i', lead, held(intro.moves, lead, false, move, play.loop.length > 1 && loop.moves.length ? HOME : intro.moves[intro.moves.length - 1]![1]))
+    give('i', lead, held<[number, number]>(intro.moves.map(([t, frame]) => [t, [frame, t]]), lead, false, moved, [play.loop.length > 1 && loop.moves.length ? HOME : intro.moves[intro.moves.length - 1]![1], lead]))
     // one that has no part in what comes after stays out of sight then
     if (shared) give('a', lead, held(intro.shows, lead, false, show, loop.moves.length ? 1 : 0))
   }
@@ -777,15 +805,17 @@ function loopPart(f: Film, plays0: Play, ms: number, look: SvgLook, when: Plan, 
   if (shared && (loop.moves.length || !intro?.runs.length)) give('b', undefined, loop.shows.length ? held(loop.shows, length, true, show) : { still: show(loop.moves.length ? 1 : 0) })
 
   let strip = ''
-  has.forEach((frame, i) => (strip += `<g transform="translate(0 ${fx(place[i]! * f.step, 3)})">${f.strips[frame]}</g>`))
-  const defs = `<clipPath id="c"><rect x="${f.x0}" width="${f.w}" height="${f.h}"/></clipPath>${f.glow}`
+  has.forEach((frame, i) => (strip += `<g style="transform:translateY(calc(var(--y)*${place[i]!}px))">${f.strips[frame]}</g>`))
+  // The frames before and after the one that shows lie right above and under the box. Where there is room for a bit of them, this covers
+  // them. (A clip would do, but what is in one is blurred at times: see `whole`.)
+  const edges = [-FRAME.height, FRAME.height].map(y => `<rect x="${-FRAME.width}" y="${y}" width="${FRAME.width * 3}" height="${FRAME.height}" fill="${look.background}"/>`).join('')
   // The background comes in with the letters, not before them: when a busy page is late with those, what is under this shows a
   // little longer, and not an empty box. (Too faint to see, it is there from the start: what fades and moves has to have something in it.)
   const inside =
     `<g id="z"><g id="f"><g id="a"><g id="b"><g fill-opacity="${FAINT}">${backdrop(look.background)}</g><g class="H">${backdrop(look.background)}</g>` +
-    `<g transform="${f.place}"><g${f.glow ? ' filter="url(#g)"' : ''}><g clip-path="url(#c)">${f.still ? `<g class="H">${f.still}</g>` : ''}<g id="i"><g id="r"><g class="H">${strip}</g></g></g></g></g></g>` +
+    `<g transform="${f.place}"><g${f.glow ? ' filter="url(#g)"' : ''}><g>${f.still ? `<g class="H"${f.inner}>${f.still}</g>` : ''}<g id="i"><g id="r"><g class="H"${f.inner}>${strip}</g></g></g></g></g></g><g class="H">${edges}</g>` +
     `</g></g></g></g>`
-  const still = lettering(look.ink) + apart('z') + css
+  const still = lettering(look.ink) + apart('z') + whole(f.step, f.fit, Math.max(0, ...(when.thrown ?? []).flat().map(d => Math.round(Math.abs(d) / NUDGE)))) + css
   // Laid out one drawing after another; of many, each a while before its first turn, which may be long after the change.
   const turn = intro?.turns.find(t => t.part === p)?.from ?? play.intro.length + (loop.turns.find(t => t.part === p)?.from ?? 0)
   const letters = (at: number) => {
@@ -807,7 +837,7 @@ function loopPart(f: Film, plays0: Play, ms: number, look: SvgLook, when: Plan, 
       (when.on === undefined ? (look.fade ? `#f{animation:f ${look.fade}ms ease-out both}@keyframes f{from{opacity:0}to{opacity:1}}` : '') : when.on === 0 ? over('f', zero, when.end === undefined ? undefined : zero + when.end) : faint('f', zero + when.on)) +
       (letters(at) > 0 ? later(Math.round(letters(at)), when.end === undefined ? undefined : zero + when.end + 40) : '') +
       plays.map(({ id, once }) => (once !== undefined ? `#${id}{animation:${id} ${fx(once, 1)}ms step-end ${fx(at, 1)}ms both}` : `#${id}{animation:${id} ${fx(length, 1)}ms step-end ${fx(at + wait, 1)}ms infinite${wait ? '' : ' both'}}`)).join('')
-    return root(`<style>${times}</style><style>${still}</style>`, defs, inside)
+    return root(`<style>${times}</style><style>${still}</style>`, f.glow, inside)
   }
   return Object.assign(drawing, { seen })
 }

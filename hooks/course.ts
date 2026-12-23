@@ -112,6 +112,17 @@ export const glided = (course: Course, k: number) => {
   return Math.round(k < 0 ? (1 + (3 * more) / GLIDE) * k : k < GLIDE ? k + more * (1 - (1 - k / GLIDE) ** 3) : k + more)
 }
 
+/**
+ * Out of a flock it has flown as, it comes in with the way that had, as if a wave had pushed it: `push` is how far that carries it, in
+ * pixels, to the side and down. Most of that way it has behind it as it lands (`k`: 0), while it is still the flock that moves: so the one
+ * hardly moves any more against the other as it takes over. It is carried a little farther, and drifts back while it glides.
+ */
+export const thrown = ([x, y]: readonly [number, number], k: number): [number, number] => {
+  const t = (k + CARRIED) / GLIDE, much = 9.48 * (t < 0 ? (-15 * (1 - Math.exp((t * GLIDE) / 15))) / GLIDE : t < 1 ? t * (1 - t) ** 3 : 0)
+  return [x * much, y * much]
+}
+const CARRIED = 12 // frames
+
 /** How much the outline of a frame differs from that of another, in characters. */
 function apart(a: string, b: string) {
   const p = a.split('\n'), q = b.split('\n')

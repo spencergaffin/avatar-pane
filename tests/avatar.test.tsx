@@ -1,5 +1,5 @@
 import { expect, mock, test } from 'claude-code/testing'
-import { after, ahead, anyRound, choose, faces, FACES, GLIDE, glided, lively, mirror, shown, type Clip, type Course, type Leg } from '../hooks/course'
+import { after, ahead, anyRound, choose, faces, FACES, GLIDE, glided, lively, mirror, shown, thrown, type Clip, type Course, type Leg } from '../hooks/course'
 import { chance, dance, storm, twist } from '../hooks/dance'
 import { COMES, DENSITY, finish, LONG as LONG_FLIGHT, murmuration, shadeOf, shift, type End } from '../hooks/murmur'
 import { apartStill, arrange, AWAY, flightDrawings, FRAME, loopDrawings, OVER, placeLoop, shiftDrawings, type Placed } from '../hooks/svg'
@@ -219,7 +219,7 @@ test('remote surfaces get the loop as one self-playing SVG at the chosen width',
     // a film strip played by one CSS animation: these 70 frames repeat every 11, so each of
     // the 11 is written once, and a keyframe for each of the 70 moves the strip to its frame
     expect(source).toMatch(/step-end( [\d.]+ms)? infinite/)
-    expect([...source.matchAll(/\{transform:translateY/g)].length).toBe(11)
+    expect([...source.matchAll(/%\{transform:translateY/g)].length).toBe(11)
     expect([...source.matchAll(/\d%[,{]/g)].length).toBe(COUNT)
     // it plays apart from the page at any screen scaling (see `apart`)
     expect(source).toContain('@media (resolution:1.25dppx)')
@@ -323,7 +323,7 @@ function keys(svg: string, name: string): [number, string][] {
     .sort((a, b) => a[0] - b[0])
 }
 /** The one number a keyframe says: how far, or how much shows. */
-const said = (css: string) => Number(/(-?[\d.]+)(?:px\))?;?$/.exec(css)![1])
+const said = (css: string) => Number((/--y\)\*(-?\d+)px/.exec(css) ?? /(-?[\d.]+)(?:px\))?;?$/.exec(css))![1])
 
 /** What a drawing may move or fade without the page: nothing else, and nothing that stays as it is. */
 function sprightly(svg: string) {
@@ -331,7 +331,7 @@ function sprightly(svg: string) {
     if (name === 'G' || name === 'I' || name === 'E') continue // when it is laid out, and when it leaves
     const says = keys(svg, name!).map(([, css]) => css)
     expect(new Set(says).size).toBeGreaterThan(1)
-    for (const css of says) expect(css.replace(/animation-timing-function:[^;]*;?/, '')).toMatch(/^;?((transform:(translate[XY]|scale|rotate)\([^()]*(\(--[ab]\))?\)|opacity:[\d.]+);?)+$/)
+    for (const css of says) expect(css.replace(/animation-timing-function:[^;]*;?/, '')).toMatch(/^;?((transform:(translate[XY]|scale|rotate)\([^()]*(\(--[ab]\))?\)|transform:translateY\(calc\(var\(--y\)\*-?\d+px\)\)|transform:translate\(calc\((var\(--e\d+\)\*-?1|0px)\),calc\(var\(--y\)\*-?\d+px \+ (var\(--e\d+\)\*-?1|0px)\)\)|opacity:[\d.]+);?)+$/)
   }
 }
 
@@ -379,8 +379,8 @@ test('a change of state goes up whole, takes off from the frame on screen, and t
     // see-through around what it draws, and it never says a color scheme: that would paint the frame it is in
     expect(l.svg).not.toContain('overflow:hidden;background')
     expect(l.svg).not.toContain('color-scheme')
-    // what flies has its place in the style sheet, never on the element
-    expect(l.svg.slice(300)).not.toContain('style="')
+    // what flies has its place in the style sheet, never on the element: only a frame has its own there, on the strip
+    expect(l.svg.slice(300).replace(/<g style="transform:translateY\(calc\(var\(--y\)\*\d+px\)\)">/g, '')).not.toContain('style="')
   }
   fresh.forEach(l => sprightly(l.svg))
   // the loop is under the flight, and begins where that touches down, before it is gone
@@ -392,7 +392,7 @@ test('a change of state goes up whole, takes off from the frame on screen, and t
   expect(zero).toBeGreaterThan(449) // the app has that long to load it
   expect(begins - zero).toBeGreaterThan(2000)
   // it takes off from the idle loop's own frame, the one that is on just then, in its place and its size
-  const first = /<g transform="translate\(0 0\)"><g transform="matrix\(([\d.]+)[^"]*"><text[^>]*>\s*([^<\s])/.exec(flying[0]!.svg)!
+  const first = /<g style="transform:translateY\(calc\(var\(--y\)\*0px\)\)"><g transform="matrix\(([\d.]+)[^"]*"><text[^>]*>\s*([^<\s])/.exec(flying[0]!.svg)!
   expect(Math.abs(Number(first[1]) - 462 / 252)).toBeLessThan(0.001) // 40 x 20 characters and their margin, fitted into the box
   const shown = Math.floor((wentUp + zero + 9) / (1000 / 30)) % COUNT
   expect('$#*!=;:~-,.'[shown % 11]).toBe(first[2])
@@ -768,6 +768,14 @@ test('it lands in the middle of a stroke, quick at first, and slows down to its 
     expect(steps.slice(125).every(n => n === 1)).toBe(true)
     expect(glided(course, GLIDE)).toBe(GLIDE + ahead(course))
   }
+  // thrown a little by the flock it comes out of: nearly as far as that goes as it lands, a little farther, and back without a jolt
+  const way = Array.from({ length: 160 }, (_, i) => thrown([20, -9], i - 40)), at = (k: number) => way[k + 40]!
+  expect(Math.abs(Math.max(...way.map(([x]) => x)) - 20)).toBeLessThan(0.5)
+  expect(at(0)[0]).toBeGreaterThan(14)
+  expect(at(5)[0]).toBeGreaterThan(at(0)[0])
+  expect(at(-12).map(Math.abs)).toEqual([0, 0])
+  expect(at(GLIDE - 12).map(Math.abs)).toEqual([0, 0])
+  way.slice(2).forEach(([x], i) => expect(Math.abs(x - 2 * way[i + 1]![0] + way[i]![0])).toBeLessThan(0.3))
   // and where it moves the most
   const round = Array.from({ length: 100 }, (_, f) => ' '.repeat(f > 40 && f < 70 ? f : 40) + '@@')
   const random = chance(2)
@@ -840,7 +848,9 @@ test('a loop in several drawings goes on without a hop or a gap, though the cloc
     const some = which ? frames.slice(0, 64) : frames
     const ms = 1000 / 30
     const look = { background: '#04110b', ink: '#bdf7c8', mid: '', faint: '', ramp: null, glow: 0.25 }
-    const parts = loopDrawings(some, play, ms, look, { begin: 200, on: 100 }, which ? 17000 : 30000).map(d => d(500))
+    // (and one that a flock has thrown to the side a little, on its way back from there in its first pictures, is as far off in all of them)
+    const thrown = Array.from({ length: Math.min(40, play.intro.length) }, (_, k) => [0.75 * Math.round((40 - k) / 3), -3] as [number, number])
+    const parts = loopDrawings(some, play, ms, look, { begin: 200, on: 100, thrown }, which ? 20000 : 33000).map(d => d(500))
     expect(parts.length).toBeGreaterThan(2)
     // each element's animation: how long, from when, and what it says when
     const timing = (svg: string, id: string) => {
@@ -859,7 +869,7 @@ test('a loop in several drawings goes on without a hop or a gap, though the cloc
     }
     const opacity = (css: string) => (/translateX\(0px\)/.test(css) ? Number(/opacity:([\d.]+)/.exec(css)![1]) : 0)
     const drawn = parts.map(svg => ({
-      own: new Map([...svg.matchAll(/<g transform="translate\(0 ([\d.]+)\)"><text[^>]*>(\w+)/g)].map(m => [Math.round(Number(m[1])), m[2]!])),
+      own: new Map([...svg.matchAll(/<g style="transform:translateY\(calc\(var\(--y\)\*(\d+)px\)\)"><text[^>]*>(\w+)/g)].map(m => [Number(m[1]), m[2]!])),
       still: (id: string) => new RegExp(`#${id}\\{(opacity:[^}]*)\\}`).exec(svg)?.[1],
       times: { i: timing(svg, 'i'), a: timing(svg, 'a'), r: timing(svg, 'r'), b: timing(svg, 'b') },
     }))
@@ -867,7 +877,7 @@ test('a loop in several drawings goes on without a hop or a gap, though the cloc
     /** What each drawing shows, and how much of it is to be seen, with their clocks behind by so much; and how much of what is under them all. */
     const see = (t: number, behind: number[]) => {
       let under = 1
-      const seen: { frame: string; much: number; clock: number }[] = []
+      const seen: { frame: string; much: number; clock: number; side: number }[] = []
       for (let k = drawn.length - 1; k >= 0; k--) {
         const d = drawn[k]!, clock = t - behind[k]!
         const much = (['a', 'b'] as const).reduce((n, id) => {
@@ -875,12 +885,13 @@ test('a loop in several drawings goes on without a hop or a gap, though the cloc
           return n * (/linear/.test(now.css) && now.to !== undefined ? here + (opacity(now.to) - here) * now.part! : here)
         }, 1)
         const down = -said(at(d.times.i, clock, 'translateY(0px)', true).css) - said(at(d.times.r, clock, 'translateY(0px)', false).css)
-        if (much * under > 0.01) seen.push({ frame: d.own.get(Math.round(down)) ?? 'none', much: much * under, clock })
+        if (much * under > 0.01) seen.push({ frame: d.own.get(Math.round(down)) ?? 'none', much: much * under, clock, side: Number(/translate\(calc\(var\(--e(\d+)/.exec(at(d.times.i, clock, '', true).css)?.[1] ?? 0) })
         under *= 1 - much
       }
       return { seen, under }
     }
     const order = [...play.intro, ...play.loop, ...play.loop, ...play.loop]
+    const aside = (clock: number) => (thrown[Math.floor((clock - 700) / ms + 1e-6)]?.[0] ?? 0) / 0.75
     const right = (clock: number) => frames[order[Math.min(order.length - 1, Math.max(0, Math.floor((clock - 700) / ms + 1e-6)))]!]!
     const until = play.intro.length + (play.loop.length > 1 ? 2 * play.loop.length : 10)
     const r = chance(5 + which)
@@ -894,7 +905,7 @@ test('a loop in several drawings goes on without a hop or a gap, though the cloc
           const { seen, under } = see(t, behind)
           expect(under).toBeLessThan(0.02)
           // up to what they have to spare each goes on moving for as long as any of it can be seen
-          if (most <= 125) for (const { frame, clock } of seen) if (Math.abs(((clock - 700) / ms) % 1 - 0.5) < 0.49) expect(frame).toBe(right(clock))
+          if (most <= 125) for (const { frame, clock, side } of seen) if (Math.abs(((clock - 700) / ms) % 1 - 0.5) < 0.49) expect([frame, side]).toEqual([right(clock), aside(clock)])
         }
       }
     }
@@ -980,7 +991,7 @@ test('out of the hole: the stars stay where they are, drawn once, and one that i
   const look = { background: '#04110b', ink: '#bdf7c8', glow: 0 } as Parameters<typeof flightDrawings>[2]
   // each of them once in a drawing, at a place of its own, and not in its frames
   for (const drawing of flightDrawings(f.frames, f.ms, look, 4, f.length, f.still)) {
-    const still = drawing(0).match(/<g class="H">((?:<text[^>]*>[^<]*<\/text>)+)<\/g><g id="i">/)![1]!
+    const still = drawing(0).match(/<g class="H"[^>]*>((?:<text[^>]*>[^<]*<\/text>)+)<\/g><g id="i">/)![1]!
     expect([...still.matchAll(/<text x="[-\d.]+" y="[\d.]+">([^<]*)</g)].map(m => m[1])).toEqual(['.', ',', '.'])
   }
 })
@@ -992,8 +1003,9 @@ test('a drawing covers what is under it only once its letters are in', () => {
     // the letters come after the drawing has begun, and the background is told to wait with them
     expect(svg).toContain('@container style(--h:1){.H,.H *{display:none}}')
     const grounds = [...svg.matchAll(/<g ([^>]*)><rect [^>]*fill="#04110b"\/>/g)].map(m => m[1])
-    expect(grounds).toEqual(['fill-opacity="0.001"', 'class="H"'])
-    expect(svg.match(/<rect [^>]*fill="#04110b"/g)!.length).toBe(2)
+    // (the last: what covers the edges, above and below)
+    expect(grounds).toEqual(['fill-opacity="0.001"', 'class="H"', 'class="H"'])
+    expect(svg.match(/<rect [^>]*fill="#04110b"/g)!.length).toBe(4)
   }
 })
 
@@ -1057,10 +1069,10 @@ test('a shift: from one loop to a like one in place, each character by way of th
   const look = { background: '#000000', ink: '#ffffff', mid: '#ffffff', faint: '#ffffff', ramp: null, glow: 0 } as Parameters<typeof shiftDrawings>[2]
   // where on the pane the first letters written are: their middle, by the drawing's scale and offset
   const layout = (svg: string) => {
-    const [, k, x0] = svg.match(/matrix\(([\d.]+) 0 0 [\d.]+ ([-\d.]+) /)!
+    const [, k, x0] = svg.match(/transform="scale\(([\d.]+)\)".*?<g class="H" transform="translate\(([-\d.]+) /)!
     const [, x, y, text] = svg.match(/<text(?: x="([-\d.]+)")? y="([-\d.]+)">([^<]*@)/)!
     const all = svg.match(/<text[^>]*>([^<]*@[^<]*)</)![1]!
-    return [Number(k), Math.round(Number(x0) + Number(k) * (Number(x ?? 0) + (text!.length - 1 - all.length / 2) * 6)), Number(y)]
+    return [Number(k), Math.round(Number(k) * (Number(x0) + Number(x ?? 0) + (text!.length - 1 - all.length / 2) * 6)), Number(y)]
   }
   expect(layout(shiftDrawings(g.frames, g.ms, look, g.length)[0]!(0))).toEqual(layout(loopDrawings(loop, { intro: [], loop: [0, 1, 2] }, 33, look, { begin: 0, on: 0 })[0]!(0)))
   // what lies on other cells can't be shifted to

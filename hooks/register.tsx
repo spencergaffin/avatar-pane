@@ -2,11 +2,11 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, RenderChildren } from 'claude-code'
 
 import type { Layer, Mode, Mood, Plain, PlainLayer, Stage, Tune } from '../types'
-import { FRAME, LETTERS, bestSvg, carryOver, flightDrawings, shiftDrawings, loopDrawings, placeLoop, startedAt, OVER } from './svg'
+import { CHAR_W, FRAME, LINE_H, LETTERS, bestSvg, carryOver, flightDrawings, shiftDrawings, loopDrawings, placeLoop, startedAt, OVER } from './svg'
 import type { Drawing, Placed, Play, SvgLook } from './svg'
 import { dance, storm } from './dance'
 import type { Dance } from './dance'
-import { after, anyRound, choose, flipBefore, mirror, shown, ahead, GLIDE, glided, lively, FACES } from './course'
+import { after, anyRound, choose, flipBefore, mirror, shown, ahead, GLIDE, glided, lively, thrown, FACES } from './course'
 import type { Clip, Course, Leg, Past } from './course'
 import { COMES, LONG, LONGER, murmuration, shadeOf, shift, SHIFTED } from './murmur'
 import type { End, Flight } from './murmur'
@@ -221,6 +221,8 @@ type Loop = {
   way?: { leg: Leg; from: number; at: (place: number) => Placed; /** It comes in quick, and slows down to its own pace (see `glided`). */ glides: boolean }
   /** How many frames into it all has gone (see `gone` in skins.ts). */
   gone?: number
+  /** How far what it lands from carries it on (see `thrown`). */
+  push?: [number, number]
   look: SvgLook
   when: When
   begin: number
@@ -392,6 +394,12 @@ function endAt(c: Change, at: number): End {
 
 /** The frame a loop shows `ms` after it began, placed in the pane; before that, the one that would have led up to it. */
 function frameOf(loop: Loop, ms: number): Placed {
+  const p = playedBy(loop, ms)
+  if (!loop.push) return p
+  const [x, y] = thrown(loop.push, Math.floor(ms / loop.film.ms + 1e-6))
+  return x || y ? { ...p, ox: p.ox + x, oy: p.oy + y } : p
+}
+function playedBy(loop: Loop, ms: number): Placed {
   const { film, play, way } = loop
   if (way && ms < 0) return way.at(placeOf(loop, Math.floor(ms / film.ms + 1e-6)))
   const n = play.loop.length
@@ -400,6 +408,30 @@ function frameOf(loop: Loop, ms: number): Placed {
   if (k < 0 && film.storm) return film.place(film.frames[film.order[((k % film.storm.calm) + film.storm.calm) % film.storm.calm]!]!)
   const i = k >= 0 && k < play.intro.length ? play.intro[k]! : play.loop[(k - play.intro.length + n) % n]!
   return film.place(film.frames[i]!)
+}
+
+/** Where the middle of a picture is, by what its characters weigh. */
+function middleOf({ s, ox, oy, lines }: Placed): [number, number] {
+  let x = 0, y = 0, n = 0
+  lines.forEach((l, r) => {
+    for (let c = 0; c < l.length; c++) {
+      if (l[c] === ' ') continue
+      const w = shadeOf(l[c]!)
+      x += w * c
+      y += w * r
+      n += w
+    }
+  })
+  return n ? [ox + (x / n + 0.5) * CHAR_W * s, oy + (y / n + 0.5) * LINE_H * s] : [FRAME.width / 2, FRAME.height / 2]
+}
+/** How far a flock carries on what it turns into, at the most: just a little. Less up or down, where there is less room. */
+const THROWN = 21
+/** Which way the flock goes that a change sets off as, on its own and on its way to where it lands, and how far it so carries that. */
+function pushOf(from: End, into: End): [number, number] {
+  const [a, b, c] = [middleOf(from(0)), middleOf(from(600)), middleOf(into(0))]
+  const x = c[0] - a[0] + 1.5 * (b[0] - a[0]), y = c[1] - a[1] + 1.5 * (b[1] - a[1]), far = Math.hypot(x, y) || 1
+  const much = THROWN * Math.min(1, 0.5 + far / 60)
+  return [(x / far) * much, (y / far) * much * 0.45]
 }
 
 async function advance($: EngineInterface, before: { skin: string; mode: Mode }) {
@@ -494,6 +526,8 @@ async function fly($: EngineInterface, want: { skin: string; mode: Mode }) {
     }
     started = await $.clock.now() // (what counts from here on is how long the work takes)
   }
+  // (one that only shifts waits until it has come to rest)
+  if (was.to.push && want.skin === was.to.skin && was.to.film.near.includes(want.mode)) at = Math.max(at, was.when.at + was.to.begin + GLIDE * was.to.film.ms)
   let births = end !== -Infinity
   const first = ends(was)
   if (!births && first !== null && at > first - CLOSING_MS) {
@@ -519,6 +553,7 @@ async function fly($: EngineInterface, want: { skin: string; mode: Mode }) {
   const to = await restOf($, want.skin, want.mode, when, 0, was.to.mode, !same ? null : join ? { leg: after(same, was.to.way!.leg, join.clip), from: 0 } : { leg: was.to.way!.leg, from: placeAt(was, at + SHIFTED) }, !join && !near)
   if (!to) throw new Error('nothing to fly to')
   const [from, into]: [End, End] = [endAt(was, at), ms => frameOf(to, ms)]
+  if (to.way?.glides && want.skin === was.to.skin && was.to.mode === 'talking') to.push = pushOf(from, into)
   const worked = async <T,>(steps: Generator<void, T, void>): Promise<T | undefined> => {
     for (;;) {
       const step = steps.next()
@@ -531,7 +566,7 @@ async function fly($: EngineInterface, want: { skin: string; mode: Mode }) {
   const f = join ? null : (near ? await worked(shift(from, into)) : null) ?? (wanted === want ? await worked(murmuration(from, into, flown++, FRAME, births ? born++ : 0, births && home ? LONG : undefined)) : undefined)
   if (f === undefined) return
   if (f) to.begin = f.lands
-  const stays = loopDrawings(to.film.frames, to.play, to.film.ms, to.look, f ? { begin: f.lands, on: Math.max(60, f.lands - UNDER_MS) } : { begin: 0, on: 0, letters: LETTERS.takeoff })
+  const stays = loopDrawings(to.film.frames, to.play, to.film.ms, to.look, f ? { begin: f.lands, on: Math.max(60, f.lands - UNDER_MS), ...(to.push ? { thrown: Array.from({ length: GLIDE }, (_, k) => thrown(to.push!, k)) } : {}) } : { begin: 0, on: 0, letters: LETTERS.takeoff })
   await $.clock.sleep(0)
   const flying = !f ? [] : f.shifts ? shiftDrawings(f.frames, f.ms, to.look, f.length) : flightDrawings(f.frames, f.ms, to.look, (was.to.film.bloom + to.film.bloom) / 2, f.length, f.still)
   if (!stays.length || (f && !flying.length)) throw new Error('too large to draw')
