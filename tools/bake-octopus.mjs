@@ -215,7 +215,7 @@ export function draw(u, w, h, look) {
   })
   // the head: rings round a line that goes up from between the arms to the eyes, and from there bends over backward: the
   // body hangs behind the head like a bag. It squeezes as the arms close.
-  const squeeze = open(u - 0.25 / SWIM.seconds), rings = [], M = 44, K = 40, back = look.back + 0.12 * Math.sin(TAU * 2 * u + 1) - lean * 0.4
+  const squeeze = open(u - 0.25 / SWIM.seconds), rings = [], M = 66, K = 72, back = look.back + 0.12 * Math.sin(TAU * 2 * u + 1) - lean * 0.4
   let p = [0, 52, 4]
   for (let i = 0; i <= M; i++) {
     const s = i / M, t = 0.12 + back * soft(s, 0.16, 0.62) // how far it leans back by here
@@ -224,16 +224,29 @@ export function draw(u, w, h, look) {
     rings.push({ p, X, Z, dirn, r, s }); p = add(p, dirn, look.head / M)
   }
   const off = (t, at) => ((((t - at + Math.PI) % TAU) + TAU) % TAU) - Math.PI
-  const skin = rings.map((q, i) => { const a = rings[Math.max(0, i - 1)], b = rings[Math.min(M, i + 1)], slope = (b.r - a.r) / (look.head * (b.s - a.s)); return Array.from({ length: K }, (_, j) => { const t = (j / K) * TAU, n = add(q.X.map(x => x * Math.cos(t)), q.Z, Math.sin(t)), brow = 1 + 0.2 * bump(q.s, 0.31, 0.07) * look.eyes.reduce((m, at) => m + bump(off(t, at), 0, 0.42), 0); return { v: see(add(q.p, n, q.r * brow)), n: turn(unit(add(n, q.dirn, -clamp(slope, -6, 6)))), a: q.s, b: t } }) })
+  // its eyes sit on two knobs that stand out from the head and break its outline: how far a place is from the middle of one, in its widths
+  const { at: EYE, wide, high } = look.knob, knob = (s, t, at) => Math.hypot((off(t, at) * 27) / wide, ((s - EYE) * look.head) / wide)
+  const places = rings.map(q => Array.from({ length: K }, (_, j) => { const t = (j / K) * TAU, n = add(q.X.map(x => x * Math.cos(t)), q.Z, Math.sin(t)); return { t, n, p: add(q.p, n, q.r + high * look.eyes.reduce((m, at) => Math.max(m, Math.exp(-((knob(q.s, t, at) * 0.95) ** 4))), 0)) } }))
+  const skin = rings.map((q, i) => {
+    const a = rings[Math.max(0, i - 1)], b = rings[Math.min(M, i + 1)], slope = (b.r - a.r) / (look.head * (b.s - a.s))
+    return places[i].map(({ t, n, p }, j) => {
+      let N = unit(add(n, q.dirn, -clamp(slope, -6, 6)))
+      if (Math.abs(q.s - EYE) * look.head < 2.2 * wide) { // there, square to the skin as it really lies
+        const x = unit(cross(add(places[i][(j + 1) % K].p, places[i][(j + K - 1) % K].p, -1), add(places[i + 1][j].p, places[i - 1][j].p, -1)))
+        N = dot(x, n) < 0 ? x.map(e => -e) : x
+      }
+      return { v: see(p), n: turn(N), a: q.s, b: t }
+    })
+  })
   const winks = 1 - 0.94 * bump(u, 0.42, 0.006)
   who = 10
   sheet(skin, (N, s, t) => {
     let c = lit(-1, -HEAD * s, t, N) + dark * shade(N, 0.13, 1.1, 0.2) * (0.88 + 0.12 * Math.sin(5 * t + 9 * s + 2 * Math.sin(3 * t)) * Math.sin(17 * s + 2 * Math.cos(2 * t)) * soft(s, 0.35, 0.5))
-    // an eye on each side of its top, on a little rise, small and calm: a bright slit in a dark hollow
+    // the socket, dark all round the foot of the knob, and in the top of it the eye: small and calm, a dark hollow in the lit knob
     for (const at of look.eyes) {
-      const a = off(t, at) * 28, b = (s - 0.31) * look.head, x = a * 0.5 + b * 0.87, y = b * 0.5 - a * 0.87
-      const d = Math.hypot(x / 9, y / (4.4 * winks))
-      c = d < 1 ? 1.1 : c * mix(0.2, 1, soft(Math.hypot(x / 11, y / 7), 0.9, 1.9))
+      const d = knob(s, t, at), a = off(t, at) * 27 - look.gaze * Math.sign(at), b = (s - EYE) * look.head, x = b, y = a, e = Math.hypot(x / 8, y / (4 * winks))
+      c *= 1 - 0.85 * bump(d, 1.25, 0.32)
+      if (d < 1) c = mix(0.02, c * 1.25 + (look.light ? 0.2 * shade(N, 0.13, 1.1, 0.2) : 0), soft(e, 0.85, 1.2)) // never quite dark, so that it can still be seen as it thinks
     }
     return c
   }, true)
@@ -253,7 +266,7 @@ export function octopus(u, cols, rows, look = LOOK) {
   }
   return Array.from({ length: rows }, (_, r) => { let l = ''; for (let c = 0; c < cols; c++) { const b = 1 - Math.exp(-out[r * cols + c] * look.gain), v = look.light ? Math.max(12 * mix(b, soft(b, 0.05, 0.85), 0.4), there[r * cols + c] > 0.3 ? 1 : 0) : 12 * b; l += RAMP[v < 0.55 ? 0 : Math.min(12, Math.round(v))] } return l.trimEnd() }).join('\n')
 }
-export const LOOK = { size: 0.86, yaw: 0.1, pitch: 0.12, back: 1.95, aside: [0.92, 0.38], head: 190, eyes: [rad(62), rad(-40)], web: 0.75, gain: 3.4 }
+export const LOOK = { size: 0.86, yaw: 0.1, pitch: 0.12, back: 1.95, aside: [0.92, 0.38], head: 190, eyes: [rad(48), rad(-36)], gaze: 7, knob: { at: 0.42, wide: 19, high: 27 }, web: 0.75, gain: 3.4 }
 
 const LABELS = { idle: 'Idle', thinking: 'Thinking', talking: 'Writing', tool: 'Running', done: 'Done' }
 /** How it thinks: swimming on just as it does when idle, frame for frame, darker, with light running through its skin. Each seed is a take of its own. */
