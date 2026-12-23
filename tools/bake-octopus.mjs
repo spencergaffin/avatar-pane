@@ -392,19 +392,19 @@ function grabbing(S, at, hands = foremost(S, at).slice(0, 2)) {
 
 /**
  * The moment before it feeds: it hangs over what is there like a threat, a little nearer and lower, tipped forward, the web between its legs spread like a hood. All
- * its legs but those it hunts with rear up and coil, their tips first, each at its own time and in its own way, and go on moving as they stand there; one goes on feeling
- * about ahead. That lasts till it strikes, when they come loose again. SHAPES: how such a leg lies: the angle it sets out at (0: straight out, a quarter turn: down),
+ * its legs but those it hunts with lift off and open out, tips first, each at its own time and in its own way, and go on moving as they stand there; one goes on feeling
+ * about ahead. That lasts till it strikes, when they come loose again. They stay out at its sides, in open bends: never over its head, and nowhere rolled up. SHAPES: how such a leg lies: the angle it sets out at (0: straight out, a quarter turn: down),
  * how far it winds round from there to its tip, upward, and how much of that is near its tip. POSES: which leg does which, from the hindmost to the foremost, by turns one on this
  * side of it and one on the far side; so it never stands there twice alike. (Those on this side, near its middle, stay low: they would be before its face.)
  */
-const SHAPES = { rears: [0.8, -4, 1.15], loops: [0.65, -4.8, 1.1], sweeps: [1.2, -3.8, 1.8], hooks: [1, -3.8, 1.4], hangs: [1.35, -2.2, 2.6] }
+const SHAPES = { rears: [1, -1.95, 1.5], lifts: [0.85, -1.6, 1.7], sweeps: [1.2, -1.8, 2.8], bows: [1, -0.45, 1.6], hangs: [1.35, -0.6, 2.2] }
 const POSES = [
-  ['sweeps', 'loops', 'hangs', 'rears', 'sweeps', 'loops', 'hooks', 'rears'],
-  ['rears', 'hooks', 'sweeps', 'loops', 'hangs', 'rears', 'sweeps', 'loops'],
-  ['loops', 'rears', 'hangs', 'hangs', 'sweeps', 'rears', 'rears', 'hooks'],
-  ['hooks', 'loops', 'sweeps', 'rears', 'hangs', 'hooks', 'loops', 'rears'],
+  ['bows', 'sweeps', 'hangs', 'lifts', 'sweeps', 'rears', 'lifts', 'rears'],
+  ['sweeps', 'bows', 'sweeps', 'hangs', 'hangs', 'lifts', 'rears', 'sweeps'],
+  ['hangs', 'bows', 'sweeps', 'hangs', 'bows', 'rears', 'sweeps', 'lifts'],
+  ['bows', 'hangs', 'bows', 'sweeps', 'hangs', 'sweeps', 'rears', 'lifts'],
 ]
-/** `strikes`: how long after `at` it does. First the body, and the leg it feels with; then, over whatever the hunt itself does with the others, `coiled`. */
+/** `strikes`: how long after `at` it does. First the body, and the leg it feels with; then, over whatever the hunt itself does with the others, `poised`. */
 function looming(S, at, strikes, feeler) {
   const much = t => ease(t - at, 0.1, 3) * (1 - ease(t - at, strikes + 0.3, strikes + 3.2))
   return {
@@ -418,12 +418,12 @@ function looming(S, at, strikes, feeler) {
     },
   }
 }
-function coiled(S, at, strikes, hands, pose) {
+function poised(S, at, strikes, hands, pose) {
   const roots = Array.from({ length: 8 }, (_, i) => S.build(i, at).root), rank = roots.map(([x]) => roots.filter(o => o[0] < x).length), R = rng(31 * pose + 7)
   const legs = roots.map(([x, , z], i) => { const [from, winds, late] = SHAPES[POSES[pose % POSES.length][rank[i]]]; return { from: from + 0.24 * (R() - 0.5), winds: winds * (0.88 + 0.24 * R()), late, wait: 0.5 * R(), lets: 0.35 * R(), p: R(), pace: 0.22 + 0.12 * R(), h: unit([(1.25 * x) / 13 + 0.4 * Math.sign(x), 0, (0.4 * z) / 13]) } })
   return {
-    // (they draw themselves together as they coil)
-    ...S, build: (i, t) => { const b = S.build(i, t); return hands.includes(i) ? b : { ...b, long: b.long * (1 - 0.18 * ease(t - at, 0.3, 3.6) * (1 - ease(t - at, strikes + 0.3, strikes + 3.8))) } },
+    // (they draw themselves together a little)
+    ...S, build: (i, t) => { const b = S.build(i, t); return hands.includes(i) ? b : { ...b, long: b.long * (1 - 0.08 * ease(t - at, 0.3, 3.6) * (1 - ease(t - at, strikes + 0.3, strikes + 3.8))) } },
     bend(i, s, t) {
       const b = S.bend(i, s, t), a = legs[i], T = t - at; if (hands.includes(i)) return b
       const w = ease(T - a.wait - 0.9 * (1 - s), 0, 2.7) * (1 - ease(T - a.lets - 0.8 * s, strikes + 0.3, strikes + 3.2)); if (w <= 0) return b
@@ -436,14 +436,14 @@ function coiled(S, at, strikes, hands, pose) {
 }
 /** What it does to feed, the threat and all, from the moment `at` on. by: which leg gets it, the one that it feels its way with (`feels`), or the foremost; pose: which of POSES; does: `lunge` or `grab`. READY: how long it stands there before that. */
 const READY = { lunge: 4.2, grab: 1.8 }
-function feeding(S, at, { by = 'feels', pose = 0, does = 'lunge' } = {}) {
-  const strikes = READY[does], first = foremost(S, at), one = (by === 'feels' ? S.feels(at + 1.2) : null) ?? first[0], hands = does === 'grab' ? [one, first.find(i => i !== one)] : [one]
+function feeding(S, at, { by = 'feels', pose = 0, does = 'lunge', feels = 3 } = {}) {
+  const strikes = READY[does], first = foremost(S, at), one = (by === 'feels' ? S.feels(at + feels) : null) ?? first[0], hands = does === 'grab' ? [one, first.find(i => i !== one)] : [one]
   const L = looming(S, at, strikes + (does === 'grab' ? 4.4 : 0), one), hunt = does === 'grab' ? grabbing(L, at + strikes, hands) : lunging(L, at + strikes, one)
-  return coiled(hunt, at, strikes + (does === 'grab' ? 4.4 : 0), hands, pose)
+  return poised(hunt, at, strikes + (does === 'grab' ? 4.4 : 0), hands, pose)
 }
-/** It lies in wait first: melts into the background (see `hiding`), stays so for a moment, rears up unseen, and is all there again just before it darts out of that. STALK: how long before it begins to rear up. */
+/** It lies in wait first: melts into the background (see `hiding`), stays so for a moment, takes up its stance unseen, and is all there again just before it darts out of that. STALK: how long before it begins to. */
 const STALK = 4.3
-const stalking = (S, at, how) => hiding(feeding(S, at + STALK, how), at, { goes: [0.1, 1.5, 2.6], comes: [STALK + (how.does === 'grab' ? 1.6 : 2.5), 0.7, 0.5], fades: 0.6 })
+const stalking = (S, at, how) => hiding(feeding(S, at + STALK, { ...how, feels: 1.2 }), at, { goes: [0.1, 1.5, 2.6], comes: [STALK + (how.does === 'grab' ? 1.6 : 2.5), 0.7, 0.5], fades: 0.6 })
 
 /** How much an arm stays behind where the body went: one that holds something as it folds goes with the body. */
 const trails = (S, i, t) => (S.drag ?? 0.8) * (1 - (S.keeps?.(i, t) ?? 0))
@@ -787,32 +787,33 @@ const CLIPS = [
 const HUNTS = [
   { kind: 'link', from: 0, at: 7, to: 1, into: 15 },
   { kind: 'link', from: 0, at: 16.5, to: 2, into: 1.9 },
-  { kind: 'link', from: 1, at: 2, to: 2, into: 9 },
-  { kind: 'link', from: 1, at: 12, to: 0, into: 1 },
-  { kind: 'link', from: 2, at: 6, to: 0, into: 13 },
-  { kind: 'link', from: 2, at: 16, to: 1, into: 5 },
-  { kind: 'turn', from: 0, at: 11, to: 2, into: 1 },
+  { kind: 'link', from: 1, at: 3.8, to: 2, into: 9 },
+  { kind: 'link', from: 1, at: 9.4, to: 0, into: 1 },
+  { kind: 'link', from: 2, at: 4.7, to: 0, into: 13 },
+  { kind: 'link', from: 2, at: 15.1, to: 1, into: 5 },
+  { kind: 'turn', from: 0, at: 9.2, to: 2, into: 1 },
   { kind: 'turn', from: 1, at: 7, to: 0, into: 14 },
-  { kind: 'turn', from: 2, at: 11, to: 1, into: 11.1 },
-  // (they set out when one of its legs is feeling about ahead: that is the one that gets it, now and then another: see `feeding`)
-  { kind: 'lunge', from: 0, at: 1.5, pose: 0 },
-  { kind: 'lunge', from: 0, at: 3.6, pose: 3 },
-  { kind: 'lunge', from: 0, at: 12.5, by: 'foremost', pose: 2 },
-  { kind: 'lunge', from: 1, at: 15, pose: 1 },
-  { kind: 'lunge', from: 1, at: 3, by: 'foremost', pose: 0 },
-  { kind: 'lunge', from: 2, at: 2.5, pose: 2 },
-  { kind: 'stalk', from: 0, at: 14.5, pose: 2 },
-  { kind: 'stalk', from: 0, at: 18.4, pose: 1 },
-  { kind: 'stalk', from: 1, at: 11, pose: 3 },
-  { kind: 'stalk', from: 1, at: 2, does: 'grab', pose: 1 },
-  { kind: 'stalk', from: 2, at: 18, pose: 0 },
-  { kind: 'stalk', from: 2, at: 7, does: 'grab', pose: 2 },
-  { kind: 'grab', from: 0, at: 19, pose: 1 },
-  { kind: 'grab', from: 0, at: 10, pose: 0 },
-  { kind: 'grab', from: 1, at: 17, pose: 2 },
-  { kind: 'grab', from: 1, at: 7, pose: 3 },
-  { kind: 'grab', from: 2, at: 4, pose: 1 },
-  { kind: 'grab', from: 2, at: 19, pose: 0 },
+  { kind: 'turn', from: 2, at: 9.4, to: 1, into: 11.1 },
+  // (They set out where it moves the least: a drawing that takes over from another is always a little before or behind it, and where a leg is swinging that is a skip.
+  // The leg that feels about ahead soon after that is the one that gets it, now and then another: see `feeding`.)
+  { kind: 'lunge', from: 0, at: 16.1, pose: 0 },
+  { kind: 'lunge', from: 0, at: 7, by: 'foremost', pose: 2 },
+  { kind: 'lunge', from: 1, at: 13.7, pose: 1 },
+  { kind: 'lunge', from: 1, at: 4, pose: 3 },
+  { kind: 'lunge', from: 2, at: 0.1, pose: 2 },
+  { kind: 'lunge', from: 2, at: 9.4, by: 'foremost', pose: 0 },
+  { kind: 'stalk', from: 0, at: 16, pose: 2 },
+  { kind: 'stalk', from: 0, at: 7, pose: 1 },
+  { kind: 'stalk', from: 1, at: 13.7, pose: 3 },
+  { kind: 'stalk', from: 1, at: 9.4, does: 'grab', pose: 1 },
+  { kind: 'stalk', from: 2, at: 19.8, pose: 0 },
+  { kind: 'stalk', from: 2, at: 4.8, does: 'grab', pose: 2 },
+  { kind: 'grab', from: 0, at: 16.2, pose: 1 },
+  { kind: 'grab', from: 0, at: 9.2, pose: 0 },
+  { kind: 'grab', from: 1, at: 13.8, pose: 2 },
+  { kind: 'grab', from: 1, at: 4, pose: 3 },
+  { kind: 'grab', from: 2, at: 0, pose: 1 },
+  { kind: 'grab', from: 2, at: 9.4, pose: 0 },
 ]
 const HUNTING = { lunge: feeding, grab: feeding, stalk: stalking }
 /** A clip as something to be drawn, from 0 on, how many frames it has, and the frame of the round it comes to that is next. */
