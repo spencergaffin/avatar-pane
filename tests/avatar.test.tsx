@@ -1,8 +1,8 @@
 import { expect, mock, test } from 'claude-code/testing'
-import { after, anyRound, choose, faces, mirror, shown, type Clip, type Course, type Leg } from '../hooks/course'
+import { after, ahead, anyRound, choose, faces, GLIDE, glided, lively, mirror, shown, type Clip, type Course, type Leg } from '../hooks/course'
 import { chance, dance, storm, twist } from '../hooks/dance'
 import { COMES, DENSITY, finish, LONG as LONG_FLIGHT, murmuration, shadeOf, shift, type End } from '../hooks/murmur'
-import { apartStill, arrange, flightDrawings, FRAME, loopDrawings, placeLoop, shiftDrawings, type Placed } from '../hooks/svg'
+import { apartStill, arrange, flightDrawings, FRAME, loopDrawings, OVER, placeLoop, shiftDrawings, type Placed } from '../hooks/svg'
 
 const PANE = {
   plugin: 'avatar-pane',
@@ -326,7 +326,7 @@ function keys(svg: string, name: string): [number, string][] {
 const said = (css: string) => Number(/(-?[\d.]+)(?:px\))?;?$/.exec(css)![1])
 
 /** What a drawing may move or fade without the page: nothing else, and nothing that stays as it is. */
-function lively(svg: string) {
+function sprightly(svg: string) {
   for (const [, name] of svg.matchAll(/@keyframes (\w+)\{/g)) {
     if (name === 'G' || name === 'I' || name === 'E') continue // when it is laid out, and when it leaves
     const says = keys(svg, name!).map(([, css]) => css)
@@ -382,7 +382,7 @@ test('a change of state goes up whole, takes off from the frame on screen, and t
     // what flies has its place in the style sheet, never on the element
     expect(l.svg.slice(300)).not.toContain('style="')
   }
-  fresh.forEach(l => lively(l.svg))
+  fresh.forEach(l => sprightly(l.svg))
   // the loop is under the flight, and begins where that touches down, before it is gone
   const flying = fresh.filter(l => l.svg.includes('style(--g:1)'))
   expect(flying.length).toBeGreaterThan(0)
@@ -440,7 +440,7 @@ test('an avatar becomes the Flock avatar and another avatar, each change up in o
       most = Math.max(most, now.length)
       for (const l of now) {
         expect(l.svg.length).toBeLessThanOrEqual(131072)
-        if (!drawn.has(l.id)) lively(l.svg)
+        if (!drawn.has(l.id)) sprightly(l.svg)
         drawn.add(l.id)
       }
       last = now
@@ -663,7 +663,7 @@ test('what comes next on a course: by chance, turns and touches only now and the
   const worked: number[] = []
   for (const calm of [true, false]) {
     const random = chance(7)
-    const past = { turned: -Infinity, touched: -Infinity, worked: -Infinity, last: null as number | null }
+    const past = { turned: -Infinity, touched: -Infinity, worked: -Infinity, lunged: -Infinity, hid: -Infinity, last: null as number | null }
     const at: Record<string, number[]> = { link: [], turn: [], touch: [], push: [], tread: [] }
     const waits: number[] = []
     for (let t = 0; t < 3600_000; ) {
@@ -696,7 +696,7 @@ test('what comes next on a course: by chance, turns and touches only now and the
   expect(worked[1]!).toBeGreaterThan(worked[0]! * 2)
   // while it thinks, what comes round soon is likelier than what would be long in coming; at rest that is no matter
   const early = (calm: boolean) => {
-    const random = chance(5), past = { turned: 0, touched: 0, worked: 0, last: null }
+    const random = chance(5), past = { turned: 0, touched: 0, worked: 0, lunged: 0, hid: 0, last: null }
     return Array.from({ length: 1000 }, () => choose({ rounds: 1, clips: [clip('link'), { ...clip('link'), at: 9 }] }, leg, past, 0, calm, 0, random, c => (c.at ? 15_000 : 0))).filter(n => n!.clip === 0).length
   }
   expect(early(false)).toBeGreaterThan(900)
@@ -710,12 +710,64 @@ test('what comes next on a course: by chance, turns and touches only now and the
   expect(begins.filter(k => k === 1).length / 2000).toBeLessThan(0.14)
   expect(anyRound(course, random)).toBe(0)
   for (const calm of [true, false]) {
-    const next = choose(front, { ...leg, round: 1 }, { turned: -Infinity, touched: 0, worked: 0, last: null }, 0, calm, 0, random)!
+    const next = choose(front, { ...leg, round: 1 }, { turned: -Infinity, touched: 0, worked: 0, lunged: 0, hid: 0, last: null }, 0, calm, 0, random)!
     expect(next.clip).toBe(2)
     expect(next.wait).toBeLessThan(9_001)
   }
   // the longer it has been at rest, the more it takes its time
-  expect(choose(course, leg, { turned: 0, touched: 0, worked: 0, last: null }, 0, true, 3600_000, () => 0.5)!.wait).toBeGreaterThan(40_000)
+  expect(choose(course, leg, { turned: 0, touched: 0, worked: 0, lunged: 0, hid: 0, last: null }, 0, true, 3600_000, () => 0.5)!.wait).toBeGreaterThan(40_000)
+})
+
+test('what comes next on a course: it hides only once it has been at rest for three and a half minutes, and lunges only now and then', () => {
+  const clip = (kind: Clip['kind'], at = 0) => ({ kind, n: 100, from: 0, at, to: 0, into: 0 })
+  const course: Course = { rounds: 1, clips: [clip('link'), clip('turn'), clip('hide', 9), clip('hide', 3), clip('lunge')] }
+  const leg: Leg = { round: 0, flip: false, into: 0, clip: null }
+  for (const calm of [true, false]) {
+    const random = chance(11), past = { turned: -Infinity, touched: -Infinity, worked: -Infinity, lunged: -Infinity, hid: -Infinity, last: null as number | null }
+    const hides: number[] = [], lunges: number[] = []
+    for (let t = 0; t < 3600_000; ) {
+      const { clip: k, wait } = choose(course, leg, past, t, calm, t, random, c => c.at * 1000)!
+      t += wait
+      past.last = k
+      const { kind } = course.clips[k]!
+      if (kind === 'turn') past.turned = t
+      if (kind === 'lunge') lunges.push((past.lunged = t))
+      if (kind === 'hide') {
+        // the first time, the one that is soonest
+        if (!hides.length) expect(k).toBe(3)
+        hides.push((past.hid = t))
+      }
+    }
+    const apart = (ts: number[]) => ts.slice(1).map((t, i) => t - ts[i]!)
+    expect(Math.min(...apart(lunges))).toBeGreaterThan(15_000)
+    if (!calm) {
+      expect(hides).toEqual([])
+      continue
+    }
+    expect(hides[0]!).toBeGreaterThan(209_000)
+    expect(hides[0]!).toBeLessThan(216_000)
+    expect(hides.length).toBeGreaterThan(3)
+    expect(Math.min(...apart(hides))).toBeGreaterThan(300_000)
+    // at rest again after something else, it is the full time again
+    expect(choose(course, leg, { ...past, hid: 0 }, 500_000, true, 205_000, random, c => c.at * 1000)).toEqual({ clip: 3, wait: 5_000 })
+  }
+})
+
+test('it lands in the middle of a stroke, quick at first, and slows down to its own pace without a jolt', () => {
+  for (const quick of [undefined, 0.7]) {
+    const course: Course = { rounds: 1, clips: [], ...(quick ? { quick } : {}) }
+    const steps = Array.from({ length: 160 }, (_, i) => glided(course, i - 29) - glided(course, i - 30))
+    const pace = (from: number) => steps.slice(from, from + 10).reduce((a, b) => a + b, 0) / 10
+    expect(glided(course, 0)).toBe(0)
+    expect(Math.abs(pace(20) - 1 - (quick ?? 2))).toBeLessThan(0.15)
+    for (let k = 20; k < 140; k += 10) expect(pace(k + 10)).toBeLessThanOrEqual(pace(k) + 0.11)
+    expect(steps.slice(125).every(n => n === 1)).toBe(true)
+    expect(glided(course, GLIDE)).toBe(GLIDE + ahead(course))
+  }
+  // and where it moves the most
+  const round = Array.from({ length: 100 }, (_, f) => ' '.repeat(f > 40 && f < 70 ? f : 40) + '@@')
+  const random = chance(2)
+  expect(Array.from({ length: 20 }, () => lively(round, random)).filter(f => f > 5 && f < 90).length).toBeGreaterThan(17)
 })
 
 test('a murmuration leaves from any frame and lands on the loop as it plays', { timeoutMs: 20000 }, () => {
@@ -917,6 +969,24 @@ test('a drawing covers what is under it only once its letters are in', () => {
     expect(grounds).toEqual(['fill-opacity="0.001"', 'class="H"'])
     expect(svg.match(/<rect [^>]*fill="#04110b"/g)!.length).toBe(2)
   }
+})
+
+test('what takes over from something else comes in over it, and is gone at its end all at once', () => {
+  const look = { background: '#000', ink: '#fff', mid: '#fff', faint: '#fff', ramp: null, glow: 0, fade: 0 }
+  const frames = Array.from({ length: 6 }, (_, f) => ring(f))
+  const shows = (svg: string) => keys(svg, 'f').map(([at, css]) => [at, css.replace(/animation-timing-function:linear/, '~')])
+  const [loop] = loopDrawings(['ab', 'cd', 'ef'], { intro: [], loop: [0, 1, 2] }, 100, look, { begin: 0, on: 0 })
+  const [flown] = flightDrawings(frames, 100, look, 0, 600)
+  for (const [svg, end] of [[loop!(1000), null], [flown!(1000), 1600]] as const) {
+    const whole = Number(/#f\{animation:f ([\d.]+)ms/.exec(svg)![1])
+    const list = shows(svg).map(([at, css]) => [Math.round((Number(at) / 100) * whole), css])
+    expect(list).toContainEqual([1000, 'opacity:0.001;~'])
+    expect(list).toContainEqual([1000 + OVER, 'opacity:1'])
+    if (end) expect(list).toContainEqual([end, 'opacity:0'])
+  }
+  // under a flight it is there all at once: what covers it hides that
+  const [under] = loopDrawings(['ab', 'cd', 'ef'], { intro: [], loop: [0, 1, 2] }, 100, look, { begin: 700, on: 300 })
+  expect(under!(1000)).not.toContain('timing-function')
 })
 
 test('on a film strip the next frame is always near', () => {

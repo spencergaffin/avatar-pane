@@ -338,9 +338,18 @@ export function faint(id: string, ms: number, until = 0): string {
   return `#${id}{animation:${id} ${fx(whole, 1)}ms step-end both}@keyframes ${id}{0%{opacity:${FAINT}}${fx((ms / whole) * 100, 4)}%,to{opacity:1}}`
 }
 
-/** Something that turns up as `faint` has it, and is gone again at `end`. */
-const lasts = (id: string, ms: number, end: number) =>
-  `#${id}{animation:${id} ${fx(end + 2500, 1)}ms step-end both}@keyframes ${id}{0%{opacity:${FAINT}}${fx((ms / (end + 2500)) * 100, 4)}%{opacity:1}${fx((end / (end + 2500)) * 100, 4)}%,to{opacity:0}}`
+/**
+ * How long what takes over from something else takes to come in over it, in ms. Both show the same just then, but the app has each
+ * a little later than it was made, never twice by as much: so the one is some pictures ahead of the other, and where it took over all at once, that was a
+ * jump. It is no longer than a flight is on the ground, as that is how long the two go on alike.
+ */
+export const OVER = 260
+
+/** Something that turns up as `faint` has it, but comes in over what is there (see OVER); and is gone again at `end`, if it has one. */
+function over(id: string, ms: number, end?: number): string {
+  const whole = (end ?? ms + OVER) + 2500, at = (t: number) => `${fx((t / whole) * 100, 4)}%`
+  return `#${id}{animation:${id} ${fx(whole, 1)}ms step-end both}@keyframes ${id}{0%{opacity:${FAINT}}${at(ms)}{opacity:${FAINT};animation-timing-function:linear}${at(ms + OVER)}${end === undefined ? ',to{opacity:1}' : `{opacity:1}${at(end)},to{opacity:0}`}}`
+}
 
 /** A root that is see-through around what it draws, laid out in the pane's box. */
 export const root = (css: string, defs: string, inside: string, frame = FRAME) =>
@@ -740,7 +749,7 @@ function loopPart(f: Film, play: Play, ms: number, look: SvgLook, when: Plan, cu
   const drawing = (zero: number) => {
     const at = zero + when.begin
     const times =
-      (when.on === undefined ? (look.fade ? `#f{animation:f ${look.fade}ms ease-out both}@keyframes f{from{opacity:0}to{opacity:1}}` : '') : when.end === undefined ? faint('f', zero + when.on) : lasts('f', zero + when.on, zero + when.end)) +
+      (when.on === undefined ? (look.fade ? `#f{animation:f ${look.fade}ms ease-out both}@keyframes f{from{opacity:0}to{opacity:1}}` : '') : when.on === 0 ? over('f', zero, when.end === undefined ? undefined : zero + when.end) : faint('f', zero + when.on)) +
       (letters(at) > 0 ? later(Math.round(letters(at)), when.end === undefined ? undefined : zero + when.end + 40) : '') +
       plays.map(({ id, once }) => (once !== undefined ? `#${id}{animation:${id} ${fx(once, 1)}ms step-end ${fx(at, 1)}ms both}` : `#${id}{animation:${id} ${fx(length, 1)}ms step-end ${fx(at + wait, 1)}ms infinite${wait ? '' : ' both'}}`)).join('')
     return root(`<style>${times}</style><style>${still}</style>`, defs, inside)
