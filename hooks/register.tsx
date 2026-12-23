@@ -204,7 +204,7 @@ const LABEL_MOST_MS = 1500 // and how much longer if one is on its way
 const SETTLE_MS = 300 // a state that is over sooner than this is passed by
 const CLOSING_MS = 1200 // so shortly before all has gone into its hole, a change waits for that
 const COVERED_MS = 1200 // from a flight's takeoff until, however late the app has it, it covers what was there: only then may that be taken away
-const TURN_MS = 2000 // a flight goes on for this long at least before it turns to somewhere else: the next can go up only once the first has COVERED_MS behind it, and then has to load
+const TURN_MS = 4800 // a flight goes on for this long at least before the next: it lands, and is seen there for a moment. Cut off in the air (at 2000), where all is moving, the next was some frames off as it took over, and it showed; and with short tools one after another it never landed
 const UNDER_MS = 450 // how long before a flight is down what it ends in turns up under it: at the takeoff, when a busy page was late with the flight, that showed for some pictures instead
 const AHEAD_MS = 2300 // how long before it takes over the next clip of a course goes up: whenever the app fetches it, it has time to load
 const UNSEEN_MS = 6000 // no fetch for so long: nobody is looking
@@ -478,6 +478,33 @@ async function pump($: EngineInterface) {
   await label($)
 }
 
+/** How many ms from now on, of up to `most` pictures, least changes in what is seen: in the seven pictures round that moment. */
+function calmest(seen: End, ms: number, most: number): number {
+  const round = 3
+  const moves: number[] = []
+  let last = seen(-round * ms + ms / 4)
+  for (let k = 1 - round; k <= most + round; k++) {
+    const next = seen(k * ms + ms / 4)
+    let n = 0
+    if (next.lines !== last.lines) next.lines.forEach((line, r) => {
+      const was = last.lines[r] ?? ''
+      if (line !== was) for (let c = Math.max(line.length, was.length) - 1; c >= 0; c--) n += Math.abs(shadeOf(line[c] ?? ' ') - shadeOf(was[c] ?? ' '))
+    })
+    moves.push(n)
+    last = next
+  }
+  let best = 0
+  let least = Infinity
+  for (let k = 0; k <= most; k++) {
+    const sum = moves.slice(k, k + 2 * round).reduce((p, q) => p + q, 0)
+    if (sum < least * 0.97) { // (no later than it has to, for next to nothing)
+      least = sum
+      best = k
+    }
+  }
+  return best * ms
+}
+
 /** Forgets all that is up: the next fetch opens the pane on the state it is in. */
 async function afresh($: EngineInterface) {
   changes.clear()
@@ -542,6 +569,9 @@ async function fly($: EngineInterface, want: { skin: string; mode: Mode }) {
     else if (past > gone!.none * ms - COMES && past < opened) at += opened - past
     births = next < CLOSING_MS || past <= gone!.none * ms - COMES
   }
+  // What is up and what takes over from it are always a few pictures apart: so it sets off when least moves, if it can wait for that.
+  // (Not from what is still in the air, nor from what has its own time.)
+  if (!join && !births && end === -Infinity && (!was.flight || at >= was.when.at + was.flight.lands)) at += calmest(endAt(was, at), was.to.film.ms, 24)
   // ---- where to, and through what ----
   working = true
   const when = { at }

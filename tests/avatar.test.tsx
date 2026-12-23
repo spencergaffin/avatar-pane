@@ -397,12 +397,15 @@ test('a change of state goes up whole, takes off from the frame on screen, and t
   const shown = Math.floor((wentUp + zero + 9) / (1000 / 30)) % COUNT
   expect('$#*!=;:~-,.'[shown % 11]).toBe(first[2])
 
-  // a file is read while it flies: the birds turn, and nothing already up is touched
+  // a file is read while it flies: it lands all the same, and is seen there for a moment, and nothing already up is touched
   await until(wentUp + zero + 800)
   const reading = $.tool.call({ tool: 'Read', file_path: '/a' })
   const before = await layersOf(ui)
   let next = before
-  while (changes(next).every(c => changes(before).includes(c)) && t < wentUp + 6000) next = await until(t + 50)
+  while (changes(next).every(c => changes(before).includes(c)) && t < wentUp + 9000) next = await until(t + 50)
+  const second = next.filter(l => !before.some(b => b.id === l.id))
+  const off = t - wentUp + Math.min(...second.filter(l => l.svg.includes('style(--g:1)')).map(l => Number(/#i\{animation:i [\d.]+ms step-end ([\d.]+)ms both/.exec(l.svg)![1])))
+  expect(off - begins).toBeGreaterThan(1500)
   expect((await ui.find({ type: 'Text', text: /^Running/ }))?.text).toMatch(/^Running Read/)
   // the first loop is long covered: it goes as the new drawings come, and only the flight they set off from stays under them
   expect(changes(next).length).toBe(2)
@@ -412,7 +415,7 @@ test('a change of state goes up whole, takes off from the frame on screen, and t
   await until(t + 4000)
   read()
   await reading
-  await until(t + 7000)
+  await until(t + 10000)
   const still = await layersOf(ui)
   expect(changes(still).length).toBe(1)
   expect(still.every(l => !l.svg.includes('style(--g:1)'))).toBe(true)
@@ -522,8 +525,8 @@ test('a state seen once and then going round: "idle" waits until its first part 
   expect(more).toEqual([])
   // up with it, a flight, and all the 200 frames that are seen once
   const took = idle!.t - done!.t
-  expect(took).toBeGreaterThan(900 + 2300 + 200 * 33.4)
-  expect(took).toBeLessThan(900 + 2300 + 200 * 33.4 + 3000)
+  expect(took).toBeGreaterThan(900 + 2600 + 200 * 33.4)
+  expect(took).toBeLessThan(900 + 2600 + 200 * 33.4 + 800 + 3000) // (done itself may have waited for a calm moment)
   await ui.unmount()
 })
 
@@ -542,7 +545,7 @@ test('a state with no picture of its own goes on as another: the loop plays on, 
   const caption = async () => (await ui.find({ type: 'Text', text: /^(Idle|Thinking|Writing|Running|Done)/ }))?.text.replace(/[….]+$/, '')
   await pass(500)
   await avatar('octopus')
-  await pass(7000)
+  await pass(9000)
   const idle = await layersOf(ui)
   for (const [show, label] of [['thinking', 'Thinking'], ['running', 'Running'], ['done', 'Done']] as const) {
     await avatar(`show ${show}`)
@@ -766,6 +769,33 @@ test('what comes next on a course: it hides only once it has been at rest for th
     expect([1, 2, 3, 4].map(k => first.filter(c => c === k).length > 60)).toEqual([true, false, true, true])
     // at rest again after something else, it is the full time again
     expect(choose(course, leg, { ...past, hid: 0 }, 500_000, true, 205_000, random, c => c.at * 1000)).toEqual({ clip: 3, wait: 5_000 })
+  }
+})
+
+test('a flight comes out of the loop it leaves and glides into the one it lands in: no lurch at either end', { timeoutMs: 20000 }, async () => {
+  const cols = 60
+  const rows = 24
+  // a bright disc that swims about, small or big
+  const disc = (big: number, x0: number) => (ms: number) => {
+    const x = x0 + 4 * Math.sin(ms / 900)
+    return { s: 1, ox: 80, oy: 60, lines: Array.from({ length: rows }, (_, r) => Array.from({ length: cols }, (_, c) => ' .,-~:;=!*#$@'[Math.max(0, Math.round(12 * (1 - ((c - x) / big) ** 2 - ((r - 12) / (big / 2)) ** 2)))]).join('')) }
+  }
+  for (const id of [0, 1, 2]) {
+    const f = finish(murmuration(disc(20, 26), disc(14, 34), id, { width: 560, height: 462 }))
+    const shades = f.frames.map(p => {
+      const g = new Map<string, number>()
+      p.lines.forEach((l, r) => [...l].forEach((ch, c) => ch !== ' ' && g.set(`${Math.round((p.ox + 6 * c) / 6)},${Math.round((p.oy + 12 * r) / 12)}`, ' .,-~:;=!*#$@'.indexOf(ch))))
+      return g
+    })
+    const moves = shades.slice(1).map((g, k) => [...new Set([...g.keys(), ...shades[k]!.keys()])].reduce((n, q) => n + Math.abs((g.get(q) ?? 0) - (shades[k]!.get(q) ?? 0)), 0))
+    const touch = Math.round(f.lands / f.ms)
+    const mean = (a: number, b: number) => moves.slice(a, b).reduce((p, q) => p + q, 0) / (b - a)
+    const aloft = mean(30, touch - 30)
+    // it slows down all the way in: just before it lands, it hardly moves any more
+    expect(mean(touch - 5, touch)).toBeLessThan(0.55 * aloft)
+    expect(mean(12, 17)).toBeLessThan(0.8 * aloft)
+    // and no single picture jumps
+    for (let k = 2; k < moves.length - 2; k++) expect(moves[k]!).toBeLessThan(1.8 * mean(k - 2, k + 3) + 60)
   }
 })
 
@@ -994,7 +1024,7 @@ test('out of the hole: a flock is born at one point, never the same way twice ru
   expect(new Set(flights.map(f => text(f.frames[35]!))).size).toBe(5)
   // the longer one, back to idle, is as long on the ground, and all of the rest in the air
   const long = finish(murmuration(from, to, 3, box, 0, LONG_FLIGHT))
-  expect(Math.abs(long.length - flights[0]!.length - ((LONG_FLIGHT - 79) * 1000) / 30)).toBeLessThan(1)
+  expect(Math.abs(long.length - flights[0]!.length - ((LONG_FLIGHT - 91) * 1000) / 30)).toBeLessThan(1)
   expect(Math.abs(long.length - long.lands - (flights[0]!.length - flights[0]!.lands))).toBeLessThan(1)
   expect(text(long.frames[long.frames.length - 1]!)).toBe(text(place(full)))
 })

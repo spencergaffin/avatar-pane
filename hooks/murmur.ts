@@ -278,6 +278,11 @@ function shadeAt(p: Placed, x: number, y: number) {
   )
 }
 
+/** How many frames a flight takes to come out of the loop it leaves, and to go into the one it lands in. */
+const FRAYS = 14, MELTS = 10
+/** How high in the air the flock is when its trails are at their longest: sooner, and it lurched as they were all out. */
+const TRAILS = 0.9
+
 const IDX = 16384 // birds are numbered below this in a sort key
 
 /**
@@ -697,7 +702,8 @@ export function* flight(a: Placed, b: Placed, count: number, style: FlightStyle,
     const g = smoother(air)
     // how far into the air the flock is: it rises and comes down without a jolt, and on the
     // ground at either end the birds move only as the loops move
-    const body = Math.sin(Math.PI * air) ** 1.5
+    // (without a lurch at either end: it lifts off softly, and glides into the new shape, it doesn't fall into it. Out of a hole it bursts, and that has its own way.)
+    const body = hole ? Math.sin(Math.PI * air) ** 1.5 : smoother(Math.min(1, air / 0.65)) * (1 - smoother(Math.max(0, (air - 0.4) / 0.6)))
     // this frame's grid: the character size goes from the old loop's to the new one's
     const s = from.s + (into.s - from.s) * g
     const gx0 = from.ox + (into.ox - from.ox) * g
@@ -736,14 +742,14 @@ export function* flight(a: Placed, b: Placed, count: number, style: FlightStyle,
     const ring = hist[f % hist.length]!
     // a bird and its trail together weigh what the bird does. The trail grows as the flock rises
     // and shrinks away as it comes down, so none of the shapes it flew lingers as it lands
-    const trailing = smoother(Math.min(1, body / 0.25)) / (1 + tsum)
+    const trailing = smoother(Math.min(1, body / (hole ? 0.25 : TRAILS))) / (1 + tsum)
     const now = 1 - trailing * tsum
     const out = carried(f - up)
     const home = carried(T - down - f)
     for (let i = 0; i < n; i++) {
       const gone = (air - takeoff[i]!) / (hole ? time : span)
       // out of a hole they shoot, and slow down as they come in; otherwise they set off as softly as they land
-      let e = gone <= 0 ? 0 : gone >= 1 ? 1 : hole ? 1 - (1 - gone) ** 2.6 * (1 + 1.6 * gone) : gone * gone * gone * (gone * (gone * 6 - 15) + 10)
+      let e = gone <= 0 ? 0 : gone >= 1 ? 1 : hole ? 1 - (1 - gone) ** 2.6 * (1 + 1.6 * gone) : smoother(gone ** 0.8)
       if (hole && i >= ca.n && gone <= 0) {
         // not out yet
         ring.x[i] = hole.x
@@ -814,6 +820,12 @@ export function* flight(a: Placed, b: Placed, count: number, style: FlightStyle,
       if (star.out < Infinity && (acc[q]! > star.shade || air > star.out)) star.out = -1
       if (star.out > 0) acc[q] = Math.max(acc[q]!, star.shade)
     }
+    // It softens as it leaves the one loop and sharpens as it comes to the other, little by little: for a few frames it is part flock, part that very loop as it plays.
+    const near = hole ? null : f - up < FRAYS ? was : T - down - f < MELTS ? will : null
+    if (near) {
+      const w = smoother(near === was ? (f - up) / FRAYS : (T - down - f) / MELTS)
+      for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) acc[r * cols + c] = acc[r * cols + c]! * w + shadeAt(near, gx0 + (c + 0.5 + c0) * cellW, gy0 + (r + 0.5 + r0) * cellH) * (1 - w)
+    }
     const lines: string[] = []
     const codes = new Uint16Array(cols)
     for (let r = 0; r < rows; r++) {
@@ -854,7 +866,7 @@ export type Flight = {
   still?: Placed
 }
 
-const COUNT = 79 // 2.6 s
+const COUNT = 91 // 3 s
 /** A longer one: out of the hole that "done" went into, back to "idle". Nothing waits for that. */
 export const LONG = 121 // 4 s
 /** How much more there is to work out for a longer one. */
