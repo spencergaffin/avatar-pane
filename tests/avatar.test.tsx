@@ -1,8 +1,8 @@
 import { expect, mock, test } from 'claude-code/testing'
-import { after, ahead, anyRound, choose, faces, GLIDE, glided, lively, mirror, shown, type Clip, type Course, type Leg } from '../hooks/course'
+import { after, ahead, anyRound, choose, faces, FACES, GLIDE, glided, lively, mirror, shown, type Clip, type Course, type Leg } from '../hooks/course'
 import { chance, dance, storm, twist } from '../hooks/dance'
 import { COMES, DENSITY, finish, LONG as LONG_FLIGHT, murmuration, shadeOf, shift, type End } from '../hooks/murmur'
-import { apartStill, arrange, flightDrawings, FRAME, loopDrawings, OVER, placeLoop, shiftDrawings, type Placed } from '../hooks/svg'
+import { apartStill, arrange, AWAY, flightDrawings, FRAME, loopDrawings, OVER, placeLoop, shiftDrawings, type Placed } from '../hooks/svg'
 
 const PANE = {
   plugin: 'avatar-pane',
@@ -708,6 +708,10 @@ test('what comes next on a course: by chance, turns and touches only now and the
   const begins = Array.from({ length: 2000 }, () => anyRound(front, random))
   expect(begins.filter(k => k === 1).length / 2000).toBeGreaterThan(0.06)
   expect(begins.filter(k => k === 1).length / 2000).toBeLessThan(0.14)
+  // back from where it went when it was done it mostly faces us, but not always
+  const back = Array.from({ length: 2000 }, () => anyRound(front, random, FACES.back)).filter(k => k === 1).length / 2000
+  expect(back).toBeGreaterThan(0.7)
+  expect(back).toBeLessThan(0.8)
   expect(anyRound(course, random)).toBe(0)
   for (const calm of [true, false]) {
     const next = choose(front, { ...leg, round: 1 }, { turned: -Infinity, touched: 0, worked: 0, lunged: 0, hid: 0, last: null }, 0, calm, 0, random)!
@@ -971,7 +975,7 @@ test('a drawing covers what is under it only once its letters are in', () => {
   }
 })
 
-test('what takes over from something else comes in over it, and is gone at its end all at once', () => {
+test('what takes over from something else comes in over it, and at its end goes as softly', () => {
   const look = { background: '#000', ink: '#fff', mid: '#fff', faint: '#fff', ramp: null, glow: 0, fade: 0 }
   const frames = Array.from({ length: 6 }, (_, f) => ring(f))
   const shows = (svg: string) => keys(svg, 'f').map(([at, css]) => [at, css.replace(/animation-timing-function:linear/, '~')])
@@ -982,7 +986,10 @@ test('what takes over from something else comes in over it, and is gone at its e
     const list = shows(svg).map(([at, css]) => [Math.round((Number(at) / 100) * whole), css])
     expect(list).toContainEqual([1000, 'opacity:0.001;~'])
     expect(list).toContainEqual([1000 + OVER, 'opacity:1'])
-    if (end) expect(list).toContainEqual([end, 'opacity:0'])
+    if (end) {
+      expect(list).toContainEqual([end - AWAY, 'opacity:1;~'])
+      expect(list).toContainEqual([end, 'opacity:0'])
+    }
   }
   // under a flight it is there all at once: what covers it hides that
   const [under] = loopDrawings(['ab', 'cd', 'ef'], { intro: [], loop: [0, 1, 2] }, 100, look, { begin: 700, on: 300 })

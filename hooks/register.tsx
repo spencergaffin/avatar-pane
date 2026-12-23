@@ -6,7 +6,7 @@ import { FRAME, LETTERS, bestSvg, carryOver, flightDrawings, shiftDrawings, loop
 import type { Drawing, Placed, Play, SvgLook } from './svg'
 import { dance, storm } from './dance'
 import type { Dance } from './dance'
-import { after, anyRound, choose, flipBefore, mirror, shown, ahead, GLIDE, glided, lively } from './course'
+import { after, anyRound, choose, flipBefore, mirror, shown, ahead, GLIDE, glided, lively, FACES } from './course'
 import type { Clip, Course, Leg, Past } from './course'
 import { COMES, LONG, LONGER, murmuration, shadeOf, shift, SHIFTED } from './murmur'
 import type { End, Flight } from './murmur'
@@ -316,7 +316,7 @@ async function restOf($: EngineInterface, skin: string, mode: Mode, when: When, 
   const s = all[skin]
   if (!s) return null
   const look = lookOf(s, mode)
-  const swims = s.draw ? await courseOf($, s, mode, way ?? null, glides) : null
+  const swims = s.draw ? await courseOf($, s, mode, way ?? null, glides, from === 'done' && mode === 'idle') : null
   if (swims) return { skin, mode, ...swims, look, when, begin }
   // of a state there are several of, never the one that was last on
   const { takes = 1 } = s.modes[mode]
@@ -914,7 +914,7 @@ function filmOf($: EngineInterface, name: string, skin: Skin, mode: Mode, take =
  * What a state with a course shows (see course.ts): from a place on it on, or, if there is none to go on from, from anywhere in any of
  * its rounds. Only what is still to come of the clip is put in, with the round it ends in.
  */
-async function courseOf($: EngineInterface, skin: Skin, mode: Mode, way: { leg: Leg; from: number } | null, glides: boolean): Promise<Pick<Loop, 'film' | 'play' | 'way'> | null> {
+async function courseOf($: EngineInterface, skin: Skin, mode: Mode, way: { leg: Leg; from: number } | null, glides: boolean, back = false): Promise<Pick<Loop, 'film' | 'play' | 'way'> | null> {
   const look = skin.modes[mode]
   const { course, stream } = look
   if (!course || !stream) return null
@@ -922,7 +922,7 @@ async function courseOf($: EngineInterface, skin: Skin, mode: Mode, way: { leg: 
   const cols = skin.draw!
   let round: string[] | null
   if (!way) {
-    const k = anyRound(course, Math.random)
+    const k = anyRound(course, Math.random, back ? FACES.back : FACES.any)
     round = await file(k)
     if (!round) return null
     // it still faces the way it did when it was last seen: only a turn changes that

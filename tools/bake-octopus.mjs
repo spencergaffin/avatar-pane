@@ -15,8 +15,8 @@
  * picks what comes next, and when (see course.ts): so it is never the same twice. Swimming to the left is the same in a mirror.
  *
  * It thinks with its skin: it swims on just the same, and patterns of light run all over it (see `thoughts`).
- * While something runs it forages (FORAGES): low over the floor of the tank, each of its legs at a business of its own there, and now and
- * then it makes a quick little lunge (HUNTS are its clips).
+ * While something runs it forages (FORAGES): it sits low over the floor of the tank, one or two of its legs out to feel about there, and now and
+ * then it makes a quick little lunge and eats what it has caught (HUNTS are its clips).
  * It writes as a murmuration (see bake-flock.mjs), one of its own. When it is done it lets out a burst of ink and
  * dashes off into that, and the ink becomes a murmuration (see `leaves`).
  */
@@ -39,15 +39,30 @@ const unit = a => { const l = Math.hypot(...a) || 1; return [a[0] / l, a[1] / l,
 
 /** From one direction to another, evenly round; from one straight opposite, by way of down. */
 const swing = (a, b, w) => { if (w <= 0) return a; const c = clamp(dot(a, b), -1, 1); if (c > 0.999) return b; const q = unit(add(add(b, a, -c), [0, 1, 0], 0.3 * soft(-c, 0.6, 1))), p = unit(add(q, a, -dot(q, a))), g = Math.acos(c) * w; return a.map((x, k) => x * Math.cos(g) + p[k] * Math.sin(g)) }
+/** A direction with as much as `w` of its way to the angle `to` in the upright plane through `h` (0: out along that, a quarter turn: down, half a turn: back in). It goes round, never across: straight opposite ways it would flip over all at once. */
+const rolled = (v, h, to, w) => { const p = [-h[2], 0, h[0]], c = dot(v, p) * (1 - w), a = Math.atan2(v[1], dot(v, h)), g = mix(a < -TAU / 4 ? a + TAU : a, to, w), l = Math.sqrt(Math.max(0, 1 - c * c)); return [h[0] * Math.cos(g) * l + p[0] * c, Math.sin(g) * l, h[2] * Math.cos(g) * l + p[2] * c] }
 const bump = (x, m, w) => Math.exp(-(((x - m) / w) ** 2))
 /** From 0 to 1 between `a` and `b`, setting off and coming to rest more gently than `soft`. */
 const ease = (x, a, b) => { const t = clamp((x - a) / (b - a)); return t * t * t * (t * (6 * t - 15) + 10) }
 
 /**
- * LONG, THICK: an arm, in pixels; FAN: how far they spread to the sides; WAVE: how much they bend as they flow. BAG: which way the
+ * LONG, THICK: an arm, in pixels; WEB: how far down the arms the web between them reaches (0 to 1); FAN: how far they spread to the sides; WAVE: how much they bend as they flow. BAG: which way the
  * body hangs behind the head as it swims to the right, seen from above: to the left, and a little away from us.
  */
-const LONG = 342, THICK = 17, STEPS = 84, FAN = 0.95, WAVE = 0.8, BAG = Math.atan2(-0.38, -0.92)
+const LONG = 342, THICK = 17, STEPS = 84, WEB = 0.5, FAN = 0.95, WAVE = 0.8, BAG = Math.atan2(-0.38, -0.92)
+
+/**
+ * They weigh nothing in the water, and now and then one of them shows it: it rolls up in a wide bend toward the body, its tip first, hangs there
+ * for a while, and rolls out again, its root first. CURLS: how many do in 20 s, each once, so that about two are at it at any moment, never the same ones for long.
+ */
+const CURLS = 6
+function curling(seconds, seed) {
+  const R = rng(seed * 7 + 3), n = Math.max(1, Math.round((CURLS * seconds) / 20)), order = [1, 6, 0, 5, 2, 7], from = Math.floor(R() * 6), by = Array.from({ length: 8 }, () => [])
+  for (let k = 0; k < n; k++) by[order[(k + from) % 6]].push({ at: ((k + 0.5 * R()) * seconds) / n, own: Math.min(mix(5.4, 8, R()), seconds * 0.8), full: mix(4.6, 6, R()), high: mix(-0.1, 0.4, R()), from: mix(0.34, 0.46, R()) })
+  const w = (e, s, t) => { const x = (((t - e.at) % seconds) + seconds) % seconds; return ease(x - 0.9 * (1 - s), 0, 2.6) * (1 - ease(x + 0.9 * (1 - s), e.own - 1.7, e.own + 0.9)) }
+  /** How an arm lies at the place `s` as it does: how much of it, and at what angle there. */
+  return (i, s, t) => { for (const e of by[i]) { const much = w(e, s, t); if (much > 0) return { much, angle: mix(e.high, 0.9, soft(s, 0, e.from + 0.1)) + (e.full - 0.9) * clamp((s - e.from + 0.08) / (1.08 - e.from)) ** 1.9 } } return null }
+}
 
 /**
  * A round of swimming, `seconds` long: everything about it by the moment `t`, in seconds. x is to the right, y down, z toward us, all in
@@ -58,6 +73,7 @@ const LONG = 342, THICK = 17, STEPS = 84, FAN = 0.95, WAVE = 0.8, BAG = Math.ata
  * They stand so that seen from the front no two are in line: by turns a front and a back one, evenly from left to right.
  */
 function round({ seconds, strokes, roam, seed, path, far }) {
+  const curls = curling(seconds, seed)
   // how many times something goes round in it, which does so `n` times in a long one
   const turns = n => Math.max(1, Math.round((n * seconds) / 20))
   const R = rng(seed), shape = rng(11)
@@ -69,7 +85,7 @@ function round({ seconds, strokes, roam, seed, path, far }) {
     // how it is built is the same in every round, how it moves is not
     const [long, , room] = [shape(), shape(), shape()], [, p] = [R(), R(), R()]
     for (let n = 2 * pace[i].length + 2 * pace[(i + 3) % 8].length + pace[(i + 5) % 8].length + 1; n > 0; n--) shape()
-    return { x, at: (i % 2 ? -1 : 1) * Math.acos(x), long: 0.92 + 0.22 * long, p: p * TAU, room: 16 + 60 * room, raise: wander(...P), point: wander(...Q), curl: wander(...of(5)), roll: wander(...Q), k: [2, 2, 1, 3, 2, 2, 3, 1][(i + seed - 11) % 8], len: 0.75 + 0.45 * R(), wave: wander(...P) }
+    return { i, x, at: (i % 2 ? -1 : 1) * Math.acos(x), long: 0.92 + 0.22 * long, p: p * TAU, room: 16 + 60 * room, raise: wander(...P), point: wander(...Q), curl: wander(...of(5)), roll: wander(...Q), k: [2, 2, 1, 3, 2, 2, 3, 1][(i + seed - 11) % 8], len: 0.75 + 0.45 * R(), wave: wander(...P) }
   }).sort((a, b) => a.at - b.at)
   const stroke = u => { const p = strokes * u + 0.05 * Math.sin(TAU * u + 1); return p + 0.09 * Math.sin(TAU * p) }
   const open = u => 0.5 + 0.5 * Math.cos(TAU * stroke(u)) // how far open the arms are, 0 to 1
@@ -83,20 +99,24 @@ function round({ seconds, strokes, roam, seed, path, far }) {
     /** An arm: how long it is, how much room it leaves below it, where it is rooted, and a soft light that runs down it. */
     build: i => { const a = arms[i]; return { long: a.long, room: a.room, front: Math.sign(Math.sin(a.at)), root: [Math.cos(a.at) * 13, 0, Math.sin(a.at) * 13] } },
     glow: (i, s, t) => bump((((s * 0.8 - (strokes * t) / seconds + arms[i].p / TAU) % 1) + 1) % 1, 0.5, 0.13),
+    /** How the web between one arm and the next bellies out. */
+    fold: (i, s, t) => Math.sin(TAU * ((turns(2) * t) / seconds - s) + i * 2.1),
     /** Which way it runs at the place `s` along it (0: its root, 1: its tip), and which way its suckers face there. */
     bend(i, s, t) {
       const a = arms[i], u = t / seconds, side = Math.sign(Math.cos(a.at)) || 1, then = u - (2.4 * s) / seconds // what the root does, the tip does a moment later
       const front = Math.sin(a.at) > 0 && Math.abs(a.x) < 0.9 // those would hide the face, if they rose as high as the others
       const up = clamp((front ? 0.36 : Math.abs(a.x) < 0.5 ? 0.3 : 0.56) + (front ? 0.3 : 0.36) * a.raise(then) + 0.14 * (2 * open(then) - 1), -0.1, 1)
       // the angle it runs at: 0 is straight out, a quarter turn straight down
-      const low = mix(1.05, 1.5, soft(s, 0, 0.3)), high = mix(0.75, 0.3, soft(s, 0, 0.12)) + 1.3 * soft(s, 0.1, 0.62)
+      const low = mix(0.95, 1.32, soft(s, 0, 0.3)), high = mix(0.75, 0.3, soft(s, 0, 0.12)) + 1.3 * soft(s, 0.1, 0.62)
       const wave = (WAVE + 0.3 * WAVE * a.wave(then)) * s ** 0.7 * Math.sin(TAU * (turns(a.k) * u - a.len * s) + a.p)
       const tilt = mix(1.3, mix(low, high, up), soft(s, 0.03, 0.14)) + wave + 1.3 * a.curl(then) * s ** 3
       const f = a.at + 0.16 * a.point(then) * soft(s, 0, 0.3) + 0.12 * s * Math.sin(TAU * (turns(a.k) * u - 0.9 * s) + a.p + 2)
       const out = [Math.cos(f), 0, Math.sin(f)]
       // they fan out from left to right, so that they seldom cross, and hang down aslant, never flat
-      const x = out[0] * Math.cos(tilt) + (FAN * (a.x + 0.3 * a.point(then)) + 1.2 * stream(then)) * soft(s, 0.05, 0.6), y = Math.sin(tilt)
-      const along = unit([x, y + 0.9 * soft(0.75 - y, 0, 0.75) * soft(s, 0.2, 0.5), out[2] * Math.cos(tilt)])
+      const x = out[0] * Math.cos(tilt) + (FAN * (a.x + 0.3 * a.point(then)) + 1.2 * stream(then)) * soft(s, 0.05, 0.6) + 0.6 * (1 - Math.abs(a.x)) * s ** 0.7 * Math.sin(TAU * (turns(a.k) * u - 0.85 * a.len * s) + a.p + 1), y = Math.sin(tilt)
+      let along = unit([x, y + 0.9 * soft(0.75 - y, 0, 0.75) * soft(s, 0.2, 0.5), out[2] * Math.cos(tilt)])
+      const curl = curls(a.i, s, t)
+      if (curl) { const h = unit([0.7 * a.x + 0.6 * side, 0, 0.35 * Math.sin(a.at)]), g = curl.angle + 0.3 * wave; along = rolled(along, h, g, curl.much) }
       const inn = [-out[0] * Math.sin(tilt), Math.cos(tilt), -out[2] * Math.sin(tilt)], inward = unit(add(inn, along, -dot(inn, along))), beside = unit(cross(along, inward))
       // it rolls over, so that its suckers come round to where they can be seen
       const roll = (Math.sin(a.at) > 0 ? side * 1.5 : side * 0.35) * soft(s, 0.04, 0.3) + 0.7 * s * a.roll(then)
@@ -119,73 +139,67 @@ function front(S) { return { ...S, bag: t => -TAU / 4 + 0.2 * Math.sin((TAU * t)
 const SHORT_SWIM = round({ seconds: 6, strokes: 1, roam: 0.3, seed: 11, path: u => [44 + 0.3 * waves([1, 66, 0], [2, 10, 1])(u), 0.3 * waves([2, 14, 0.6])(u)], far: u => 1 + 0.3 * waves([1, 0.1, TAU / 4], [2, 0.09, TAU / 4])(u) })
 
 /**
- * How it forages, while something runs: low over the floor of the tank, its legs arched up and out and down to that, and each of them
- * goes about its own business there. Each has a list of its own of what it does, one thing after another, each for as long as it takes:
- * JOBS. Which way it runs is told by three angles, near its root, in its middle and at its end (0: straight out, a quarter turn: straight down, more: back under it).
+ * How it forages, while something runs: it sits low over the floor of the tank and hardly stirs, its legs at rest about it, some of them rolled up. One of
+ * them, or two, are out: each goes off on its own to do one of ERRANDS, takes its time over it, rolls up round what it has found, and
+ * comes back to rest. Which way a leg runs is told by three angles, near its root, in its middle and at its end (0: straight out, a quarter turn: straight down, more: back under it).
  */
-const JOBS = {
-  reach: { lies: [0.12, 0.62, 0.8], out: 1.16, lasts: [2.6, 4.6] }, // stretches far out along the floor, and draws a little back
-  tap: { lies: [-0.12, 0.85, 1.45], out: 0.98, lasts: [2.4, 4.2] }, // stands high, and its end taps at one spot
-  sweep: { lies: [0.05, 0.75, 1.05], out: 1, lasts: [3, 5] }, // feels to and fro over the floor
-  curl: { lies: [-0.02, 1.05, 2.45], out: 0.86, lasts: [2.8, 4.2] }, // has found something: rolls up round it, and brings that in under itself
-  lift: { lies: [-0.3, 0.3, 0.75], out: 1.05, lasts: [2, 3.2] }, // comes up off the floor and hangs there, on its way to somewhere else
+const ERRANDS = {
+  reach: { lies: [0.24, 0.42, 0.7], out: 1.5 }, // stretches far out along the floor
+  feel: { lies: [0.2, 0.6, 0.95], out: 1.35 }, // goes slowly to and fro over it
+  look: { lies: [-0.65, 0.2, 0.95], out: 1.35 }, // rises off it, and hangs in the water ahead
+  probe: { lies: [-0.5, 0.65, 1.45], out: 1.4 }, // stands high, its end feeling about at one spot
 }
+/** One sets out every so many seconds, and how long it is out, from and to: so there are nearly always one or two, never more than three. */
+const EVERY = 4, OUT = [5.6, 7.4]
 function foraging({ seconds, seed, path, far }) {
-  const R = rng(seed), S = round({ seconds, strokes: Math.round(seconds / 5), roam: 0.6, seed, path: u => path(u), far }), names = Object.keys(JOBS)
-  const arms = Array.from({ length: 8 }, (_, i) => {
-    const list = []; let t = 0
-    while (t < seconds - 1.5) { const last = list[list.length - 1]?.job, some = names.filter(n => n !== last && !(n === list[0]?.job && t > seconds - 5)), job = some[Math.floor(R() * some.length)], [a, b] = JOBS[job].lasts, own = mix(a, b, R()); list.push({ job, at: t, own, beat: 0.62 + 0.42 * R(), big: 0.8 + 0.4 * R(), way: R() < 0.5 ? -1 : 1 }); t += own }
-    for (const e of list) { e.at *= seconds / t; e.own *= seconds / t } // so that they fill the round
-    const off = R() * seconds; for (const e of list) e.at += off
-    return { list, long: S.build(i).long, z: Math.sin(Math.atan2(S.build(i).root[2], S.build(i).root[0])), x: Math.cos(Math.atan2(S.build(i).root[2], S.build(i).root[0])), high: 0.24 * (R() - 0.5), turn: 0.24 * (R() - 0.5), p: R() * TAU, k: Math.max(2, Math.round((seconds / 20) * (2 + 2 * R()))) }
-  })
-  /** What an arm does at a place along it: every job with how much it is at it. A job begins at the root, and the end follows. */
-  const does = (a, s, t) => a.list.map(e => { const x = ((((t - 0.55 * s - e.at) % seconds) + seconds + 1) % seconds) - 1; return { ...e, x, w: ease(x, -0.75, 0.75) * (1 - ease(x, e.own - 0.75, e.own + 0.75)) } }).filter(e => e.w > 0)
-  const floor = u => path(u)[1]
+  const R = rng(seed), S = round({ seconds, strokes: Math.max(1, Math.round(seconds / 7)), roam: 0.35, seed, path, far }), names = Object.keys(ERRANDS), n = Math.max(1, Math.round(seconds / EVERY))
+  const legs = Array.from({ length: 8 }, (_, i) => { const { long, root } = S.build(i); return { long, x: root[0] / 13, z: root[2] / 13, high: 0.3 * (R() - 0.5), turn: 0.24 * (R() - 0.5), p: R() * TAU, tuck: R() * TAU, full: mix(3.6, 5, R()), errand: null } })
+  // the ones to the sides go, as they can be seen; by turns one on the left and one on the right, each once in a round
+  const sides = [-1, 1].map(m => legs.filter(a => a.x * m > 0.3).sort((a, b) => ((a.p * 7) % 1) - ((b.p * 7) % 1))), first = Math.floor(R() * 4)
+  for (let k = 0; k < Math.min(n, 6); k++) { const leg = sides[(k + seed) % 2][Math.floor(k / 2) % 3]; if (leg && !leg.errand) leg.errand = { does: names[(k + first) % 4], at: ((k + 0.4 * R()) * seconds) / n, own: Math.min(mix(...OUT, R()), seconds * 0.8), beat: 0.24 + 0.12 * R(), way: R() < 0.5 ? -1 : 1, big: 0.8 + 0.4 * R() } }
+  /** How much a leg is out on its errand, and how much it has rolled up at the end of that, at a place along it: it sets out root first. */
+  const away = (e, s, t) => { const x = (((t - e.at) % seconds) + seconds) % seconds, y = x - 0.9 * s; return { x, out: ease(y, 0, 1.9) * (1 - ease(y, e.own - 1.6, e.own + 0.6)), back: ease(x + 0.5 * s, e.own - 2.6, e.own - 0.7) } }
+  const hook = (s, full, high) => mix(high, 0.95, soft(s, 0, 0.46)) + (full - 0.95) * clamp((s - 0.32) / 0.7) ** 1.8
   return {
-    ...S, drag: 0.55, jobs: arms, does, nod: t => 0.8 * S.nod(t) - 0.62, // it sits up over them, its body behind
-    place: t => { const u = t / seconds, [x] = path(u); return [x, floor(u) + 4 * Math.sin((TAU * Math.round(seconds / 5) * t) / seconds), 0] },
+    ...S, drag: 0.6, legs, nod: t => 0.6 * S.nod(t) - 0.55, // it sits up over them, its body behind
+    place: t => { const u = t / seconds, [x, y] = path(u); return [x, y + 3.5 * Math.sin((TAU * Math.max(1, Math.round(seconds / 7)) * t) / seconds), 0] },
     build: i => { const b = S.build(i); return { ...b, room: 14 + 0.5 * b.room } },
-    // each thinks for itself, and that shows: what its end feels runs up it as a light, at its own beat; one that has found something is all lit
-    glow: (i, s, t) => does(arms[i], s, t).reduce((n, e) => n + e.w * (e.job === 'curl' ? 0.55 + 0.75 * soft(s, 0.2, 0.7) : e.job === 'lift' ? 0.1 : 1.35 * bump(((((s * 0.75 + e.beat * 0.6 * e.x + arms[i].p) % 1) + 1) % 1), 0.5, 0.15)), 0) - 0.3,
+    // each thinks for itself, and that shows: what the end of one that is out feels runs up it as a light, and once it has found something it is all lit
+    glow(i, s, t) { const e = legs[i].errand; if (!e) return -0.2; const { x, out, back } = away(e, s, t); return -0.2 + out * mix(1.3 * bump((((s * 0.7 + 0.42 * x) % 1) + 1) % 1, 0.5, 0.16), 0.8 * soft(s, 0.1, 0.6), back) },
     bend(i, s, t) {
-      const a = arms[i], now = does(a, s, t), all = now.reduce((n, e) => n + e.w, 0) || 1, lies = [0, 0, 0]
-      let out = 0, aside = 0, tip = 0
-      for (const e of now) {
-        const { lies: l, out: o } = JOBS[e.job], w = e.w / all; l.forEach((x, k) => (lies[k] += w * x)); out += w * o
-        const beat = TAU * e.beat * (e.x - 0.5 * s)
-        if (e.job === 'tap') tip -= w * e.big * 0.62 * (0.5 + 0.5 * Math.sin(beat * 1.15)) ** 2 * soft(s, 0.35, 0.8)
-        if (e.job === 'sweep') aside += w * e.big * 0.75 * e.way * Math.sin(beat * 0.62) * soft(s, 0.1, 0.8)
-        if (e.job === 'reach') lies[1] -= w * 0.16 * e.big * Math.sin(beat * 0.5), (tip += w * 0.22 * Math.sin(beat * 0.9) * s)
-        if (e.job === 'lift') aside += w * e.big * 0.4 * e.way * ease(e.x, 0.4, e.own) * soft(s, 0, 0.6)
+      const a = legs[i], e = a.errand, slow = TAU * (t / seconds), three = (l, s) => mix(mix(l[0], l[1], soft(s, 0.04, 0.42)), l[2], soft(s, 0.4, 0.95)), near = soft(a.z, 0.2, 0.7)
+      // at rest it lies loosely, or is rolled up, and goes from the one to the other in its own time
+      const tuck = soft(0.5 + 0.5 * Math.sin(slow + a.tuck - 0.8 * s), 0.2, 0.75), sway = Math.sin(slow * 2 - 3.4 * s + a.p)
+      let tilt = mix(three([0.5 + a.high, 1.12, 1.36], s), hook(s, a.full, 0.2 + a.high), tuck) + 0.13 * s * sway, out = 1, aside = 0.12 * s * Math.sin(slow * 2 - 3 * s + 2 * a.p)
+      if (e) {
+        const { x, out: gone, back } = away(e, s, t), { lies, out: far } = ERRANDS[e.does], beat = Math.sin(TAU * (e.beat * x - 0.4 * s)) * e.big, there = three(lies, s) + (e.does === 'probe' ? 0.34 : 0.16) * beat * soft(s, 0.3, 0.9)
+        tilt = mix(tilt, mix(there, hook(s, 5, 0.1), back), gone); out = mix(out, far, gone); aside += gone * (1 - back) * (e.does === 'feel' ? 0.5 : 0.16) * e.way * beat * soft(s, 0.1, 0.8)
       }
-      // (those in front of its face stay lower at their roots)
-      const near = soft(a.z, 0.2, 0.7), wave = 0.2 * s ** 0.8 * Math.sin(TAU * ((a.k * t) / seconds - 0.8 * s) + a.p)
-      const tilt = mix(mix(lies[0] + a.high + 0.75 * near, lies[1], soft(s, 0.04, 0.42)), lies[2], soft(s, 0.4, 0.95)) + tip + wave
+      tilt += 0.7 * near * (1 - soft(s, 0.04, 0.42)) // (those in front of its face stay lower at their roots)
       // out from the middle, each on its own way, so that they seldom cross
-      const h = unit([1.25 * a.x * out + a.turn + aside * 0.7, 0, 0.75 * a.z + 0.25 * aside * a.x]), along = unit([h[0] * Math.cos(tilt), Math.sin(tilt), h[2] * Math.cos(tilt)])
+      const h = unit([1.25 * a.x * out + a.turn + aside * 0.7, 0, 0.7 * a.z + 0.25 * aside * a.x]), along = unit([h[0] * Math.cos(tilt), Math.sin(tilt), h[2] * Math.cos(tilt)])
       const inn = [-h[0] * Math.sin(tilt), Math.cos(tilt), -h[2] * Math.sin(tilt)], inward = unit(add(inn, along, -dot(inn, along))), beside = unit(cross(along, inward)), roll = (a.z > 0 ? 1.2 : 0.35) * (Math.sign(a.x) || 1) * soft(s, 0.04, 0.3)
-      return { along, under: add(inward.map(x => x * Math.cos(roll)), beside, Math.sin(roll)) }
+      return { along, h, tilt, under: add(inward.map(x => x * Math.cos(roll)), beside, Math.sin(roll)) }
     },
   }
 }
 /** Creeping along the floor: it stays for a while, and then goes on to another spot. stops: when it sets out, and where to. */
-const creep = (list, y) => u => { const n = list.length; let x = list[n - 1][1]; list.forEach(([at, to], k) => { const from = list[(k + n - 1) % n][1], w = ease(((u - at + 1) % 1), 0, 0.16); if ((u - at + 1) % 1 < ((list[(k + 1) % n][0] - at + 1) % 1 || 1)) x = mix(from, to, w) }); return [x, y(u)] }
+const creep = (list, y) => u => { const n = list.length; let x = list[n - 1][1]; list.forEach(([at, to], k) => { const from = list[(k + n - 1) % n][1], w = ease(((u - at + 1) % 1), 0, 0.26); if ((u - at + 1) % 1 < ((list[(k + 1) % n][0] - at + 1) % 1 || 1)) x = mix(from, to, w) }); return [x, y(u)] }
 const FORAGES = [
-  { seconds: 20, seed: 13, path: creep([[0.1, 52], [0.55, -6]], u => -4 + waves([1, 7, 1], [2, 5, 0])(u)), far: u => 1.03 + waves([1, 0.05, 2], [2, 0.03, 0])(u) },
-  { seconds: 20, seed: 38, path: creep([[0.25, -14], [0.5, 34], [0.85, 12]], u => -2 + waves([1, 8, 3], [3, 4, 0])(u)), far: u => 1.06 + waves([1, 0.04, 0.5], [2, 0.03, 2])(u) },
-  { seconds: 20, seed: 57, path: creep([[0.05, 8], [0.6, 58]], u => -6 + waves([1, 6, 5], [2, 6, 1])(u)), far: u => 1.0 + waves([1, 0.05, 4], [3, 0.02, 1])(u) },
+  { seconds: 20, seed: 13, path: creep([[0.1, 34], [0.6, 18]], u => -4 + waves([1, 4, 1])(u)), far: u => 1.04 + waves([1, 0.025, 2])(u) },
+  { seconds: 20, seed: 38, path: creep([[0.3, 6], [0.8, 20]], u => -2 + waves([1, 4, 3])(u)), far: u => 1.06 + waves([1, 0.025, 0.5])(u) },
+  { seconds: 20, seed: 57, path: creep([[0.05, 26], [0.55, 44]], u => -6 + waves([1, 4, 5])(u)), far: u => 1.02 + waves([1, 0.03, 4])(u) },
 ].map(foraging)
-const SHORT_FORAGE = foraging({ seconds: 6, seed: 13, path: u => [20 + 14 * Math.sin(TAU * u), -4], far: () => 1 })
+const SHORT_FORAGE = foraging({ seconds: 6, seed: 13, path: u => [22 + 6 * Math.sin(TAU * u), -4], far: () => 1 })
 
 // ---- what can be done with a round: each gives something that is told by the moment as a round is ----
 
 /** The same, `by` seconds further on. */
-const later = (S, by) => ({ ...S, ...Object.fromEntries(['bag', 'dim', 'place', 'near', 'open', 'yaw', 'pitch', 'nod', 'lean', 'broad', 'sun'].map(k => [k, t => S[k](t + by)])), glow: (i, s, t) => S.glow(i, s, t + by), bend: (i, s, t) => S.bend(i, s, t + by), ...(S.light ? { light: (t, ...at) => S.light(t + by, ...at) } : {}), ...(S.seen ? { seen: (t, ...at) => S.seen(t + by, ...at) } : {}) })
+const later = (S, by) => ({ ...S, ...Object.fromEntries(['bag', 'dim', 'place', 'near', 'open', 'yaw', 'pitch', 'nod', 'lean', 'broad', 'sun'].map(k => [k, t => S[k](t + by)])), glow: (i, s, t) => S.glow(i, s, t + by), fold: (i, s, t) => S.fold(i, s, t + by), bend: (i, s, t) => S.bend(i, s, t + by), ...(S.holds ? { holds: t => S.holds(t + by) } : {}), ...(S.light ? { light: (t, ...at) => S.light(t + by, ...at) } : {}), ...(S.seen ? { seen: (t, ...at) => S.seen(t + by, ...at) } : {}) })
 /** The same in a mirror. The arms are counted round it from the one that is nearest to where it was, on the side to which it turns. */
 const MIRROR = (() => { const at = SWIMS[0].build, a = Array.from({ length: 8 }, (_, i) => { const [x, , z] = at(i).root; return { i, a: Math.atan2(z, -x) } }).sort((p, q) => p.a - q.a); return Array.from({ length: 8 }, (_, i) => a[(i + 1) % 8].i) })()
 const flip = ([x, y, z]) => [-x, y, z] // (the web between the arms has its light from one place round them, 1, whichever way it faces)
-const mirrored = S => ({ ...S, sun: t => -S.sun(t), place: t => flip(S.place(t)), yaw: t => -S.yaw(t), lean: t => -S.lean(t), bag: t => -Math.PI - S.bag(t), build: i => { const b = S.build(MIRROR[i]); return { ...b, root: flip(b.root) } }, glow: (i, s, t) => S.glow(MIRROR[i], s, t), bend: (i, s, t) => { const b = S.bend(MIRROR[i], s, t); return { along: flip(b.along), under: flip(b.under) } }, ...(S.light ? { light: (t, i, q, a) => S.light(t, i < 0 ? i : MIRROR[i], q, a === 1 ? 1 : (TAU - a) % TAU) } : {}) })
+const mirrored = S => ({ ...S, sun: t => -S.sun(t), place: t => flip(S.place(t)), yaw: t => -S.yaw(t), lean: t => -S.lean(t), bag: t => -Math.PI - S.bag(t), build: i => { const b = S.build(MIRROR[i]); return { ...b, root: flip(b.root) } }, glow: (i, s, t) => S.glow(MIRROR[i], s, t), fold: (i, s, t) => S.fold(MIRROR[(i + 1) % 8], s, t), bend: (i, s, t) => { const b = S.bend(MIRROR[i], s, t); return { along: flip(b.along), under: flip(b.under) } }, ...(S.light ? { light: (t, i, q, a) => S.light(t, i < 0 ? i : MIRROR[i], q, a === 1 ? 1 : (TAU - a) % TAU) } : {}) })
 /** Going over from one to another between the moments `from` and `to`: the body first, the arms' tips last, each arm in its own time. */
 const LAG = 1.1
 function between(A, B, from, to) {
@@ -194,10 +208,10 @@ function between(A, B, from, to) {
   return {
     seconds: A.seconds, drag: A.drag, place: t => both(A.place(t), B.place(t), e(t)), ...Object.fromEntries(['bag', 'dim', 'near', 'open', 'yaw', 'pitch', 'nod', 'lean', 'broad', 'sun'].map(k => [k, one(k)])),
     build: (i, t) => { const a = A.build(i, t), b = B.build(i, t), w = e(t); return { long: mix(a.long, b.long, w), room: mix(a.room, b.room, w), front: mix(a.front, b.front, w), root: both(a.root, b.root, w) } },
-    glow: (i, s, t) => mix(A.glow(i, s, t), B.glow(i, s, t), e(t)),
+    glow: (i, s, t) => mix(A.glow(i, s, t), B.glow(i, s, t), e(t)), fold: (i, s, t) => mix(A.fold(i, s, t), B.fold(i, s, t), e(t)),
     bend(i, s, t) {
       const w = e(t, own(i) + LAG * s); if (w <= 0) return A.bend(i, s, t); if (w >= 1) return B.bend(i, s, t)
-      const a = A.bend(i, s, t), b = B.bend(i, s, t), along = unit(both(a.along, b.along, w)), under = both(a.under, b.under, w)
+      const a = A.bend(i, s, t), b = B.bend(i, s, t), along = swing(a.along, b.along, w), under = both(a.under, b.under, w)
       return { along, under: unit(add(under, along, -dot(under, along))) }
     },
     ...(A.light ? { light: (t, i, q, a) => mix(A.light(t, i, q, a), B.light(t, i, q, a), e(t, i < 0 ? 0 : own(i) + LAG * q)) } : {}),
@@ -267,22 +281,30 @@ function working(S, at, kind) {
 }
 
 /**
- * A quick little lunge as it forages, from the moment `at` on: it draws back, darts a short way ahead, the legs in front thrown out over what it
- * has seen and those behind pushing off, closes them over that, and is back at its search. LUNGE: in seconds, all of it.
+ * A quick little lunge as it forages, from the moment `at` on, and then it eats: it draws back, darts a short way ahead, the legs in front thrown out over
+ * what it has seen and those behind pushing off. Those in front close over that, bring it in under the head, where its mouth is, and stuff it in, by
+ * turns, a few times (`holds`: what it has caught, a bright bit at the end of one, less with every push); then they let go, and it is back at its search. LUNGE: in seconds, all of it.
  */
-const LUNGE = 6.8
+const LUNGE = 11.6
 function lunging(S, at) {
-  const own = i => (i * 0.618) % 1, x = t => -12 * ease(t, 0, 0.9) * (1 - ease(t, 0.8, 1.45)) + 50 * ease(t, 0.8, 1.5) * (1 - ease(t, 1.9, LUNGE - 2)), y = t => -9 * ease(t, 0, 0.9) * (1 - ease(t, 0.85, 1.4)) + 13 * ease(t, 0.85, 1.5) * (1 - ease(t, 2.1, LUNGE - 2))
+  const own = i => (i * 0.618) % 1, x = t => -12 * ease(t, 0, 0.9) * (1 - ease(t, 0.8, 1.45)) + 46 * ease(t, 0.8, 1.55) * (1 - ease(t, 3, LUNGE - 2.2)), y = t => -9 * ease(t, 0, 0.9) * (1 - ease(t, 0.85, 1.4)) + 11 * ease(t, 0.85, 1.55) * (1 - ease(t, 2.6, 5))
+  const eats = t => ease(t, 3.8, 4.6) * (1 - ease(t, 7, 8)), chews = t => eats(t) * Math.sin(TAU * 0.85 * (t - 3.8)) // the head goes down to meet it
+  const hand = Array.from({ length: 8 }, (_, i) => i).filter(i => S.build(i, at).root[2] > 0).sort((a, b) => S.build(b, at).root[0] - S.build(a, at).root[0])[0]
   return {
-    ...S, place: t => { const [a, b, z] = S.place(t); return [a + x(t - at), b + y(t - at), z] }, lean: t => S.lean(t) + 0.2 * ease(t - at, 0.75, 1.25) * (1 - ease(t - at, 1.4, 3)) - 0.06 * bump(t - at, 0.7, 0.3), nod: t => S.nod(t) + 0.16 * bump(t - at, 1.5, 0.5),
-    glow: (i, s, t) => S.glow(i, s, t) + 0.8 * bump(t - at - 0.5 * s, 1.5, 0.5),
+    ...S, holds: t => ({ arm: hand, big: 14 * ease(t - at, 1.2, 1.9) * (1 - 0.3 * ease(t - at, 4.2, 4.8) - 0.3 * ease(t - at, 5.3, 5.9) - 0.4 * ease(t - at, 6.3, 7)) }), place: t => { const [a, b, z] = S.place(t); return [a + x(t - at), b + y(t - at) + 3 * eats(t - at) + 1.8 * chews(t - at), z] }, lean: t => S.lean(t) + 0.2 * ease(t - at, 0.75, 1.25) * (1 - ease(t - at, 1.4, 3)) - 0.06 * bump(t - at, 0.7, 0.3), nod: t => S.nod(t) + 0.16 * bump(t - at, 1.5, 0.5) + 0.1 * eats(t - at) + 0.05 * chews(t - at),
+    // what it has caught is felt all the way up, and then goes up into the head with every push
+    glow: (i, s, t) => S.glow(i, s, t) + 0.8 * bump(t - at - 0.5 * s, 1.5, 0.5) + 0.7 * soft(S.build(i, t).root[0] / 13, 0.45, 0.65) * eats(t - at) * (0.6 + 0.4 * Math.sin(TAU * (0.85 * (t - at) - 0.7 * s))),
     bend(i, s, t) {
-      const b = S.bend(i, s, t), root = S.build(i, t).root, X = root[0] / 13, Z = root[2] / 13, T = t - at - 0.14 * own(i), ahead = soft(X, 0, 0.5), behind = soft(-X, 0.1, 0.6) // (those in the middle go on with what they are at)
-      const thrown = ease(T - 0.2 * s, 0.6, 1.4) * (1 - ease(T - 0.4 * s, 2.5, 4.6)) * ahead, shut = ease(T - 0.35 * s, 1.35, 2.3) * (1 - ease(T - 0.5 * s, 2.7, 4.9)) * ahead, push = 0.65 * ease(T - 0.2 * s, 0.75, 1.35) * (1 - ease(T - 0.4 * s, 1.5, 3.6)) * behind
-      if (thrown + shut + push <= 0) return b
-      const a = mix(0.35 + 0.35 * own(i + 2), 0.75, s), over = mix(0.3 + 0.3 * own(i + 2), 2.2, soft(s, 0.12, 0.95)), side = 0.5 * Z
-      const v = swing(swing(swing(b.along, unit([-0.8, 0.62 + 0.3 * own(i), side]), push), unit([Math.cos(a), Math.sin(a), side]), thrown), unit([Math.cos(over), Math.sin(over), side]), shut)
-      const along = unit(v); return { along, under: unit(add(b.under, along, -dot(b.under, along))) }
+      const b = S.bend(i, s, t), root = S.build(i, t).root, X = root[0] / 13, Z = root[2] / 13, T = t - at - 0.14 * own(i), ahead = soft(X, 0.45, 0.65), behind = soft(-X, 0.1, 0.6) // (those in the middle go on with what they are at)
+      const has = ease(T - 0.2 * s, 0.6, 1.4) * (1 - ease(T - 0.7 * (1 - s), 7.4, 10)) * ahead, push = 0.65 * ease(T - 0.2 * s, 0.75, 1.35) * (1 - ease(T - 0.4 * s, 1.5, 3.6)) * behind
+      if (has + push <= 0) return b
+      const lies = (h, g) => { const along = unit([h[0] * Math.cos(g), Math.sin(g), h[2] * Math.cos(g)]); return { along, under: unit(add(b.under, along, -dot(b.under, along))) } }
+      if (has <= 0) return lies(b.h, mix(b.tilt, 0.55 + 0.3 * own(i), push))
+      // thrown out; closed over it; rolled in, so that its end comes to the mouth; and that pushes, one leg after another; and loose again
+      const thrown = mix(0.35 + 0.35 * own(i + 2), 0.75, s), shut = mix(0.3 + 0.3 * own(i + 2), 2.4, soft(s, 0.12, 0.95)), stuffs = eats(T) * Math.sin(TAU * (0.85 * T + (i % 2 ? 0.5 : 0)))
+      const fed = (Z > 0 ? 0.3 : -0.25) + (5.2 + 0.6 * stuffs) * soft(s, -0.12, 1.1), loose = mix(0.4, 1.5, soft(s, 0, 0.8))
+      const g = mix(mix(mix(thrown, shut, ease(T - 0.35 * s, 1.35, 2.3)), fed, ease(T - 0.35 * (1 - s), 2.3, 4)), loose, ease(T - 0.7 * (1 - s), 6.6, 8.8)), h = [1, 0, 0.55 * Z]
+      return lies(unit(b.h.map((x, k) => mix(x, h[k], has))), mix(b.tilt, g, has))
     },
   }
 }
@@ -416,6 +438,8 @@ export function draw(S, t, w, h, look) {
       }
     })
   })
+  const held = S.holds?.(t)
+  if (held?.big > 1) { who = held.arm + 1; const q = arms[held.arm][Math.round(0.94 * STEPS)]; bead(add(q.p, [0, 0, 1], 60), held.big, 1.5) }
   function bead(p, r, tone) {
     const [x, y, z] = see(p), rx = r * sx * size, ry = r * sy * size
     for (let Y = Math.max(0, Math.floor(y - ry)); Y <= Math.min(h - 1, y + ry); Y++) for (let X = Math.max(0, Math.floor(x - rx)); X <= Math.min(w - 1, x + rx); X++) {
@@ -429,13 +453,13 @@ export function draw(S, t, w, h, look) {
   arms.forEach((A, i) => {
     const B = arms[(i + 1) % 8], P = []
     for (let r = 0; r <= m; r++) P.push(Array.from({ length: n + 1 }, (_, c) => {
-      const v = c / n, sag = 4 * v * (1 - v), s = (r / m) * 0.4 * (1 - 0.4 * sag), f = s * STEPS, k = Math.floor(f), g = f - k, at = Q => Q[k].p.map((x, e) => mix(x, Q[k + 1].p[e], g)), a = at(A), b = at(B)
-      const p = a.map((x, e) => mix(x, b[e], v)), belly = 1 + 0.13 * sag * soft(s, 0, 0.25) * (0.4 + 0.6 * Math.sin(TAU * (t / 10 - s) + i * 2.1))
+      const v = c / n, sag = 4 * v * (1 - v), s = (r / m) * WEB * (1 - 0.4 * sag), f = s * STEPS, k = Math.floor(f), g = f - k, at = Q => Q[k].p.map((x, e) => mix(x, Q[k + 1].p[e], g)), a = at(A), b = at(B)
+      const p = a.map((x, e) => mix(x, b[e], v)), belly = 1 + 0.13 * sag * soft(s, 0, 0.25) * (0.4 + 0.6 * S.fold(i, s, t))
       return { p: [p[0] * belly, p[1] - 5 * sag * s, p[2] * belly], s: r / m, v }
     }))
     const g = P.map((row, r) => row.map((q, c) => { const d = (a, b) => add(P[a[0]][a[1]].p, P[b[0]][b[1]].p, -1), t = d([Math.min(m, r + 1), c], [Math.max(0, r - 1), c]), x = d([r, Math.min(n, c + 1)], [r, Math.max(0, c - 1)]); let N = turn(unit(cross(t, x))); if (N[2] < 0) N = N.map(e => -e); return { v: see(q.p), n: N, a: q.s, b: q.v } }))
     // thin skin: light comes through it, and folds run down it
-    sheet(g, (N, s, v) => seen(v < 0.5 ? i : (i + 1) % 8, s * 0.4, 1) * ((0.12 + 0.3 * Math.abs(dot(N, L)) ** 1.2) * look.web * (1 + 0.3 * Math.sin(v * TAU * 2.5 + 5 * s)) * (1 - 0.25 * s) + 0.35 * soft(s, 0.88, 1) * look.web) * (S.light ? 0.15 + 1.25 * S.light(t, v < 0.5 ? i : (i + 1) % 8, s * 0.4, 1) : 1), false)
+    sheet(g, (N, s, v) => seen(v < 0.5 ? i : (i + 1) % 8, s * WEB, 1) * ((0.12 + 0.3 * Math.abs(dot(N, L)) ** 1.2) * look.web * (1 + 0.3 * Math.sin(v * TAU * 2.5 + 5 * s)) * (1 - 0.25 * s) + 0.35 * soft(s, 0.88, 1) * look.web) * (S.light ? 0.15 + 1.25 * S.light(t, v < 0.5 ? i : (i + 1) % 8, s * WEB, 1) : 1), false)
   })
   // the head: rings round a line that goes up from between the arms to the eyes, and from there bends over backward: the
   // body hangs behind the head like a bag. It squeezes as the arms close.
@@ -502,38 +526,42 @@ export const octopus = (S, t, cols = COLS, rows = ROWS, look = LOOK) => text(sha
 export const LOOK = { size: 0.86, back: 1.95, head: 190, eyes: [rad(81), rad(-81)], knob: { at: 0.38, wide: 11, high: 14.5 }, web: 0.8, gain: 3.4 }
 
 /**
- * How it is done: something has startled it. It lets out a burst of ink and is off behind that, in one long dash into the distance, body
- * first, its arms streaming after it, and the cloud closes over it. The cloud billows, and is drawn out into a murmuration, which goes
+ * How it is done: something has startled it. It lets out a burst of ink and is off behind that into the distance, body first, as an octopus
+ * does it: its arms open, close and drive it on, trail after it as it glides, open once more, and with a second stroke it is gone into the cloud, which
+ * closes over it. The cloud billows, and is drawn out into a murmuration, which goes
  * round for as long as it is wanted. In seconds: LEAVES, from the first of it until there is only the flock; FLOCK, once round.
  */
-const LEAVES = 6.6, FLOCK = { seconds: 12, seed: 63, pace: 1, open: 1.1, size: 1.16, birds: 4200 }
-/** The dash, plainly seen, from the lower right to the upper left: when it sets off and when it is at full speed; how fast that is (as how much smaller it gets in a second); how much sooner it gets across than it gets small; where it goes to, far off, from the middle; and from when until when it fades into the ink. */
-const DASH = { from: 0.3, to: 1.15, speed: 0.72, travels: 1.9, goes: [-150, -150], fades: [1.75, 2.5] }
+const LEAVES = 7.8, FLOCK = { seconds: 12, seed: 63, pace: 1, open: 1.1, size: 1.16, birds: 4200 }
+/** The way out, plainly seen, from the lower right to the upper left. strokes: when each is at its strongest, how long that lasts, and how fast it makes it (as how much smaller it gets in a second); glides: how fast it still is in between; travels: how much sooner it gets across than it gets small; goes: where to, far off, from the middle; fades: from when until when it fades into the ink. */
+const DASH = { strokes: [[1.25, 0.4, 0.4], [2.85, 0.38, 0.9]], glides: 0.12, travels: 1.75, goes: [-165, -150], fades: [3, 3.7] }
+/** How wide its arms are open as it does, from moment to moment: they gather, close, trail, open again, and close. */
+const PUMPS = [[0, 0.42], [0.6, 0.62], [1.65, 0.1], [1.75, 0.1], [2.45, 0.55], [3.2, 0.07]]
 function swimsOff(S) {
   const AXIS = unit([0.72, 0.66, 0.3]) // which way its arms trail
-  // how far it has gone at every moment: it gathers speed without a jolt, and never lets up
-  const table = [0]; for (let i = 1; i <= 1200; i++) table.push(table[i - 1] + (DASH.speed * ease((i - 0.5) / 100, DASH.from, DASH.to)) / 100)
+  // how far it has gone at every moment: it gathers speed without a jolt, and never quite stops
+  const speed = t => DASH.glides * ease(t, 0.3, 1.2) + DASH.strokes.reduce((n, [at, long, fast]) => n + fast * bump(t, at, long) * ease(t, 0.1, 0.9), 0) + 0.5 * ease(t, 2.8, 3.4)
+  const table = [0]; for (let i = 1; i <= 1200; i++) table.push(table[i - 1] + speed((i - 0.5) / 100) / 100)
   const gone = t => { const x = clamp(t * 100, 0, 1199), i = Math.floor(x); return mix(table[i], table[i + 1], x - i) }, size = t => Math.exp(-gone(t))
-  const wide = t => mix(mix(0.42, 0.5, ease(t, 0, 0.6)), 0.1, ease(t, 0.35, 1.45))
+  const wide = t => { let k = 0; while (k + 2 < PUMPS.length && t > PUMPS[k + 1][0]) k++; return mix(PUMPS[k][1], PUMPS[k + 1][1], soft(t, PUMPS[k][0], PUMPS[k + 1][0])) }
   const turned = v => { const c = cross([0, 1, 0], AXIS), k = AXIS[1]; return add(add(v.map(x => x * k), cross(c, v)), c, dot(c, v) / (1 + k)) } // from round the upright to round AXIS
-  const w = t => ease(t, 0, 1.3)
+  const w = t => ease(t, 0, 1.5)
   return {
     ...S, drag: 0.2, near: t => S.near(t) * size(t), dim: t => 1 - soft(t, ...DASH.fades),
     place: t => { const [x, y] = S.place(Math.min(t, 1) + 0.4 * Math.max(0, t - 1)), k = size(t) ** DASH.travels, [X, Y] = DASH.goes; return [X + (x - X) * k, Y + (y - Y) * k, 0] },
     lean: t => mix(S.lean(t), -0.24, w(t)), neck: t => 0.47 * w(t), nod: t => mix(S.nod(t), -0.9, w(t)), yaw: t => mix(S.yaw(t), 0.05, w(t)), open: t => mix(S.open(t), clamp(wide(t)), w(t)),
     bend(i, s, t) {
-      const b = S.bend(i, s, t), e = ease(t - 0.4 * s - 0.12 * ((i * 0.618) % 1), 0, 1.25); if (e <= 0) return b
+      const b = S.bend(i, s, t), e = ease(t - 0.4 * s - 0.12 * ((i * 0.618) % 1), 0, 1.5); if (e <= 0) return b
       const at = Math.atan2(S.build(i, t).root[2], S.build(i, t).root[0]), out = turned([Math.cos(at), 0, Math.sin(at)])
       const over = 1 - 1.15 * Math.max(0, -out[1]) // (the uppermost open less: none is to lie flat, which in characters is a straight line)
-      const g = wide(t - 0.3 * s) * mix(0.75, 1.1, soft(s, 0, 0.35)) * over + 0.12 * s * Math.sin(TAU * (0.9 * t - 0.8 * s) + 2.1 * i), beside = cross(AXIS, out), r = 0.13 * s * Math.sin(TAU * (0.7 * t - 0.7 * s) + 1.3 * i)
+      const g = wide(t - 0.38 * s) * mix(0.75, 1.1, soft(s, 0, 0.35)) * over + 0.12 * s * Math.sin(TAU * (0.9 * t - 0.8 * s) + 2.1 * i), beside = cross(AXIS, out), r = 0.13 * s * Math.sin(TAU * (0.7 * t - 0.7 * s) + 1.3 * i)
       const to = unit(add(add(AXIS.map(x => x * Math.cos(g)), out, Math.sin(g)), beside, r)), inn = add(out.map(x => -x * Math.cos(g)), AXIS, Math.sin(g))
-      const along = unit(b.along.map((x, k) => mix(x, to[k], e))), under = b.under.map((x, k) => mix(x, inn[k], e))
+      const along = swing(b.along, to, e), under = b.under.map((x, k) => mix(x, inn[k], e))
       return { along, under: unit(add(under, along, -dot(under, along))) }
     },
   }
 }
 /** The cloud of ink, as as many specks as the flock has birds, and how it becomes that. */
-const INK = { from: 0.25, puffs: 24, lasts: 1.5, closes: [1.25, 2.2], out: 1.7, meets: 2.8, lifts: 2, turns: 3.1 }
+const INK = { from: 0.25, puffs: 28, lasts: 2.4, closes: [2.85, 3.5], out: 1.7, meets: 4, lifts: 3.2, turns: 3.1 }
 function ink(S, flock) {
   const n = flock.places(0).length, R = rng(5), frames = Math.round(LEAVES * FPS), bell = () => (R() + R() + R()) / 1.5 - 1
   // it comes out in puffs, one close on another, each bursting out its own way, rolling, and swelling as it slows down; the later ones stay about where it is by then
@@ -559,8 +587,8 @@ function ink(S, flock) {
 }
 /** The body in the ink: at first it swims in front of that, dark water close about it so that it stands out; as `shut` goes from 0 to 1 the ink closes over it. */
 const over = (body, smoke, shut, cols) => body.map((v, i) => {
-  let near = 0; for (const [d, w] of [[0, 1], [-1, 1], [1, 1], [-2, 0.6], [2, 0.6], [-cols, 0.8], [cols, 0.8]]) near = Math.max(near, w * soft(body[i + d] ?? 0, 0.4, 3))
-  return Math.max(smoke[i] * (1 - 0.9 * near * (1 - shut)), v * (1 - shut * soft(smoke[i], 0.5, 6)))
+  let near = 0; for (const [d, w] of [[0, 1], [-1, 1], [1, 1], [-2, 1], [2, 1], [-3, 0.8], [3, 0.8], [-4, 0.5], [4, 0.5], [-cols, 1], [cols, 1], [-cols - 2, 0.8], [-cols + 2, 0.8], [cols - 2, 0.8], [cols + 2, 0.8], [-2 * cols, 0.5], [2 * cols, 0.5]]) near = Math.max(near, w * soft(body[i + d] ?? 0, 0.4, 3))
+  return Math.max(smoke[i] * (1 - 0.95 * near * (1 - shut)), v * (1 - shut * soft(smoke[i], 0.5, 6)))
 })
 /** Its frames: those until there is only the flock, and then once round of that. */
 export function leaves(cols = COLS, rows = ROWS) {
@@ -581,24 +609,24 @@ export function leaves(cols = COLS, rows = ROWS) {
  * and for a touch, where it is near the side.)
  */
 const CLIPS = [
-  { kind: 'link', from: 0, at: 14, to: 1, into: 5.5 },
+  { kind: 'link', from: 0, at: 14, to: 1, into: 4.8 },
   { kind: 'link', from: 1, at: 13, to: 2, into: 6 },
   { kind: 'link', from: 2, at: 1.5, to: 0, into: 12.5 },
-  { kind: 'turn', from: 0, at: 8, to: 2, into: 3 },
+  { kind: 'turn', from: 0, at: 8, to: 2, into: 4.4 },
   { kind: 'turn', from: 1, at: 11, to: 0, into: 12 },
-  { kind: 'turn', from: 2, at: 16, to: 1, into: 4 },
+  { kind: 'turn', from: 2, at: 16, to: 1, into: 1.9 },
   { kind: 'turn', from: 0, at: 17, to: 1, into: 18.5 },
   { kind: 'touch', from: 0, at: 1.3, arm: 1 },
   { kind: 'touch', from: 1, at: 12, arm: 2 },
   { kind: 'touch', from: 2, at: 8.7, arm: 3 },
   // round to face us, and from there on to one side or the other
-  { kind: 'face', from: 0, at: 10, to: FRONT, into: 2 },
-  { kind: 'face', from: 1, at: 3, to: FRONT, into: 9 },
+  { kind: 'face', from: 0, at: 10, to: FRONT, into: 0.6 },
+  { kind: 'face', from: 1, at: 3, to: FRONT, into: 7.6 },
   { kind: 'face', from: 2, at: 18, to: FRONT, into: 15 },
-  { kind: 'link', from: FRONT, at: 1, to: 1, into: 5 },
+  { kind: 'link', from: FRONT, at: 1, to: 1, into: 5.7 },
   { kind: 'turn', from: FRONT, at: 6, to: 2, into: 3 },
-  { kind: 'link', from: FRONT, at: 11, to: 0, into: 12 },
-  { kind: 'turn', from: FRONT, at: 16, to: 1, into: 18 },
+  { kind: 'link', from: FRONT, at: 11, to: 0, into: 12.7 },
+  { kind: 'turn', from: FRONT, at: 16, to: 1, into: 15.9 },
   // a little work with its arms to stay where it is
   { kind: 'push', from: 0, at: 4 },
   { kind: 'push', from: 0, at: 13 },
@@ -619,14 +647,14 @@ const CLIPS = [
 /** The same of foraging: on to another spot, round to the other side, and the odd lunge. */
 const HUNTS = [
   { kind: 'link', from: 0, at: 7, to: 1, into: 15 },
-  { kind: 'link', from: 0, at: 16.5, to: 2, into: 4 },
+  { kind: 'link', from: 0, at: 16.5, to: 2, into: 1.9 },
   { kind: 'link', from: 1, at: 2, to: 2, into: 9 },
   { kind: 'link', from: 1, at: 12, to: 0, into: 1 },
   { kind: 'link', from: 2, at: 6, to: 0, into: 13 },
   { kind: 'link', from: 2, at: 16, to: 1, into: 5 },
   { kind: 'turn', from: 0, at: 11, to: 2, into: 1 },
   { kind: 'turn', from: 1, at: 7, to: 0, into: 14 },
-  { kind: 'turn', from: 2, at: 11, to: 1, into: 9 },
+  { kind: 'turn', from: 2, at: 11, to: 1, into: 11.1 },
   { kind: 'lunge', from: 0, at: 4 },
   { kind: 'lunge', from: 0, at: 14 },
   { kind: 'lunge', from: 1, at: 5 },

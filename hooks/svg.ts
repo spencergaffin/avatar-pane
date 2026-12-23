@@ -344,11 +344,13 @@ export function faint(id: string, ms: number, until = 0): string {
  * jump. It is no longer than a flight is on the ground, as that is how long the two go on alike.
  */
 export const OVER = 260
+/** How long it takes to go again at its end, for the same reason. By then it shows what is under it: a flight has landed (see GROUND in murmur.ts). */
+export const AWAY = 200
 
-/** Something that turns up as `faint` has it, but comes in over what is there (see OVER); and is gone again at `end`, if it has one. */
+/** Something that turns up as `faint` has it, but comes in over what is there (see OVER); and goes again until `end`, if it has one (see AWAY). */
 function over(id: string, ms: number, end?: number): string {
   const whole = (end ?? ms + OVER) + 2500, at = (t: number) => `${fx((t / whole) * 100, 4)}%`
-  return `#${id}{animation:${id} ${fx(whole, 1)}ms step-end both}@keyframes ${id}{0%{opacity:${FAINT}}${at(ms)}{opacity:${FAINT};animation-timing-function:linear}${at(ms + OVER)}${end === undefined ? ',to{opacity:1}' : `{opacity:1}${at(end)},to{opacity:0}`}}`
+  return `#${id}{animation:${id} ${fx(whole, 1)}ms step-end both}@keyframes ${id}{0%{opacity:${FAINT}}${at(ms)}{opacity:${FAINT};animation-timing-function:linear}${at(ms + OVER)}${end === undefined ? ',to{opacity:1}' : `{opacity:1}${at(Math.max(ms + OVER, end - AWAY))}{opacity:1;animation-timing-function:linear}${at(end)},to{opacity:0}`}}`
 }
 
 /** A root that is see-through around what it draws, laid out in the pane's box. */

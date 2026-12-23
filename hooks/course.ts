@@ -53,9 +53,11 @@ const S = 1000
 const STAYS = { rest: [10 * S, 32 * S], busy: [2 * S, 8 * S], facing: [3 * S, 9 * S] } as const
 /** Whether a round is the one in which it faces us. */
 export const faces = (course: Course, round: number) => course.clips.some(c => c.kind === 'face' && c.to === round)
-/** Which round it is seen in first: any, but it seldom faces us. */
-export function anyRound(course: Course, random: () => number) {
-  const all = Array.from({ length: course.rounds }, (_, k) => k), about = random() < 0.1
+/** How often it faces us as it is seen again: seldom, but mostly when it comes back from where it went when it was done. */
+export const FACES = { any: 0.1, back: 0.75 } as const
+/** Which round it is seen in first: any, facing us as often as `often` says (of 1). */
+export function anyRound(course: Course, random: () => number, often: number = FACES.any) {
+  const all = Array.from({ length: course.rounds }, (_, k) => k), about = random() < often
   const some = all.filter(k => faces(course, k) === about)
   const from = some.length ? some : all
   return from[Math.floor(random() * from.length)]!
