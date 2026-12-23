@@ -152,21 +152,34 @@ const ERRANDS = {
 }
 /** One sets out every so many seconds, and how long it is out, from and to: so there are nearly always one or two, never more than three. */
 const EVERY = 4, OUT = [5.4, 7]
+/**
+ * How it bears itself as it hunts: it hangs over what is below like a threat. It has come nearer (`near`) and tips forward (`tips`), the web between its legs
+ * is spread like a hood (`hood`), and the legs that are not out stand up from it in high arches, `much` of the way, their ends hanging ready, and all of that flows.
+ */
+const LOOMS = { near: 1.06, tips: 0.14, hood: 1.28, much: 0.72 }
 function foraging({ seconds, seed, ...rest }) {
   const R = rng(seed), S = round({ seconds, seed, strokes: Math.max(1, Math.round((3 * seconds) / 20)), roam: 0.6, lift: 11, ...rest }), names = Object.keys(ERRANDS), n = Math.max(1, Math.round(seconds / EVERY))
-  const legs = Array.from({ length: 8 }, (_, i) => { const { root } = S.build(i); return { x: root[0] / 13, z: root[2] / 13, turn: 0.24 * (R() - 0.5), p: R(), errand: null } })
+  const legs = Array.from({ length: 8 }, (_, i) => { const { root } = S.build(i); return { x: root[0] / 13, z: root[2] / 13, turn: 0.24 * (R() - 0.5), p: R(), k: 2 + (i % 3), errand: null } })
   // the ones to the sides go, as they can be seen; by turns one on the left and one on the right, each once in a round
   const sides = [-1, 1].map(m => legs.filter(a => a.x * m > 0.3).sort((a, b) => a.p - b.p)), first = Math.floor(R() * 4)
   for (let k = 0; k < Math.min(n, 6); k++) { const leg = sides[(k + seed) % 2][Math.floor(k / 2) % 3]; if (leg && !leg.errand) leg.errand = { does: names[(k + first) % 4], at: ((k + 0.4 * R()) * seconds) / n, own: Math.min(mix(...OUT, R()), seconds * 0.8), beat: 0.3 + 0.1 * R(), way: R() < 0.5 ? -1 : 1, big: 0.8 + 0.4 * R() } }
   /** How much a leg is out on its errand, and how much it has drawn in at the end of that, at a place along it: it sets out root first. */
+  const poised = (b, a, s, t) => {
+    // (those before its face, and in the middle, stand lower)
+    const high = soft(Math.abs(a.x), 0.2, 0.75) * (1 - 0.5 * soft(a.z, 0.2, 0.7)), u = (t - 1.6 * s) / seconds, wave = Math.sin(TAU * (a.k * u - 0.7 * s + a.p))
+    const tilt = mix(mix(1.15, -0.5 + 0.18 * Math.sin(TAU * (u + a.p)), high), mix(1.35, 1.62, soft(s, 0.5, 1)), soft(s, 0.1 + 0.08 * high, 0.42 + 0.14 * high)) + 0.42 * s ** 0.7 * wave
+    const h = unit([(1.25 + 0.2 * high) * a.x + 0.6 * a.turn, 0, 0.7 * a.z])
+    return lying(b, unit([h[0] * Math.cos(tilt) + 0.16 * a.x * soft(s, 0.3, 0.7), Math.sin(tilt), h[2] * Math.cos(tilt)]), LOOMS.much * soft(s, 0, 0.12))
+  }
   const away = (e, s, t) => { const x = (((t - e.at) % seconds) + seconds) % seconds, y = x - 0.9 * s; return { x, out: ease(y, 0, 2.7) * (1 - ease(y, e.own - 2.2, e.own + 0.9)), back: ease(x + 0.5 * s, e.own - 3, e.own - 0.2) } }
   return {
     ...S, nod: t => S.nod(t) - 0.3, // it looks down at what they do
+    near: t => S.near(t) * LOOMS.near, lean: t => S.lean(t) + LOOMS.tips, hood: LOOMS.hood,
     build: i => { const b = S.build(i); return { ...b, room: 12 + 0.7 * b.room } },
     // each thinks for itself, and that shows: what the end of one that is out feels runs up it as a light, and once it has found something it is all lit
     glow(i, s, t) { const e = legs[i].errand; if (!e) return -0.2; const { x, out, back } = away(e, s, t); return -0.2 + out * mix(1.3 * bump((((s * 0.7 + 0.42 * x) % 1) + 1) % 1, 0.5, 0.16), 0.8 * soft(s, 0.1, 0.6), back) },
     bend(i, s, t) {
-      const b = S.bend(i, s, t), a = legs[i], e = a.errand, { x, out, back } = e ? away(e, s, t) : { out: 0 }
+      const a = legs[i], e = a.errand, { x, out, back } = e ? away(e, s, t) : { out: 0 }, b = poised(S.bend(i, s, t), a, s, t)
       if (!out) return b
       const three = l => mix(mix(l[0], l[1], soft(s, 0.04, 0.42)), l[2], soft(s, 0.4, 0.95)), { lies, out: far } = ERRANDS[e.does]
       // a wave runs down it all the while, as down the others
@@ -199,7 +212,7 @@ function between(A, B, from, to) {
   const e = (t, wait = 0) => ease(t - wait, from, to), own = i => 0.45 * ((i * 0.618) % 1), one = k => t => mix(A[k](t), B[k](t), e(t))
   const both = (a, b, w) => a.map((x, k) => mix(x, b[k], w))
   return {
-    seconds: A.seconds, drag: A.drag, place: t => both(A.place(t), B.place(t), e(t)), ...Object.fromEntries(['bag', 'dim', 'near', 'open', 'yaw', 'pitch', 'nod', 'lean', 'broad', 'sun'].map(k => [k, one(k)])),
+    seconds: A.seconds, drag: A.drag, hood: A.hood, place: t => both(A.place(t), B.place(t), e(t)), ...Object.fromEntries(['bag', 'dim', 'near', 'open', 'yaw', 'pitch', 'nod', 'lean', 'broad', 'sun'].map(k => [k, one(k)])),
     build: (i, t) => { const a = A.build(i, t), b = B.build(i, t), w = e(t); return { long: mix(a.long, b.long, w), room: mix(a.room, b.room, w), front: mix(a.front, b.front, w), root: both(a.root, b.root, w) } },
     glow: (i, s, t) => mix(A.glow(i, s, t), B.glow(i, s, t), e(t)), fold: (i, s, t) => mix(A.fold(i, s, t), B.fold(i, s, t), e(t)),
     bend(i, s, t) {
@@ -273,8 +286,8 @@ function working(S, at, kind) {
   }
 }
 
-/** Where its mouth is: under the head, in the middle of the arms. In the body's own frame. */
-const MOUTH = [3, 25, 16]
+/** Where what it has caught goes, in the body's own frame: in under the legs, never up to the face; and how much farther from us than the end of the arm a thing is that it has hold of: that lies round it, and all the legs are before it as it comes in. */
+const UNDER = [44, 66, -12], BENEATH = -7
 /** The place in the body's own frame that is seen at `[x, y]` in the box (from its middle), `z` nearer to us than the body. */
 function unseen(S, t, [x, y], z = 0) {
   const here = S.place(t), k = (LOOK.size * S.near(t)) / (1 - z / 1100), yaw = S.yaw(t), pitch = S.pitch(t), lean = S.lean(t)
@@ -334,9 +347,9 @@ function lunging(S, at) {
   const eats = t => bump(t, 3.05, 0.42) // the head goes down to meet it
   const hand = foremost(S, at)[0], pulls = t => ease(t - at, 1.5, 3.1), off = t => ease(t - at, 3.1, 5.6)
   const own1 = { ...S, keeps: (i, t) => (i === hand ? pulls(t) * (1 - off(t)) : 0), place: t => { const [a, b, z] = S.place(t); return [a + x(t - at), b + y(t - at) + 5 * eats(t - at), z] } }
-  const holds = holding(own1, hand, t => { const e = pulls(t); return { to: comesLoose([mix(218, MOUTH[0], e), mix(120, MOUTH[1], e) + 10 * Math.sin(Math.PI * e), mix(30, MOUTH[2], e)], off(t)), bows: 0.45 + 0.35 * Math.sin(Math.PI * e), folds: e * (1 - off(t)) } })
+  const holds = holding(own1, hand, t => { const e = pulls(t); return { to: comesLoose([mix(218, UNDER[0], e), mix(120, UNDER[1], e) + 10 * Math.sin(Math.PI * e), mix(30, UNDER[2], e)], off(t)), bows: 0.45 + 0.35 * Math.sin(Math.PI * e), folds: e * (1 - off(t)) } })
   return {
-    ...own1, holds: t => ({ arm: hand, big: 12 * ease(t - at, 1.2, 1.8) * (1 - ease(t - at, 2.8, 3.4)) }), lean: t => S.lean(t) + 0.2 * ease(t - at, 0.75, 1.3) * (1 - ease(t - at, 1.4, 3.2)) - 0.06 * bump(t - at, 0.7, 0.3), nod: t => S.nod(t) + 0.16 * bump(t - at, 1.5, 0.5) + 0.12 * eats(t - at),
+    ...own1, holds: t => ({ arm: hand, big: 15 * ease(t - at, 1.15, 1.6) * (1 - ease(t - at, 2.3, 2.75)), over: mix(BENEATH, -70, ease(t - at, 1.75, 2.2)) }), lean: t => S.lean(t) + 0.2 * ease(t - at, 0.75, 1.3) * (1 - ease(t - at, 1.4, 3.2)) - 0.06 * bump(t - at, 0.7, 0.3), nod: t => S.nod(t) + 0.16 * bump(t - at, 1.5, 0.5) + 0.12 * eats(t - at),
     // what it has caught is felt all the way up
     glow: (i, s, t) => S.glow(i, s, t) + 0.8 * bump(t - at - 0.5 * s, 1.5, 0.5) + 0.6 * soft(S.build(i, t).root[0] / 13, 0.45, 0.65) * bump(t - at + 0.5 * s, 3.3, 0.5),
     bend(i, s, t) {
@@ -346,7 +359,7 @@ function lunging(S, at) {
       if (has + push <= 0) return b
       const lies = (h, g, w) => lying(b, unit([h[0] * Math.cos(g), Math.sin(g), h[2] * Math.cos(g)]), w)
       const h = unit(X || Z ? [X, 0, Z] : [1, 0, 0])
-      if (has <= 0) return lies(h, 0.55 + 0.3 * own(i) + 0.25 * s * Math.sin(TAU * (0.4 * T - 0.6 * s)), push)
+      if (has <= 0) return lies(h, 0.8 + 0.3 * own(i) + 0.25 * s * Math.sin(TAU * (0.4 * T - 0.6 * s)), push)
       // thrown out; closed over it; and loose again
       const thrown = mix(0.35 + 0.35 * own(i + 2), 0.75, s), shut = mix(0.3 + 0.3 * own(i + 2), 1.5, soft(s, 0.12, 0.95)), loose = mix(0.4, 1.4, soft(s, 0, 0.8))
       return lies(unit([1, 0, 0.55 * Z]), mix(mix(thrown, shut, ease(T - 0.3 * s, 1.35, 2.2)), loose, ease(T - 0.6 * (1 - s), 2.6, 4.4)), has)
@@ -362,8 +375,8 @@ function lunging(S, at) {
 const GRAB = 11.6
 /** When each tug is at its strongest, how long it lasts, and how far back it takes the body; FREE: when it comes loose. */
 const TUGS = [[4.0, 0.55, 13], [5.35, 0.42, 9], [6.75, 0.62, 25]], FREE = 6.7
-/** Where it goes, in the body's own frame: in under the legs, not all the way to the mouth; and how long that takes. */
-const UNDER = [44, 66, -12], SWEEP = 1.2
+/** How long it takes to sweep it in, once it is loose. */
+const SWEEP = 1.2
 function grabbing(S, at) {
   const pull = T => TUGS.reduce((n, [m, w, far]) => n + far * bump(T, m, w), 0), eats = T => bump(T, FREE + SWEEP, 0.5)
   const hands = foremost(S, at).slice(0, 2), brings = t => ease(t - at, FREE - 0.2, FREE + SWEEP + 0.5), off = t => ease(t - at, FREE + SWEEP - 0.1, FREE + SWEEP + 2.9)
@@ -376,7 +389,7 @@ function grabbing(S, at) {
   const thing = t => { const T = t - at, e = ease(T, FREE, FREE + SWEEP + 0.1), [x, y, z] = unseen(out, t, [G[0] - 0.3 * pull(T) * (1 - e), G[1] - 0.12 * pull(T) * (1 - e)], 22); return [mix(x, UNDER[0], e), mix(y, UNDER[1], e) + 8 * Math.sin(Math.PI * e), mix(z, UNDER[2], e)] }
   const holds = hands.map((i, k) => holding(out, i, t => ({ to: comesLoose(thing(t), off(t)), bows: k ? mix(-1.75, -0.7, brings(t)) - 0.3 * Math.sin(Math.PI * brings(t)) : mix(0.8, 0.35, brings(t)) + 0.35 * Math.sin(Math.PI * brings(t)), folds: brings(t) * (1 - off(t)), wave: 0.34 })))
   return {
-    ...out, holds: t => ({ arm: hands[0], p: thing(t), big: 13 * ease(t - at, 0.5, 2.6) * (1 - ease(t - at, FREE + SWEEP - 0.45, FREE + SWEEP)), over: 60 * (1 - ease(t - at, FREE + 0.3, FREE + SWEEP - 0.3)) }),
+    ...out, holds: t => ({ arm: hands[0], p: thing(t), big: 13 * ease(t - at, 0.5, 2.6) * (1 - ease(t - at, FREE + SWEEP - 0.45, FREE + SWEEP)), over: mix(60, -70, ease(t - at, FREE, FREE + 0.45)) }),
     glow: (i, s, t) => S.glow(i, s, t) + (hands.includes(i) ? 0.6 * bump(t - at + 0.6 * s, 3.4, 0.5) + 0.04 * pull(t - at - 0.3 * (1 - s)) : 0),
     bend(i, s, t) {
       const b = S.bend(i, s, t), T = t - at, k = hands.indexOf(i)
@@ -525,7 +538,7 @@ export function draw(S, t, w, h, look) {
     })
   })
   const held = S.holds?.(t)
-  if (held?.big > 1) { who = held.arm + 1; bead(add(held.p ?? arms[held.arm][Math.round(GRIP * STEPS)].p, [0, 0, 1], held.over ?? 60), held.big, 1.5) }
+  if (held?.big > 1) { who = held.arm + 1; bead(add(held.p ?? arms[held.arm][Math.round(GRIP * STEPS)].p, [0, 0, 1], held.over ?? BENEATH), held.big, 1.5) }
   function bead(p, r, tone) {
     const [x, y, z] = see(p), rx = r * sx * size, ry = r * sy * size
     for (let Y = Math.max(0, Math.floor(y - ry)); Y <= Math.min(h - 1, y + ry); Y++) for (let X = Math.max(0, Math.floor(x - rx)); X <= Math.min(w - 1, x + rx); X++) {
@@ -534,18 +547,18 @@ export function draw(S, t, w, h, look) {
     }
   }
   // the web between them
-  const n = 10, m = 16
+  const n = 10, m = 16, reach = WEB * (S.hood ?? 1)
   who = 9
   arms.forEach((A, i) => {
     const B = arms[(i + 1) % 8], P = []
     for (let r = 0; r <= m; r++) P.push(Array.from({ length: n + 1 }, (_, c) => {
-      const v = c / n, sag = 4 * v * (1 - v), s = (r / m) * WEB * (1 - 0.4 * sag), f = s * STEPS, k = Math.floor(f), g = f - k, at = Q => Q[k].p.map((x, e) => mix(x, Q[k + 1].p[e], g)), a = at(A), b = at(B)
+      const v = c / n, sag = 4 * v * (1 - v), s = (r / m) * reach * (1 - 0.4 * sag), f = s * STEPS, k = Math.floor(f), g = f - k, at = Q => Q[k].p.map((x, e) => mix(x, Q[k + 1].p[e], g)), a = at(A), b = at(B)
       const p = a.map((x, e) => mix(x, b[e], v)), belly = 1 + 0.13 * sag * soft(s, 0, 0.25) * (0.4 + 0.6 * S.fold(i, s, t))
       return { p: [p[0] * belly, p[1] - 5 * sag * s, p[2] * belly], s: r / m, v }
     }))
     const g = P.map((row, r) => row.map((q, c) => { const d = (a, b) => add(P[a[0]][a[1]].p, P[b[0]][b[1]].p, -1), t = d([Math.min(m, r + 1), c], [Math.max(0, r - 1), c]), x = d([r, Math.min(n, c + 1)], [r, Math.max(0, c - 1)]); let N = turn(unit(cross(t, x))); if (N[2] < 0) N = N.map(e => -e); return { v: see(q.p), n: N, a: q.s, b: q.v } }))
     // thin skin: light comes through it, and folds run down it
-    sheet(g, (N, s, v) => seen(v < 0.5 ? i : (i + 1) % 8, s * WEB, 1) * ((0.12 + 0.3 * Math.abs(dot(N, L)) ** 1.2) * look.web * (1 + 0.3 * Math.sin(v * TAU * 2.5 + 5 * s)) * (1 - 0.25 * s) + 0.35 * soft(s, 0.88, 1) * look.web) * (S.light ? 0.15 + 1.25 * S.light(t, v < 0.5 ? i : (i + 1) % 8, s * WEB, 1) : 1), false)
+    sheet(g, (N, s, v) => seen(v < 0.5 ? i : (i + 1) % 8, s * reach, 1) * ((0.12 + 0.3 * Math.abs(dot(N, L)) ** 1.2) * look.web * (1 + 0.3 * Math.sin(v * TAU * 2.5 + 5 * s)) * (1 - 0.25 * s) + 0.35 * soft(s, 0.88, 1) * look.web) * (S.light ? 0.15 + 1.25 * S.light(t, v < 0.5 ? i : (i + 1) % 8, s * reach, 1) : 1), false)
   })
   // the head: rings round a line that goes up from between the arms to the eyes, and from there bends over backward: the
   // body hangs behind the head like a bag. It squeezes as the arms close.
@@ -806,4 +819,4 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   }]))
   writeFileSync(join(dir, 'skin.json'), JSON.stringify({ background: '#04110b', draw: COLS, modes }))
 }
-export { hiding, FORAGES, HUNTS, lunging, grabbing, stalking, holding, MOUTH, GRIP, SWIMS, SHORT_SWIM, CLIPS, later, mirrored, between, touching, swimsOff }
+export { hiding, FORAGES, HUNTS, lunging, grabbing, stalking, holding, UNDER, GRIP, SWIMS, SHORT_SWIM, CLIPS, later, mirrored, between, touching, swimsOff }
