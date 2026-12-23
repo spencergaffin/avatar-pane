@@ -701,13 +701,13 @@ test('what comes next on a course: by chance, turns and touches only now and the
   }
   expect(early(false)).toBeGreaterThan(900)
   expect(early(true)).toBeLessThan(600)
-  // it seldom faces us: it comes to that round only by a clip of its own, is soon off again, and seldom begins there
+  // it faces us now and then: it comes to that round only by a clip of its own, stays for a while, and does not often begin there
   const front: Course = { rounds: 2, clips: [clip('link'), { ...clip('face'), to: 1 }, { ...clip('turn'), from: 1 }] }
   expect([faces(front, 0), faces(front, 1)]).toEqual([false, true])
   const random = chance(3)
   const begins = Array.from({ length: 2000 }, () => anyRound(front, random))
-  expect(begins.filter(k => k === 1).length / 2000).toBeGreaterThan(0.06)
-  expect(begins.filter(k => k === 1).length / 2000).toBeLessThan(0.14)
+  expect(begins.filter(k => k === 1).length / 2000).toBeGreaterThan(0.16)
+  expect(begins.filter(k => k === 1).length / 2000).toBeLessThan(0.24)
   // back from where it went when it was done it mostly faces us, but not always
   const back = Array.from({ length: 2000 }, () => anyRound(front, random, FACES.back)).filter(k => k === 1).length / 2000
   expect(back).toBeGreaterThan(0.7)
@@ -716,7 +716,8 @@ test('what comes next on a course: by chance, turns and touches only now and the
   for (const calm of [true, false]) {
     const next = choose(front, { ...leg, round: 1 }, { turned: -Infinity, touched: 0, worked: 0, lunged: 0, hid: 0, last: null }, 0, calm, 0, random)!
     expect(next.clip).toBe(2)
-    expect(next.wait).toBeLessThan(9_001)
+    expect(next.wait).toBeGreaterThan(8_999)
+    expect(next.wait).toBeLessThan(20_001)
   }
   // the longer it has been at rest, the more it takes its time
   expect(choose(course, leg, { turned: 0, touched: 0, worked: 0, lunged: 0, hid: 0, last: null }, 0, true, 3600_000, () => 0.5)!.wait).toBeGreaterThan(40_000)
@@ -724,18 +725,21 @@ test('what comes next on a course: by chance, turns and touches only now and the
 
 test('what comes next on a course: it hides only once it has been at rest for three and a half minutes, and lunges only now and then', () => {
   const clip = (kind: Clip['kind'], at = 0) => ({ kind, n: 100, from: 0, at, to: 0, into: 0 })
-  const course: Course = { rounds: 1, clips: [clip('link'), clip('turn'), clip('hide', 9), clip('hide', 3), clip('lunge')] }
+  const course: Course = { rounds: 1, clips: [clip('link'), clip('turn'), clip('hide', 9), clip('hide', 3), clip('lunge'), clip('grab'), clip('stalk')] }
   const leg: Leg = { round: 0, flip: false, into: 0, clip: null }
   for (const calm of [true, false]) {
     const random = chance(11), past = { turned: -Infinity, touched: -Infinity, worked: -Infinity, lunged: -Infinity, hid: -Infinity, last: null as number | null }
-    const hides: number[] = [], lunges: number[] = []
+    const hides: number[] = [], hunts: number[] = [], ways: Record<string, number> = {}
     for (let t = 0; t < 3600_000; ) {
       const { clip: k, wait } = choose(course, leg, past, t, calm, t, random, c => c.at * 1000)!
       t += wait
       past.last = k
       const { kind } = course.clips[k]!
       if (kind === 'turn') past.turned = t
-      if (kind === 'lunge') lunges.push((past.lunged = t))
+      if (kind === 'lunge' || kind === 'grab' || kind === 'stalk') {
+        hunts.push((past.lunged = t))
+        ways[kind] = (ways[kind] ?? 0) + 1
+      }
       if (kind === 'hide') {
         // the first time, the one that is soonest
         if (!hides.length) expect(k).toBe(3)
@@ -743,7 +747,10 @@ test('what comes next on a course: it hides only once it has been at rest for th
       }
     }
     const apart = (ts: number[]) => ts.slice(1).map((t, i) => t - ts[i]!)
-    expect(Math.min(...apart(lunges))).toBeGreaterThan(15_000)
+    expect(Math.min(...apart(hunts))).toBeGreaterThan(8_000)
+    // it tugs something loose with two arms much more seldom than it just lunges
+    expect(ways.grab!).toBeGreaterThan(0)
+    expect(ways.grab!).toBeLessThan(ways.lunge! * 0.7)
     if (!calm) {
       expect(hides).toEqual([])
       continue
@@ -752,6 +759,10 @@ test('what comes next on a course: it hides only once it has been at rest for th
     expect(hides[0]!).toBeLessThan(216_000)
     expect(hides.length).toBeGreaterThan(3)
     expect(Math.min(...apart(hides))).toBeGreaterThan(300_000)
+    // where some set out from the same frame, and differ only in how long it stays hidden, it is any of them
+    const alike: Course = { rounds: 1, clips: [clip('link'), clip('hide', 3), clip('hide', 9), clip('hide', 3), clip('hide', 3)] }
+    const first = Array.from({ length: 300 }, () => choose(alike, leg, { ...past, hid: -Infinity }, 205_000, true, 205_000, random, c => c.at * 1000)!.clip)
+    expect([1, 2, 3, 4].map(k => first.filter(c => c === k).length > 60)).toEqual([true, false, true, true])
     // at rest again after something else, it is the full time again
     expect(choose(course, leg, { ...past, hid: 0 }, 500_000, true, 205_000, random, c => c.at * 1000)).toEqual({ clip: 3, wait: 5_000 })
   }

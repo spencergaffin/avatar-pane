@@ -8,7 +8,7 @@
 // sends the next clip with the round it ends in. Going the other way is all of it in a mirror.
 
 export type Clip = {
-  kind: 'link' | 'turn' | 'touch' | 'face' | 'push' | 'tread' | 'lunge' | 'hide'
+  kind: 'link' | 'turn' | 'touch' | 'face' | 'push' | 'tread' | 'lunge' | 'grab' | 'stalk' | 'hide'
   /** How many frames it has. */
   n: number
   /** The round it sets out from, and the frame of that it has first. */
@@ -45,16 +45,16 @@ export const after = (course: Course, leg: Leg, clip: number): Leg => {
   return { round: to, flip: kind === 'turn' ? !leg.flip : leg.flip, into, clip }
 }
 
-/** What it did last, and when (ms). */
+/** What it did last, and when (ms); `lunged`: when it was done with the last thing it hunted, in whatever way. */
 export type Past = { turned: number; touched: number; worked: number; lunged: number; hid: number; last: number | null }
 
 const S = 1000
 /** How long it swims on before it does something else, from and to: at rest, and while it thinks, when it is livelier, and what it wears on its skin is to change more often. */
-const STAYS = { rest: [10 * S, 32 * S], busy: [2 * S, 8 * S], facing: [3 * S, 9 * S] } as const
+const STAYS = { rest: [10 * S, 32 * S], busy: [2 * S, 8 * S], facing: [9 * S, 20 * S] } as const
 /** Whether a round is the one in which it faces us. */
 export const faces = (course: Course, round: number) => course.clips.some(c => c.kind === 'face' && c.to === round)
-/** How often it faces us as it is seen again: seldom, but mostly when it comes back from where it went when it was done. */
-export const FACES = { any: 0.1, back: 0.75 } as const
+/** How often it faces us as it is seen again: now and then, but mostly when it comes back from where it went when it was done. */
+export const FACES = { any: 0.2, back: 0.75 } as const
 /** Which round it is seen in first: any, facing us as often as `often` says (of 1). */
 export function anyRound(course: Course, random: () => number, often: number = FACES.any) {
   const all = Array.from({ length: course.rounds }, (_, k) => k), about = random() < often
@@ -66,8 +66,10 @@ export function anyRound(course: Course, random: () => number, often: number = F
 const TURNS = 16 * S
 const TOUCHES = 70 * S
 const WORKS = { rest: 30 * S, busy: 11 * S } as const
-/** Nor so soon after the last lunge, as it forages. */
-const LUNGES = 15 * S
+/** Nor so soon after the last thing it hunted, as it forages. */
+const HUNTS = 8 * S
+/** How likely it is to go after something in each of its ways: a lunge; much more seldom, something it has to tug loose with two arms; now and then, a lunge out of hiding. */
+const WAYS = { lunge: 1.7, grab: 0.6, stalk: 4 } as const
 /** It hides once it has been at rest for so long, and then again now and then, not before so long since the last time. */
 export const HIDES = { first: 210 * S, again: 300 * S } as const
 
@@ -82,18 +84,20 @@ export function choose(course: Course, leg: Leg, past: Past, now: number, calm: 
   // at rest for long enough, or about to be: then it hides, as soon as the round comes to where it can
   const until = HIDES.first - long, hid = past.hid >= now - long
   if (calm && !hid && until < wait + 5 * S) {
-    const soon = course.clips.map((c, i) => ({ c, i })).filter(({ c }) => c.kind === 'hide' && c.from === leg.round).sort((a, b) => late(a.c, Math.max(0, until)) - late(b.c, Math.max(0, until)))[0]
-    if (soon) return { clip: soon.i, wait: Math.max(0, until) }
+    const soon = course.clips.map((c, i) => ({ c, i })).filter(({ c }) => c.kind === 'hide' && c.from === leg.round).map(x => ({ ...x, late: late(x.c, Math.max(0, until)) })).sort((a, b) => a.late - b.late)
+    // (there may be some that differ only in how long it stays hidden: any of them)
+    const any = soon.filter(x => x.late === soon[0]!.late)
+    if (any.length) return { clip: any[Math.floor(random() * any.length)]!.i, wait: Math.max(0, until) }
   }
   const likely = course.clips.map((c, i) => {
     if (c.from !== leg.round) return 0
-    if (c.kind === 'hide') return calm && hid && now - past.hid > HIDES.again ? 1.5 : 0
+    if (c.kind === 'hide') return calm && hid && now - past.hid > HIDES.again ? 1.5 / course.clips.filter(d => d.kind === 'hide' && d.from === c.from).length : 0
     const again = (past.last === i ? 0.3 : 1) * (calm ? 1 : Math.exp(-late(c, wait) / (5 * S)))
     if (c.kind === 'touch') return calm && now - past.touched > TOUCHES ? 3 * again : 0
-    if (c.kind === 'face') return (calm ? 2 : 0.45) * again
+    if (c.kind === 'face') return (calm ? 3.6 : 0.9) * again
     if (c.kind === 'turn') return now - past.turned > TURNS ? (calm ? 3.8 : 2.6) * again : 0
     if (c.kind === 'push' || c.kind === 'tread') return now - past.worked > (calm ? WORKS.rest : WORKS.busy) ? (calm ? 1.7 : 1.6) * again : 0
-    if (c.kind === 'lunge') return now - past.lunged > LUNGES ? 2.6 * again : 0
+    if (c.kind === 'lunge' || c.kind === 'grab' || c.kind === 'stalk') return now - past.lunged > HUNTS ? WAYS[c.kind] * again : 0
     return again
   })
   let left = random() * likely.reduce((a, b) => a + b, 0)

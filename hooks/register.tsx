@@ -593,12 +593,12 @@ async function fly($: EngineInterface, want: { skin: string; mode: Mode }) {
   if (!(await within(UNSEEN_MS, change.fetched))) return afresh($)
   $.clock.after(Math.max(0, when.at + (f ? f.length : COVERED_MS) + AFTER_MS - (await $.clock.now())), () => tidy($, change))
   if (join) {
-    const { kind } = same!.clips[join.clip]!
+    const { kind, n } = same!.clips[join.clip]!
     past.last = join.clip
     if (kind === 'turn') past.turned = join.at
     if (kind === 'touch') past.touched = join.at
     if (kind === 'push' || kind === 'tread') past.worked = join.at
-    if (kind === 'lunge') past.lunged = join.at
+    if (kind === 'lunge' || kind === 'grab' || kind === 'stalk') past.lunged = join.at + n * to.film.ms
     if (kind === 'hide') past.hid = join.at
   }
   if (to.way) {
@@ -953,7 +953,15 @@ async function courseOf($: EngineInterface, skin: Skin, mode: Mode, way: { leg: 
   const look = skin.modes[mode]
   const { course, stream } = look
   if (!course || !stream) return null
-  const file = (k: number) => readFrames($, `${$.plugin.root}/${stream.dir}/${mode}-${skin.draw}${k ? `-${k + 1}` : ''}.txt`)
+  const file = async (k: number): Promise<string[] | null> => {
+    const c = course.clips[k - course.rounds]
+    // (while it thinks it doesn't hide: what stands for that there is its round, as it goes on)
+    if (c?.kind === 'hide' && mode !== 'idle') {
+      const plain = await file(c.from)
+      return plain && Array.from({ length: c.n }, (_, i) => plain[(c.at + i) % plain.length]!)
+    }
+    return readFrames($, `${$.plugin.root}/${stream.dir}/${mode}-${skin.draw}${k ? `-${k + 1}` : ''}.txt`)
+  }
   const cols = skin.draw!
   let round: string[] | null
   if (!way) {
