@@ -107,13 +107,15 @@ const noise = (x, y, seed) => {
  * its own pace; some set out at the tip of one arm, run up to the head, and from there down all the others.
  */
 const HEAD = 0.47
+/** An arm is only four or five characters across in the pane: what tells the patterns apart there is their rhythm along it. So all are big, and their edges sharp. */
+const crisp = v => soft(v, -0.16, 0.16)
 const PATTERNS = [
   () => 1, // one plain glow
-  (q, t, e, x) => soft(Math.cos(TAU * (q * e.fine - x * 0.5)), -0.35, 0.45), // bands across, which fall behind the wave
-  (q, t, e, x) => soft(noise(q * e.fine * 3.4, (t / TAU) * 4 + 9, e.seed) + 0.16 * Math.sin(x * 5 + 7 * q), 0.46, 0.66) * 1.25, // spots that open and shut
-  (q, t, e, x) => soft(Math.sin(TAU * q * e.fine * 0.8 + t - x * 4), -0.2, 0.5), // stripes that wind round
-  (q, t, e) => soft(Math.sin(TAU * q * e.fine + 2 * t) * Math.sin(TAU * q * e.fine - 2 * t), -0.1, 0.35), // a net
-  (q, t, e, x) => soft(noise(q * e.fine * 2 - x * 2.2, t * 0.9 + 3, e.seed) * 0.7 + 0.3 * noise(q * 22, x * 6, e.seed + 1), 0.4, 0.62) * 1.15, // a shimmer
+  (q, t, e, x) => crisp(Math.cos(TAU * (q * e.fine - x * 0.5))), // broad bands across, which fall behind the wave
+  (q, t, e, x) => crisp(2.6 * (noise(q * e.fine * 2.1, (t / TAU) * 3 + 9, e.seed) - 0.5 + 0.08 * Math.sin(x * 4 + 5 * q))), // blots of any size, that swell and shrink
+  (q, t, e, x) => crisp(Math.sin(TAU * q * e.fine * 0.7 + t - x * 3)), // one broad stripe that winds round
+  (q, t, e) => crisp(1.4 * Math.sin(TAU * q * e.fine * 0.8) * Math.sin(t + 0.6)), // chequers
+  (q, t, e, x) => crisp(1.5 * (Math.cos(TAU * (q * e.fine * 1.5 - x * 0.35)) - 0.45)), // narrow rings, far apart
 ]
 export function thoughts(seed, seconds) {
   const R = rng(seed), waves = [], last = []
@@ -121,26 +123,27 @@ export function thoughts(seed, seconds) {
     let kind; do kind = Math.floor(R() * PATTERNS.length); while (last.includes(kind)); last.push(kind); if (last.length > 2) last.shift()
     const up = waves.length % 4 === 2 ? Math.floor(R() * 8) : -1, plain = kind === 0
     const speed = 0.3 + 0.3 * R(), wide = plain ? 0.1 + 0.08 * R() : 0.24 + 0.2 * R()
-    waves.push({ at, kind, up, speed, wide, seed: 1 + Math.floor(R() * 1e6), fine: 2.2 + 1.5 * R(), bright: 0.85 + 0.3 * R(), arms: Array.from({ length: 8 }, () => ({ pace: 0.75 + 0.6 * R(), wait: 0.9 * R(), bright: 0.7 + 0.45 * R() })) })
+    waves.push({ at, kind, up, speed, wide, seed: 1 + Math.floor(R() * 1e6), fine: 1.7 + 0.8 * R(), bright: 0.85 + 0.3 * R(), arms: Array.from({ length: 8 }, () => ({ pace: 0.75 + 0.6 * R(), wait: 0.9 * R(), bright: 0.85 + 0.2 * R() })) })
     at += plain ? 0.9 + 0.8 * R() : 1.2 + 1.3 * R()
   }
   /** How bright the skin is at moment `u` on arm `i` (-1: the head). */
   return (u, i, q, t) => {
-    let sum = 0
+    let most = 0 // the brightest there is: two waves that meet don't blur each other
+    const Q = q < 0 ? q * 1.7 : q // the head is short: smaller there, so that there is more than one of anything
     for (const e of waves) {
       let x = (((u * seconds - e.at) % seconds) + seconds) % seconds // since it set out
       if (x > 9) continue
       const own = i < 0 ? null : e.arms[i]
       let far // how far behind the wave's crest this is
       if (e.up >= 0) {
-        const there = 1 / (e.speed * 1.5) // when it comes to the head
-        far = i === e.up ? x * e.speed * 1.5 - (1 - q) : (x - there - (own ? own.wait * soft(q, 0, 0.5) : 0)) * e.speed * (own ? mix(1, own.pace, soft(q, 0, 0.3)) : 1) - Math.abs(q)
+        const there = (1 + e.wide) / (e.speed * 1.5) // when it comes to the head
+        far = i === e.up ? x * e.speed * 1.5 - (1 - q) - e.wide : (x - there - (own ? own.wait * soft(q, 0, 0.5) : 0)) * e.speed * (own ? mix(1, own.pace, soft(q, 0, 0.3)) : 1) - Math.abs(q)
       } else far = (x - (own ? own.wait * soft(q, 0, 0.5) : 0)) * e.speed * (own ? mix(1, own.pace, soft(q, 0, 0.3)) : 1) - (q + HEAD) - e.wide
       const ahead = far < 0 ? Math.exp(-((far / (e.wide * 0.55)) ** 2)) : Math.exp(-((far / e.wide) ** 2)) // a sharper front than back
       if (ahead < 0.02) continue
-      sum += ahead * PATTERNS[e.kind](q, t, e, x) * e.bright * (own ? mix(1, own.bright, soft(q, 0, 0.3)) : 1) * soft(9 - x, 0, 1)
+      most = Math.max(most, soft(ahead, 0.12, 0.5) * PATTERNS[e.kind](Q, t, e, x) * e.bright * (own ? mix(1, own.bright, soft(q, 0, 0.3)) : 1) * soft(9 - x, 0, 1))
     }
-    return 1.5 * (1 - Math.exp(-1.2 * sum))
+    return 1.05 * most
   }
 }
 
@@ -174,7 +177,7 @@ export function draw(u, w, h, look) {
   const sheet = (rowsOf, paint, round) => { for (let i = 0; i + 1 < rowsOf.length; i++) { const A = rowsOf[i], B = rowsOf[i + 1], n = A.length; for (let j = 0; j < (round ? n : n - 1); j++) { const k = (j + 1) % n, wrap = v => (round && k === 0 ? { ...v, b: v.b + TAU } : v); tri(A[j], wrap(A[k]), B[j], paint); tri(wrap(A[k]), wrap(B[k]), B[j], paint) } } }
   const shade = (N, amb, tone, rim) => { const d = Math.max(0, dot(N, L)), f = clamp(N[2]); return tone * (amb + (1 - amb) * d ** 1.5) * (0.3 + 0.7 * f ** 0.6) + rim * (1 - f) ** 3 * clamp(-N[1] + 0.3) }
 
-  const arms = ARMS.map(a => arm(a, u)), dark = look.light ? 0.17 : 1, lit = look.light ? (i, q, t, N) => look.light(u, i, q, t) * (0.35 + 0.65 * clamp(N[2]) ** 0.7) : () => 0, glow = (s, a) => (look.light ? 0 : 1) * bump(((((s * 0.8 - SWIM.strokes * u * 1 + a.p / TAU) % 1) + 1) % 1), 0.5, 0.13)
+  const arms = ARMS.map(a => arm(a, u)), dark = look.light ? 0.2 : 1, lit = look.light ? (i, q, t, N) => look.light(u, i, q, t) * (0.24 + 0.56 * clamp(N[2]) ** 1.2 + 0.36 * Math.max(0, dot(N, L))) : () => 0, glow = (s, a) => (look.light ? 0 : 1) * bump(((((s * 0.8 - SWIM.strokes * u * 1 + a.p / TAU) % 1) + 1) % 1), 0.5, 0.13)
   // the arms, and on their under sides two rows of suckers
   arms.forEach((pts, i) => {
     who = i + 1
@@ -184,7 +187,7 @@ export function draw(u, w, h, look) {
     pts.forEach((q, j) => {
       while (j + 1 < pts.length && next < pts[j + 1].s && next < 0.58) {
         const f = (next - q.s) * STEPS, b = pts[j + 1], p = q.p.map((x, k) => mix(x, b.p[k], f)), r = mix(q.r, b.r, f), side = unit(cross(q.along, q.under)), big = r * 0.46 * (1 - 0.75 * soft(next, 0.4, 0.58)) // on the thin ends they would be smaller than a character, and only flicker
-        for (const m of [-1, 1]) bead(add(add(p, q.under, r * 0.86), side, m * r * 0.62), big, look.light ? 0.11 - 0.03 * next + 1.2 * look.light(u, i, next, 0) : 1.05 - 0.25 * next + 0.25 * glow(next, ARMS[i]))
+        for (const m of [-1, 1]) bead(add(add(p, q.under, r * 0.86), side, m * r * 0.62), big, look.light ? 0.13 - 0.03 * next + 1.05 * look.light(u, i, next, 0) : 1.05 - 0.25 * next + 0.25 * glow(next, ARMS[i]))
         next += Math.max(0.0105, (r * 1.35) / (LONG * ARMS[i].long))
       }
     })
@@ -208,7 +211,7 @@ export function draw(u, w, h, look) {
     }))
     const g = P.map((row, r) => row.map((q, c) => { const d = (a, b) => add(P[a[0]][a[1]].p, P[b[0]][b[1]].p, -1), t = d([Math.min(m, r + 1), c], [Math.max(0, r - 1), c]), x = d([r, Math.min(n, c + 1)], [r, Math.max(0, c - 1)]); let N = turn(unit(cross(t, x))); if (N[2] < 0) N = N.map(e => -e); return { v: see(q.p), n: N, a: q.s, b: q.v } }))
     // thin skin: light comes through it, and folds run down it
-    sheet(g, (N, s, v) => ((0.12 + 0.3 * Math.abs(dot(N, L)) ** 1.2) * look.web * (1 + 0.3 * Math.sin(v * TAU * 2.5 + 5 * s)) * (1 - 0.25 * s) + 0.35 * soft(s, 0.88, 1) * look.web) * (look.light ? 0.15 + 1.3 * look.light(u, v < 0.5 ? i : (i + 1) % 8, s * 0.36, 1) : 1), false)
+    sheet(g, (N, s, v) => ((0.12 + 0.3 * Math.abs(dot(N, L)) ** 1.2) * look.web * (1 + 0.3 * Math.sin(v * TAU * 2.5 + 5 * s)) * (1 - 0.25 * s) + 0.35 * soft(s, 0.88, 1) * look.web) * (look.light ? 0.17 + 1.5 * look.light(u, v < 0.5 ? i : (i + 1) % 8, s * 0.36, 1) : 1), false)
   })
   // the head: rings round a line that goes up from between the arms to the eyes, and from there bends over backward: the
   // body hangs behind the head like a bag. It squeezes as the arms close.
@@ -248,7 +251,7 @@ export function octopus(u, cols, rows, look = LOOK) {
     there[Math.floor(y / SY) * cols + Math.floor(x / SX)] += (1 - hid) / (SX * SY)
     out[Math.floor(y / SY) * cols + Math.floor(x / SX)] += (light[i] * (1 - hid) * mix(0.62, 1.1, soft(z, -100, 60))) / (SX * SY)
   }
-  return Array.from({ length: rows }, (_, r) => { let l = ''; for (let c = 0; c < cols; c++) { const v = Math.max(12 * (1 - Math.exp(-out[r * cols + c] * look.gain)), look.light && there[r * cols + c] > 0.3 ? 1 : 0); l += RAMP[v < 0.55 ? 0 : Math.min(12, Math.round(v))] } return l.trimEnd() }).join('\n')
+  return Array.from({ length: rows }, (_, r) => { let l = ''; for (let c = 0; c < cols; c++) { const b = 1 - Math.exp(-out[r * cols + c] * look.gain), v = look.light ? Math.max(12 * mix(b, soft(b, 0.05, 0.85), 0.4), there[r * cols + c] > 0.3 ? 1 : 0) : 12 * b; l += RAMP[v < 0.55 ? 0 : Math.min(12, Math.round(v))] } return l.trimEnd() }).join('\n')
 }
 export const LOOK = { size: 0.86, yaw: 0.1, pitch: 0.12, back: 1.95, aside: [0.92, 0.38], head: 190, eyes: [rad(62), rad(-40)], web: 0.75, gain: 3.4 }
 
