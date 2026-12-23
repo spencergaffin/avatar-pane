@@ -1,5 +1,5 @@
 import { expect, mock, test } from 'claude-code/testing'
-import { after, ahead, anyRound, between, choose, faces, FACES, GLIDE, glided, lengthOf, lively, mirror, shown, since, thrown, type Clip, type Course, type Leg } from '../hooks/course'
+import { after, ahead, anyRound, between, choose, faces, FACES, GLIDE, glided, leaves, lengthOf, lively, mirror, shown, since, thrown, wander, type Clip, type Course, type Leg } from '../hooks/course'
 import { chance, dance, storm, twist } from '../hooks/dance'
 import { COMES, DENSITY, finish, LONG as LONG_FLIGHT, murmuration, shadeOf, shift, type End } from '../hooks/murmur'
 import { apartStill, arrange, AWAY, flightDrawings, FRAME, loopDrawings, OVER, placeLoop, shiftDrawings, type Placed } from '../hooks/svg'
@@ -48,7 +48,7 @@ const OCTO = { ...FLOCK, modes: Object.fromEntries(Object.entries(FLOCK.modes).m
 const COURSE: Course = { rounds: 2, clips: [{ kind: 'turn', n: 40, from: 0, at: 100, to: 1, into: 250 }, { kind: 'turn', n: 60, from: 1, at: 200, to: 0, into: 10 }] }
 const SQUID = { ...FLOCK, modes: { ...FLOCK.modes, idle: { ...FLOCK.modes.idle, near: ['thinking'], course: COURSE, stream: { dir: 'ascii/squid', sizes: [['48', 48]], count: 20 } }, thinking: { ...FLOCK.modes.thinking, near: ['idle'], course: COURSE, stream: { dir: 'ascii/squid', sizes: [['48', 48]], count: 20 } }, done: { ...FLOCK.modes.done, anywhere: false, once: 200 } } }
 /** The frames of its files: each says which it is, a letter for the file and a number, on every line. */
-const SWIM = (file: number) => Array.from({ length: file < 2 ? 300 : COURSE.clips[file - 2]!.n }, (_, i) => Array.from({ length: 20 }, (_, y) => `${' '.repeat((i + y) % 9)}${'ABCD'[file]}${String(i).padStart(3, '0')}`.padEnd(y < 19 || i ? 0 : 64)).join('\n'))
+const SWIM = (file: number, { clips }: Course = COURSE) => Array.from({ length: file < 2 ? 300 : clips[file - 2]!.n }, (_, i) => Array.from({ length: 20 }, (_, y) => `${' '.repeat((i + y) % 9)}${'ABCDEFGH'[file]}${String(i).padStart(3, '0')}`.padEnd(y < 19 || i ? 0 : 64)).join('\n'))
 
 /** Which files were read, in order. */
 const reads: string[] = []
@@ -59,7 +59,7 @@ function disk(on: Parameters<Parameters<typeof test>[1]>[1], files: Record<strin
     const path = String(e.path)
     reads.push(path)
     if (path.endsWith('/ascii/monkey/skin.json')) return { value: JSON.stringify(SKIN) }
-    if (/\/ascii\/(flock|black-hole|octopus|squid)\//.test(path)) return { value: path.endsWith('skin.json') ? JSON.stringify(path.includes('black-hole') ? HOLE : path.includes('octopus') ? OCTO : path.includes('squid') ? squid : FLOCK) : (/squid\/(idle|thinking)-64/.test(path) ? SWIM(Number(/-64-(\d)/.exec(path)?.[1] ?? 1) - 1) : /-64(-\d)?\.txt$/.test(path) ? LONG : CLOUD(40, 20)).join('\f') }
+    if (/\/ascii\/(flock|black-hole|octopus|squid)\//.test(path)) return { value: path.endsWith('skin.json') ? JSON.stringify(path.includes('black-hole') ? HOLE : path.includes('octopus') ? OCTO : path.includes('squid') ? squid : FLOCK) : (/squid\/(idle|thinking)-64/.test(path) ? SWIM(Number(/-64-(\d)/.exec(path)?.[1] ?? 1) - 1, (squid as typeof SQUID).modes.idle.course) : /-64(-\d)?\.txt$/.test(path) ? LONG : CLOUD(40, 20)).join('\f') }
     if (path.endsWith('.txt')) return { value: FRAMES.join('\f') }
     const name = Object.keys(files).find(f => path.endsWith(f))
     if (name) return { value: files[name]! }
@@ -660,6 +660,85 @@ test('a course, place by place: before a clip the round it sets out from, after 
   expect(mirror(['  ab\n\n c   '], 6)).toEqual(['  ba\n\n    c'])
 })
 
+/** A course with all that it does at rest, one of each. */
+const FAR: Course = {
+  rounds: 2,
+  clips: [
+    { kind: 'turn', n: 40, from: 0, at: 100, to: 1, into: 50 },
+    { kind: 'turn', n: 60, from: 1, at: 200, to: 0, into: 10 },
+    { kind: 'touch', n: 80, from: 0, at: 60, to: 0, into: 150 },
+    { kind: 'hide', n: 400, from: 0, at: 200, to: 0, into: 290 },
+  ],
+}
+
+test('a course, at rest for long: a swim that hides, turns and feels the side over and over, and ends where it began', () => {
+  const ms = 1000 / 30, random = chance(3)
+  for (let k = 0; k < 50; k++) {
+    const flip = k % 2 === 0
+    const { leg, clips } = wander(FAR, 3, { parts: [], round: 0, flip, into: 290 }, 300, ms, random)
+    expect([leg.round, leg.into, leg.flip, leg.again]).toEqual([0, 290, flip, 0])
+    const kinds = clips.map(c => FAR.clips[c.clip]!.kind), n = lengthOf(leg)
+    expect(kinds.at(-1)).toBe('hide')
+    expect(kinds.filter(x => x === 'turn').length % 2).toBe(0)
+    // some minutes; and in any five minutes of it, wherever it is, all of them
+    expect(n * ms).toBeGreaterThan(6 * 60_000)
+    const all = [...clips, ...clips.map(c => ({ ...c, at: c.at + n }))]
+    for (const kind of ['hide', 'touch', 'turn']) {
+      const at = all.filter(c => FAR.clips[c.clip]!.kind === kind).map(c => c.at * ms)
+      expect(Math.max(...at.slice(1).map((t, i) => t - at[i]!))).toBeLessThan(kind === 'touch' ? 540_000 : 330_000)
+    }
+    // each frame leads on to the next, also from its end to its beginning, and it goes on for ever
+    let last = shown(FAR, leg, 0, 300)
+    for (let i = 1; k % 5 === 0 && i <= n + 50; i++) { // (all of it takes a while)
+      const next = shown(FAR, leg, i, 300), clip = FAR.clips[last.file - 2], begins = FAR.clips[next.file - 2]
+      const leads = next.file === last.file ? next.frame === (last.file < 2 ? (last.frame + 1) % 300 : last.frame + 1) : clip ? next.file === clip.to && next.frame === clip.into : begins!.from === last.file && next.frame === 0 && (last.frame + 1) % 300 === begins!.at
+      if (!leads) throw new Error(`${JSON.stringify(last)} to ${JSON.stringify(next)}`)
+      last = next
+    }
+    expect(shown(FAR, leg, n * 7 + 1234, 300)).toEqual(shown(FAR, leg, 1234, 300))
+    // out of it at any moment something else goes on from the very picture it shows
+    for (const place of [0, 777, n - 1, n, n * 3 + 4321]) {
+      const left = leaves(FAR, leg, place)
+      expect(shown(FAR, left.leg, left.from, 300)).toEqual(shown(FAR, leg, place, 300))
+      expect(left.leg.again).toBe(undefined)
+      expect(left.leg.parts.length).toBeLessThan(2)
+    }
+  }
+})
+
+test('at rest for long, it is sent a swim that goes on by itself: hiding, turning and feeling the side, with nothing more from here', { timeoutMs: 60000 }, async ($, on) => {
+  const clock = pane($, on, { ...SQUID, modes: Object.fromEntries(Object.entries(SQUID.modes).map(([k, m]) => [k, 'course' in m ? { ...m, course: FAR } : m])) })
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const avatar = (args: string) => $.command.run({ command: 'avatar', args, origin: { kind: 'composer' }, presentation: { isFullscreen: true, columns: 120 } })
+  await avatar('squid')
+  const updates: { t: number; svg: string }[] = []
+  let was = ''
+  for (let t = 0; t < 20 * 60_000; t += 250) {
+    await clock.advance(250)
+    if (t % 1000) continue
+    const up = await layersOf(ui), id = changes(up).at(-1)!
+    if (id !== was) updates.push({ t, svg: up.filter(l => l.id.startsWith(`${id}-`)).map(l => l.svg).join('') })
+    was = id
+  }
+  // (the files of its course: A and B the rounds, C and D the turns there and back, E the touch, F where it hides)
+  const has = (svg: string) => [...new Set([...svg.matchAll(/>\s*(?:([A-F])\d{3}|\d{3}([A-F]))/g)].map(m => (m[1] ?? m[2])!))].sort().join('')
+  const far = updates.filter(u => has(u.svg) === 'ABCDEF')
+  // by the time the machine this runs on may go to sleep it has one, and one after another comes for as long as it doesn't
+  expect(far[0]!.t).toBeLessThan(330_000)
+  expect(far.length).toBeGreaterThan(1)
+  expect(updates.indexOf(far.at(-1)!) - updates.indexOf(far[0]!)).toBe(far.length - 1)
+  expect(far[1]!.t - far[0]!.t).toBeGreaterThan(5 * 60_000)
+  // and it takes no longer than ever to be off to something else from there
+  await avatar('show thinking')
+  for (let t = 0; t < 8000; t += 50) {
+    await clock.advance(50)
+    await clock.settle()
+  }
+  expect(has((await layersOf(ui)).filter(l => !l.id.startsWith(`${was}-`)).map(l => l.svg).join(''))).not.toBe('')
+  await ui.unmount()
+})
+
 test('while it is busy, a stretch of its course comes in one update, one clip after another; at rest one clip', { timeoutMs: 60000 }, async ($, on) => {
   const links: Course = { rounds: 2, clips: [{ kind: 'link', n: 40, from: 0, at: 100, to: 1, into: 250 }, { kind: 'link', n: 60, from: 1, at: 200, to: 0, into: 10 }] }
   const clock = pane($, on, { ...SQUID, modes: Object.fromEntries(Object.entries(SQUID.modes).map(([k, m]) => [k, 'course' in m ? { ...m, course: links } : m])) })
@@ -774,8 +853,8 @@ test('what comes next on a course: by chance, turns and touches only now and the
     expect(next.wait).toBeGreaterThan(8_999)
     expect(next.wait).toBeLessThan(20_001)
   }
-  // the longer it has been at rest, the more it takes its time
-  expect(choose(course, leg, { turned: 0, touched: 0, worked: 0, lunged: 0, hid: 0, last: null }, 0, true, 3600_000, () => 0.5)!.wait).toBeGreaterThan(40_000)
+  // after an hour at rest it does as much as ever
+  expect(choose(course, leg, { turned: 0, touched: 0, worked: 0, lunged: 0, hid: 0, last: null }, 0, true, 3600_000, () => 0.5)!.wait).toBe(21_000)
 })
 
 test('what comes next on a course: it hides only once it has been at rest for three and a half minutes, and lunges only now and then', () => {
@@ -803,11 +882,11 @@ test('what comes next on a course: it hides only once it has been at rest for th
     }
     const apart = (ts: number[]) => ts.slice(1).map((t, i) => t - ts[i]!)
     expect(Math.min(...apart(hunts))).toBeGreaterThan(8_000)
-    // mostly it hunts out of hiding, and none of its ways is seldom to be seen
-    // (with one arm: more often than with two, in the open and out of hiding together)
-    expect(ways.stalk!).toBeGreaterThan(ways.lunge!)
-    expect(ways.stalk!).toBeGreaterThan(ways.grab! + ways.ambush!)
-    expect(Math.min(ways.grab!, ways.lunge!, ways.ambush!)).toBeGreaterThan(hunts.length / 20)
+    // with two arms half as often as with one, and seven times out of ten out of hiding, whichever it is
+    const one = ways.stalk! + ways.lunge!, two = ways.ambush! + ways.grab!
+    expect(Math.abs(two / one - 0.5)).toBeLessThan(0.12)
+    expect(Math.abs(ways.stalk! / one - 0.7)).toBeLessThan(0.1)
+    expect(Math.abs(ways.ambush! / two - 0.7)).toBeLessThan(0.12)
     if (!calm) {
       expect(hides).toEqual([])
       continue
@@ -815,7 +894,9 @@ test('what comes next on a course: it hides only once it has been at rest for th
     expect(hides[0]!).toBeGreaterThan(209_000)
     expect(hides[0]!).toBeLessThan(216_000)
     expect(hides.length).toBeGreaterThan(3)
-    expect(Math.min(...apart(hides))).toBeGreaterThan(300_000)
+    // and for as long as it rests, again and again
+    expect(Math.min(...apart(hides))).toBeGreaterThan(195_000)
+    expect(Math.max(...apart(hides))).toBeLessThan(260_000)
     // where some set out from the same frame, and differ only in how long it stays hidden, it is any of them
     const alike: Course = { rounds: 1, clips: [clip('link'), clip('hide', 3), clip('hide', 9), clip('hide', 3), clip('hide', 3)] }
     const first = Array.from({ length: 300 }, () => choose(alike, leg, { ...past, hid: -Infinity }, 205_000, true, 205_000, random, c => c.at * 1000)!.clip)

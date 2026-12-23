@@ -438,11 +438,12 @@ const turnsOf = (order: number[], partOf: (frame: number) => number): Turn[] => 
 function held<T>(marks: [number, T][], length: number, cyclic: boolean, write: (v: T) => string, last?: T): { still?: string; keys?: string } {
   const list = marks.map(([t, v]) => [cyclic ? ((t % length) + length) % length : Math.min(length, Math.max(0, t)), v] as [number, T])
   list.sort((a, b) => a[0] - b[0])
+  const digits = length > 100_000 ? 3 : 4 // (in a long one, some thousands of marks)
   // two at the same moment: the later one given counts
   const at = new Map<string, T>()
   const first = cyclic ? list[list.length - 1] : list[0]
   if (first) at.set('0', first[1])
-  for (const [t, v] of list) at.set(fx((t / length) * 100, 4), v)
+  for (const [t, v] of list) at.set(fx((t / length) * 100, digits), v)
   if (last !== undefined) at.set('100', last)
   const byValue = new Map<string, string[]>()
   for (const [t, v] of at) {
@@ -469,22 +470,44 @@ function held<T>(marks: [number, T][], length: number, cyclic: boolean, write: (
  * (under what covers it); without `on` it fades in as it loads. `letters`: when it is laid out (see `later`).
  */
 export function loopDrawings(frames: string[], play: Play, ms: number, look: SvgLook, when: { begin: number; on?: number; letters?: number; thrown?: [number, number][] }, limit = SVG_LIMIT): Drawing[] {
-  return partsOf(film(frames, look), play, ms, look, when, limit)
+  return allOf(partsOf(film(frames, look), play, ms, look, when, limit))
+}
+
+/** The same a step at a time, for one of dozens of drawings: they take a while. */
+export function* loopSteps(frames: string[], play: Play, ms: number, look: SvgLook, when: Plan, limit = SVG_LIMIT): Generator<void, Drawing[], void> {
+  const f = film(frames, look)
+  yield
+  return yield* partsOf(f, play, ms, look, when, limit)
+}
+
+/** What some steps come to, all at once. */
+function allOf<T>(steps: Generator<void, T, void>): T {
+  for (;;) {
+    const step = steps.next()
+    if (step.done) return step.value
+  }
 }
 
 /** When a set of drawings plays, in ms of the change (see `loopDrawings`); `end`: when it is over, and out of sight. `thrown`: how far to the side, and down, each of the first frames of its intro is. */
 type Plan = { begin: number; on?: number; letters?: number; end?: number; thrown?: [number, number][] }
 
-function partsOf(f: Film, play: Play, ms: number, look: SvgLook, when: Plan, limit: number): Drawing[] {
+/** How often it is tried to cut a film by how long its drawings came out. */
+const CUTS = 4
+
+function* partsOf(f: Film, play: Play, ms: number, look: SvgLook, when: Plan, limit: number): Generator<void, Drawing[], void> {
   const sizes = f.strips.map(x => x.length + 40) // (`still` goes in each, and is short)
+  // (and when it is on, each time: little, but a long swim has some a hundred times)
+  for (const order of [play.intro, play.loop]) for (const i of order) sizes[i]! += 8
   // What is seen but once, where it has frames of its own, has drawings of its own: they then have but one thing to do, and no hand-over is a near one.
   const own = play.intro.reduce((a, b) => Math.max(a, b), -1) + 1
   const apart = own > 0 && play.loop.every(i => i >= own)
+  /** What a drawing has besides its frames, once some have been tried. */
+  let extra: number | null = null
   /** The frames from `a` to `b` in drawings of about the same size, `more` than the fewest that might do: where each begins. */
   const cut = (a: number, b: number, more: number) => {
     const total = sizes.slice(a, b).reduce((x, y) => x + y, 0)
     // (unless it is all in one, each has some of the next one's frames as well)
-    const room = Math.max(limit / 2, limit - (spareOf(ms) * total) / Math.max(1, b - a))
+    const room = Math.max(limit / 2, limit - (extra ?? (spareOf(ms) * total) / Math.max(1, b - a)))
     const n = (total <= limit && !apart ? 1 : Math.max(1, Math.ceil(total / room))) + more
     const cuts = [a]
     let run = 0
@@ -494,10 +517,31 @@ function partsOf(f: Film, play: Play, ms: number, look: SvgLook, when: Plan, lim
     }
     return cuts
   }
-  for (let more = 0; more < f.strips.length; more++) {
-    const cuts = apart ? [...cut(0, own, more), ...cut(own, f.strips.length, more)] : cut(0, f.strips.length, more)
-    const parts = cuts.map((_, p) => loopPart(f, play, ms, look, when, cuts, p))
-    if (parts.every(d => d(1000).length <= limit)) return parts
+  const plain = [...sizes]
+  for (let tries = 0; tries < f.strips.length; tries++) {
+    // (if it doesn't come out by that: evenly, in more and more of them)
+    if (tries === CUTS) {
+      sizes.splice(0, sizes.length, ...plain)
+      extra = null
+    }
+    const than = tries < CUTS ? Math.max(0, tries - 1) : tries - CUTS + 1, cuts = apart ? [...cut(0, own, than), ...cut(own, f.strips.length, than)] : cut(0, f.strips.length, than)
+    const partOf = partIn(cuts, f.strips.length), plays = joined(play, partOf, ms)
+    const turns = { intro: turnsOf(plays.intro, partOf), loop: turnsOf(plays.loop, partOf) }
+    const parts: Drawing[] = [], long: number[] = []
+    for (let p = 0; p < cuts.length; p++) {
+      parts.push(loopPart(f, plays, turns, ms, look, when, cuts, p))
+      long.push(parts[p]!(1000).length)
+      yield
+    }
+    if (long.every(n => n <= limit)) return parts
+    if (tries >= CUTS - 1) continue
+    // too long, some of them: cut again, now that it is known how much there is in each besides its frames: so much in any, and more on those that are on more often
+    const to = (p: number) => cuts[p + 1] ?? f.strips.length
+    const more = cuts.map((from, p) => long[p]! - sizes.slice(from, to(p)).reduce((x, y) => x + y, 0)), least = Math.min(...more)
+    cuts.forEach((from, p) => {
+      for (let i = from; i < to(p); i++) sizes[i]! += (more[p]! - least) / (to(p) - from)
+    })
+    extra = least
   }
   return []
 }
@@ -521,7 +565,7 @@ function onCells(frames: Placed[], { s: size, ox, oy }: Placed): string[] {
 export function flightDrawings(frames: Placed[], ms: number, look: SvgLook, bloom: number, end: number, still?: Placed, limit = SVG_LIMIT): Drawing[] {
   if (still) {
     // on the cells of the loops it goes between, and drawn as they are: so what stands still is the very same in all three, to the pixel
-    return partsOf(film(onCells(frames, still), look, still.lines), { intro: frames.map((_, i) => i), loop: [frames.length - 1] }, ms, look, { begin: 0, on: 0, letters: LETTERS.takeoff, end }, limit)
+    return allOf(partsOf(film(onCells(frames, still), look, still.lines), { intro: frames.map((_, i) => i), loop: [frames.length - 1] }, ms, look, { begin: 0, on: 0, letters: LETTERS.takeoff, end }, limit))
   }
   const strips = frames.map(({ s, ox, oy, lines }) => {
     const c2 = centerOf([lines.join('\n')])
@@ -529,13 +573,13 @@ export function flightDrawings(frames: Placed[], ms: number, look: SvgLook, bloo
   })
   const f: Film = { strips, step: FRAME.height, fit: 1, place: 'scale(1)', inner: '', w: FRAME.width, h: FRAME.height, x0: 0, glow: glowOf(look.glow, bloom) }
   const last = frames.length - 1
-  return partsOf(f, { intro: frames.map((_, i) => i), loop: [last] }, ms, look, { begin: 0, on: 0, letters: LETTERS.takeoff, end }, limit)
+  return allOf(partsOf(f, { intro: frames.map((_, i) => i), loop: [last] }, ms, look, { begin: 0, on: 0, letters: LETTERS.takeoff, end }, limit))
 }
 
 /** A shift as drawings, as `flightDrawings` has a flight: its frames all lie on the same cells, as a loop's do, so what stands still in them is drawn once. */
 export function shiftDrawings(frames: Placed[], ms: number, look: SvgLook, end: number, limit = SVG_LIMIT): Drawing[] {
   const last = frames.length - 1
-  return partsOf(film(onCells(frames, frames[0]!), look, undefined, frames[last]!.c2), { intro: frames.map((_, i) => i), loop: [last] }, ms, look, { begin: 0, on: 0, letters: LETTERS.takeoff, end }, limit)
+  return allOf(partsOf(film(onCells(frames, frames[0]!), look, undefined, frames[last]!.c2), { intro: frames.map((_, i) => i), loop: [last] }, ms, look, { begin: 0, on: 0, letters: LETTERS.takeoff, end }, limit))
 }
 
 /**
@@ -677,13 +721,14 @@ function joined({ intro, loop }: Play, partOf: (frame: number) => number, ms: nu
   return { intro: [...intro, ...Array.from({ length: at }, (_, i) => loop[i % loop.length]!)], loop: loop.map((_, i) => loop[(at + i) % loop.length]!) }
 }
 
-function loopPart(f: Film, plays0: Play, ms: number, look: SvgLook, when: Plan, cuts: number[], p: number): Drawing {
-  const partOf = (frame: number) => {
-    let k = cuts.length - 1
-    while (k > 0 && cuts[k]! > frame) k--
-    return k
-  }
-  const play = joined(plays0, partOf, ms)
+/** Which of the drawings that begin with the frames `cuts` has a frame, of `n`. */
+function partIn(cuts: number[], n: number) {
+  const of = new Uint16Array(n)
+  cuts.forEach((from, k) => of.fill(k, from))
+  return (frame: number) => of[frame]!
+}
+
+function loopPart(f: Film, play: Play, turnsIn: { intro: Turn[]; loop: Turn[] }, ms: number, look: SvgLook, when: Plan, cuts: number[], p: number): Drawing {
   const first = cuts[p]!
   const end = cuts[p + 1] ?? f.strips.length
   /** What it draws: its own frames, and those it plays on with. */
@@ -709,7 +754,7 @@ function loopPart(f: Film, plays0: Play, ms: number, look: SvgLook, when: Plan, 
 
   /** When this drawing shows what, over one of the two orders, and which of its frames follow each other while it is seen. */
   const marks = (order: number[], cyclic: boolean) => {
-    const turns = turnsOf(order, partOf)
+    const turns = cyclic ? turnsIn.loop : turnsIn.intro
     const mine = turns.map((t, i) => ({ ...t, i })).filter(t => t.part === p)
     const moves: [number, number][] = []
     const shows: [number, number][] = []

@@ -6,7 +6,9 @@
 // little push or some treading of water. So at any moment the
 // app has a loop, which goes round and round by itself if nothing more ever comes, and now and then the mod
 // sends the next clip with the round it ends in: several of them at a time while it is busy, since only what
-// is sent at once is on one clock (see `goOn` in register.tsx). Going the other way is all of it in a mirror.
+// is sent at once is on one clock (see `goOn` in register.tsx). At rest for long, it is sent a long swim of many
+// things at once (see `wander`), that goes on by itself for as long as nothing else comes. Going the other way is
+// all of it in a mirror.
 
 export type Clip = {
   kind: 'link' | 'turn' | 'touch' | 'face' | 'push' | 'tread' | 'lunge' | 'grab' | 'stalk' | 'ambush' | 'hide'
@@ -24,19 +26,25 @@ export type Course = { rounds: number; clips: Clip[]; /** So much faster it is a
 /** A stretch of one film (a round, or a clip: see `shown`): `n` frames of it, from the frame `at` on, in a mirror or not. */
 export type Part = { file: number; at: number; n: number; flip: boolean }
 /** What is on: some parts, one after another, and then a round, from the frame `into` on, round and round. */
-export type Leg = { parts: Part[]; round: number; flip: boolean; into: number }
+export type Leg = { parts: Part[]; round: number; flip: boolean; into: number; /** Of a long swim: it never comes to that round, but goes on from this place of it again, and so on for ever. */ again?: number }
 
 /** How many frames it is before a leg comes to its round. */
 export const lengthOf = (leg: Leg) => leg.parts.reduce((n, p) => n + p.n, 0)
 
 const wrapped = (f: number, length: number) => ((f % length) + length) % length
 
+/** A place of a leg, or, of one that goes on again and again, that of its first time through. */
+const folded = (leg: Leg, place: number) => {
+  const n = leg.again === undefined ? Infinity : lengthOf(leg)
+  return place < n ? place : leg.again! + ((place - leg.again!) % (n - leg.again!))
+}
+
 /**
  * What a leg shows at `place`, counted in frames from its beginning: a frame of a round (`file`: which of them), or of a clip (which of those, counted on from
  * the rounds). A round is `length` frames long. Before a clip that it begins with comes the round that sets out from.
  */
 export function shown(course: Course, leg: Leg, place: number, length: number): { file: number; frame: number; flip: boolean } {
-  let left = place
+  let left = folded(leg, place)
   for (const { file, at, n, flip } of leg.parts) {
     if (left >= n) {
       left -= n
@@ -49,8 +57,12 @@ export function shown(course: Course, leg: Leg, place: number, length: number): 
   return { file: leg.round, frame: wrapped(leg.into + left, length), flip: leg.flip }
 }
 
-/** What a leg shows from the place `a` until `b`, as parts. */
+/** What a leg shows from the place `a` until `b`, as parts. (Of one that goes on again and again, both are of the same time through.) */
 export function between(leg: Leg, a: number, b: number, length: number): Part[] {
+  if (leg.again !== undefined && b > lengthOf(leg)) {
+    const end = folded(leg, b - 1) + 1
+    return between(leg, a + end - b, end, length)
+  }
   const parts: Part[] = []
   let begins = 0
   for (const p of [...leg.parts, { file: leg.round, at: leg.into, n: Infinity, flip: leg.flip }]) {
@@ -65,6 +77,15 @@ export function between(leg: Leg, a: number, b: number, length: number): Part[] 
 export function since(leg: Leg, a: number, length: number): Leg {
   const n = lengthOf(leg)
   return a >= n ? { ...leg, parts: [], into: wrapped(leg.into + a - n, length) } : { ...leg, parts: between(leg, a, n, length) }
+}
+
+/** Where a long swim is at `place`, for something else to go on from there: only what it is just doing, and the round that this ends in; and the place in that. */
+export function leaves(course: Course, leg: Leg, place: number): { leg: Leg; from: number } {
+  let from = folded(leg, place)
+  const part = leg.parts.find(p => from < p.n || ((from -= p.n), false))!
+  const clip = course.clips[part.file - course.rounds]
+  if (!clip) return { leg: { parts: [], round: part.file, flip: part.flip, into: part.at }, from }
+  return { leg: { parts: [part], round: clip.to, flip: clip.kind === 'turn' ? !part.flip : part.flip, into: clip.into }, from }
 }
 
 /** A leg that goes on with a clip, once it has been on its round for `waits` frames more. A turn comes out the other way round. */
@@ -84,7 +105,7 @@ export function did(course: Course, past: Past, clip: number, at: number, ms: nu
   if (kind === 'turn') now.turned = at
   if (kind === 'touch') now.touched = at
   if (kind === 'push' || kind === 'tread') now.worked = at
-  if (kind === 'lunge' || kind === 'grab' || kind === 'stalk' || kind === 'ambush') now.lunged = at + n * ms
+  if (isHunt(kind)) now.lunged = at + n * ms
   if (kind === 'hide') now.hid = at
   return now
 }
@@ -109,42 +130,112 @@ const TOUCHES = 70 * S
 const WORKS = { rest: 30 * S, busy: 11 * S } as const
 /** Nor so soon after the last thing it hunted, as it forages. */
 const HUNTS = 8 * S
-/** How likely it is to go after something in each of its ways: a lunge with one arm; something it has to tug loose with two; most often, that lunge out of hiding (`stalk`), and seldom the two arms out of there (`ambush`). */
-const WAYS = { lunge: 1.5, grab: 3.2, stalk: 9, ambush: 5 } as const
-/** It hides once it has been at rest for so long, and then again now and then, not before so long since the last time. */
-export const HIDES = { first: 210 * S, again: 300 * S } as const
+/**
+ * How much of its hunting is done in each of its ways: with one arm, a lunge, or with two, for something that it has to tug loose; and either in the open, or
+ * out of hiding (`stalk`: one arm, `ambush`: two). Two arms half as often as one, and seven times out of ten hidden first, whichever it is.
+ */
+export const WAYS = { lunge: 0.2, stalk: 0.467, grab: 0.1, ambush: 0.233 } as const
+const isHunt = (kind: Clip['kind']): kind is keyof typeof WAYS => kind in WAYS
+/** How keen it is on that, against all else that it may do. */
+const HUNGRY = 24
+/** It hides once it has been at rest for so long, and then again so long after the last time, for as long as it rests. */
+export const HIDES = { first: 210 * S, again: 200 * S } as const
 
 /**
  * What comes next, and how long to wait for it at the least: by chance, but seldom the same as the last time, and nothing that it has only
- * just done. `calm`: at rest; only then does it feel the side, and it seldom works its arms. `long`: for how long it has been so: the longer,
- * the more it takes its time. `late`: how long after that wait the round comes to where a clip sets out: while it thinks, one that is soon is likelier.
+ * just done. `calm`: at rest; only then does it feel the side, and it seldom works its arms. `long`: for how long it has been so. `late`: how long after that wait the round comes to where a clip sets out: while it thinks, one that is soon is likelier.
  */
 export function choose(course: Course, leg: Leg, past: Past, now: number, calm: boolean, long: number, random: () => number, late: (clip: Clip, wait: number) => number = () => 0): { clip: number; wait: number } | null {
   const [least, most] = faces(course, leg.round) ? STAYS.facing : calm ? STAYS.rest : STAYS.busy
-  const wait = (least + (most - least) * random()) * (calm ? Math.min(2, 1 + long / (900 * S)) : 1)
+  const wait = least + (most - least) * random()
   // at rest for long enough, or about to be: then it hides, as soon as the round comes to where it can
-  const until = HIDES.first - long, hid = past.hid >= now - long
-  if (calm && !hid && until < wait + 5 * S) {
+  const until = past.hid >= now - long ? past.hid + HIDES.again - now : HIDES.first - long
+  if (calm && until < wait + 5 * S) {
     const soon = course.clips.map((c, i) => ({ c, i })).filter(({ c }) => c.kind === 'hide' && c.from === leg.round).map(x => ({ ...x, late: late(x.c, Math.max(0, until)) })).sort((a, b) => a.late - b.late)
     // (there may be some that differ only in how long it stays hidden: any of them)
     const any = soon.filter(x => x.late === soon[0]!.late)
     if (any.length) return { clip: any[Math.floor(random() * any.length)]!.i, wait: Math.max(0, until) }
+    // not from here: then it is off to where it can
+    const ways = course.clips.flatMap((c, i) => (c.from === leg.round && course.clips.some(d => d.kind === 'hide' && d.from === c.to) ? [i] : []))
+    if (ways.length) return { clip: ways[Math.floor(random() * ways.length)]!, wait: Math.min(wait, Math.max(0, until)) }
   }
+  const eager = (c: Clip, i: number) => (past.last === i ? 0.3 : 1) * (calm ? 1 : Math.exp(-late(c, wait) / (5 * S)))
+  /** Of its ways to hunt each has its share, however many clips there are of it here, and however long until one of them. */
+  const share = (c: Clip, i: number, way: keyof typeof WAYS) => (WAYS[way] * eager(c, i)) / course.clips.reduce((n, d, k) => (d.kind === way && d.from === c.from ? n + eager(d, k) : n), 0)
   const likely = course.clips.map((c, i) => {
     if (c.from !== leg.round) return 0
-    if (c.kind === 'hide') return calm && hid && now - past.hid > HIDES.again ? 1.5 / course.clips.filter(d => d.kind === 'hide' && d.from === c.from).length : 0
-    const again = (past.last === i ? 0.3 : 1) * (calm ? 1 : Math.exp(-late(c, wait) / (5 * S)))
+    if (c.kind === 'hide') return 0 // (in its own time: see above)
+    const again = eager(c, i)
     if (c.kind === 'touch') return calm && now - past.touched > TOUCHES ? 3 * again : 0
     if (c.kind === 'face') return (calm ? 3.6 : 0.9) * again
     if (c.kind === 'turn') return now - past.turned > TURNS ? (calm ? 3.8 : 2.6) * again : 0
     if (c.kind === 'push' || c.kind === 'tread') return now - past.worked > (calm ? WORKS.rest : WORKS.busy) ? (calm ? 1.7 : 1.6) * again : 0
-    if (c.kind === 'lunge' || c.kind === 'grab' || c.kind === 'stalk' || c.kind === 'ambush') return now - past.lunged > HUNTS ? WAYS[c.kind] * again : 0
+    if (isHunt(c.kind)) return now - past.lunged > HUNTS ? HUNGRY * share(c, i, c.kind) : 0
     return again
   })
   let left = random() * likely.reduce((a, b) => a + b, 0)
   const clip = likely.findIndex(l => l > 0 && (left -= l) <= 0)
   return clip < 0 ? null : { clip, wait }
 }
+
+/** So many times it hides in a long swim until that begins again: some nine minutes; in one in which it faces us, half of that. */
+const HIDDEN = { side: 2, about: 1 } as const
+
+/**
+ * A long swim, to go on with once it has come out of hiding (`leg`: the round it is on then), in `n` frames of a round: from there it feels the side, goes
+ * off the other way and comes back, and hides, each a few times, in no order and after waits that are never the same; and it ends as it comes out
+ * of hiding once more, just where it began. So it can go on for ever by itself: the mod sends nothing more, and may be asleep, as it is in the
+ * cloud some minutes after the last word.
+ *
+ * Whatever it does again is the same film again, which costs next to nothing; so of each kind there is but one, taken by chance, and as few in all as will
+ * do (the app has it all at once). `about`: it goes off by way of facing us, and doesn't feel the side in this one. `clips`: which clip begins at which place of it.
+ */
+export function wander(course: Course, hide: number, { round, into, flip }: Leg, length: number, ms: number, random: () => number, about = false): { leg: Leg; clips: { clip: number; at: number }[] } {
+  const any = <T,>(of: T[]): T | undefined => of[Math.floor(random() * of.length)]
+  const index = (kinds: Clip['kind'][], from: number) => course.clips.flatMap((c, i) => (kinds.includes(c.kind) && c.from === from ? [i] : []))
+  /** The ways off and back again, the way round it was. */
+  const trips: number[][] = []
+  const go = (at: number, way: number[]) => {
+    const turns = way.filter(i => course.clips[i]!.kind === 'turn').length
+    if (turns === 2 && at === round) trips.push(way)
+    if (turns < 2 && way.length < 3) for (const i of index(['turn', 'face'], at)) go(course.clips[i]!.to, [...way, i])
+  }
+  go(round, [])
+  const shows = (way: number[]) => way.some(i => faces(course, course.clips[i]!.to))
+  if (!trips.some(shows)) about = false
+  const those = trips.filter(way => shows(way) === about)
+  const trip = any(those.length ? those : trips), touch = any(about ? [] : index(['touch'], round))
+  let leg: Leg = { parts: [], round, into, flip }, n = 0, last: 'trip' | 'touch' | null = null, touched = -Infinity
+  const clips: { clip: number; at: number }[] = []
+  /** Goes on with a clip, once it has been on its round for so long at the least. */
+  const then = (clip: number, wait: number) => {
+    const waits = Math.round(wait / ms), at = waits + wrapped(course.clips[clip]!.at - leg.into - waits, length)
+    leg = after(course, leg, clip, at)
+    clips.push({ clip, at: n + at })
+    n += at + course.clips[clip]!.n
+  }
+  const some = ([least, most]: readonly [number, number]) => least + (most - least) * random()
+  for (let k = 0; k < HIDDEN[about ? 'about' : 'side']; k++) {
+    const began = n, until = n + (HIDES.again + 60 * S * random()) / ms
+    for (;;) {
+      const wait = some(STAYS.rest)
+      const goes: number = trip ? (last === 'trip' ? 1.6 : 3) : 0
+      // (once at the least each time between two hidings)
+      const feels: number = touch === undefined || (n - touched) * ms < TOUCHES ? 0 : last === 'trip' && touched < began ? 100 : 4
+      if (n + wait / ms >= until || !(goes + feels)) break
+      last = random() * (goes + feels) < goes ? 'trip' : 'touch'
+      // (away from its round only until the next clip there: that is all there is of the others)
+      if (last === 'trip') trip!.forEach((i, j) => then(i, j ? 5 * S : wait))
+      else then(touch!, wait)
+      if (last === 'touch') touched = n
+    }
+    then(hide, Math.max(STAYS.rest[0], (until - n) * ms))
+  }
+  return { leg: { ...leg, again: 0 }, clips }
+}
+
+/** Of a clip in which it hides: from which frame on, and until how many before its end, it lies so still that every third picture does. */
+export const HIDDEN_FROM = 180, HIDDEN_TO = 110
 
 // Out of a murmuration it comes as if in the middle of a stroke: at its own calm pace, after all that flew, it looked as if it
 // stood still for a moment. So it is quick as it lands, and glides out into its pace.
