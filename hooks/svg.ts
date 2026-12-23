@@ -372,8 +372,14 @@ const LATE = 200
 /** The same between drawings that each play for a good while: there is time for more, and with others loading meanwhile the next was once later than that, and once, as the pane had just opened, later than 500. */
 const LATER = 900
 const LONG_TURN = 1500
-/** How long before the first turn of a loop, after its intro, a drawing is ready for it. */
-const READY = 60
+/**
+ * How the drawings of one loop hand over to each other. Each has a clock of its own, that starts with its first picture; with a dozen of them
+ * loading at once some start up to a few tenths of a second after the others, and there is no way to set them. Where one took over from another
+ * all at once, that was a hop by as much. So a drawing plays on past its turn, for SPARE and HAND, and the change is a soft one while both of
+ * them move: what is on top comes in over HAND ms, or goes over as long after SPARE.
+ */
+const HAND = 170
+const SPARE = 130
 /** How long before its first turn one of many drawings is laid out. */
 const SOON = 1100
 /** How long before its turn a drawing is there to be painted, at the most: out of sight, under another or off to the side. */
@@ -386,6 +392,8 @@ type Turn = { part: number; from: number; to: number } // places in the order, `
  * wait in its place, as in `faint`: that is for what a drawing starts with.)
  */
 const WAITS = 2
+/** Coming in from here on, evenly, up to the next mark; and going. */
+const RISES = 3, FALLS = 4
 const ASIDE = FRAME.width * 2 + 40
 
 const turnsOf = (order: number[], partOf: (frame: number) => number): Turn[] => {
@@ -428,11 +436,11 @@ function held<T>(marks: [number, T][], length: number, cyclic: boolean, write: (
 /**
  * A loop as drawings that share a clock: a film strip of its distinct frames, cut into as many
  * drawings as its size takes, and one step animation that shows them in `play`'s order. However
- * long the order, a frame is written once.
+ * long the order, a frame is written once, and those just after a drawing's turn once more, in that (see HAND).
  *
  * The drawings lie one over another, each on its own background, and take turns. The two are
- * drawn by separate pages that may be a picture apart, so a hand-over is never left to both at
- * once: whichever is on top comes or goes exactly on time, and the one under it is ready a moment
+ * drawn by separate pages that may be some pictures apart, so a hand-over is never left to both at
+ * once: whichever is on top comes or goes, softly, and the one under it is there a moment
  * before, or stays a moment after, where that can't be seen.
  *
  * It begins `begin` ms into the change, on the first frame until then, and turns up at `on`
@@ -447,10 +455,15 @@ type Plan = { begin: number; on?: number; letters?: number; end?: number }
 
 function partsOf(f: Film, play: Play, ms: number, look: SvgLook, when: Plan, limit: number): Drawing[] {
   const sizes = f.strips.map(x => x.length + 40) // (`still` goes in each, and is short)
+  // What is seen but once, where it has frames of its own, has drawings of its own: they then have but one thing to do, and no hand-over is a near one.
+  const own = play.intro.reduce((a, b) => Math.max(a, b), -1) + 1
+  const apart = own > 0 && play.loop.every(i => i >= own)
   /** The frames from `a` to `b` in drawings of about the same size, `more` than the fewest that might do: where each begins. */
   const cut = (a: number, b: number, more: number) => {
     const total = sizes.slice(a, b).reduce((x, y) => x + y, 0)
-    const n = Math.max(1, Math.ceil(total / limit)) + more
+    // (unless it is all in one, each has some of the next one's frames as well)
+    const room = Math.max(limit / 2, limit - (spareOf(ms) * total) / Math.max(1, b - a))
+    const n = (total <= limit && !apart ? 1 : Math.max(1, Math.ceil(total / room))) + more
     const cuts = [a]
     let run = 0
     for (let i = a; i < b - 1 && cuts.length < n; i++) {
@@ -459,9 +472,6 @@ function partsOf(f: Film, play: Play, ms: number, look: SvgLook, when: Plan, lim
     }
     return cuts
   }
-  // What is seen but once, where it has frames of its own, has drawings of its own: they then have but one thing to do, and no hand-over is a near one.
-  const own = play.intro.reduce((a, b) => Math.max(a, b), -1) + 1
-  const apart = own > 0 && play.loop.every(i => i >= own)
   for (let more = 0; more < f.strips.length; more++) {
     const cuts = apart ? [...cut(0, own, more), ...cut(own, f.strips.length, more)] : cut(0, f.strips.length, more)
     const parts = cuts.map((_, p) => loopPart(f, play, ms, look, when, cuts, p))
@@ -625,71 +635,126 @@ function film(frames: string[], look: SvgLook, stands?: string[], middle?: numbe
   return made
 }
 
-function loopPart(f: Film, play: Play, ms: number, look: SvgLook, when: Plan, cuts: number[], p: number): Drawing {
+/** How many frames a drawing plays on for after its turn, if the next one's turn is as long. */
+const spareOf = (ms: number) => Math.ceil((HAND + SPARE) / ms)
+
+/**
+ * The same order, with as much of the loop played along with the intro that the one goes over into the other in the midst of a drawing's turn,
+ * and in the first one that is long enough for whatever goes on around a hand-over to be over by then, and not to have begun again. Where none is, in the
+ * midst of the longest, but not before what the intro ended in is over: so what goes on just then is the same in both.
+ */
+function joined({ intro, loop }: Play, partOf: (frame: number) => number, ms: number): Play {
+  if (!intro.length) return { intro, loop }
+  const turns = turnsOf(loop, partOf), before = spareOf(ms) + Math.ceil(LATER / ms), after = Math.ceil(AHEAD / ms) + 1, long = (t: Turn) => t.to - t.from
+  if (turns.length === 1 && turns[0]!.part === partOf(intro[intro.length - 1]!)) return { intro, loop }
+  const good = turns.find(t => long(t) > before + after)
+  const later = turns.filter(t => t.from + (long(t) >> 1) >= before), turn = good ?? (later.length ? later : turns).reduce((a, b) => (long(b) > long(a) ? b : a))
+  let at = good ? turn.from + before : turn.from + (long(turn) >> 1)
+  while (at < before) at += loop.length
+  return { intro: [...intro, ...Array.from({ length: at }, (_, i) => loop[i % loop.length]!)], loop: loop.map((_, i) => loop[(at + i) % loop.length]!) }
+}
+
+function loopPart(f: Film, plays0: Play, ms: number, look: SvgLook, when: Plan, cuts: number[], p: number): Drawing {
   const partOf = (frame: number) => {
     let k = cuts.length - 1
     while (k > 0 && cuts[k]! > frame) k--
     return k
   }
+  const play = joined(plays0, partOf, ms)
   const first = cuts[p]!
   const end = cuts[p + 1] ?? f.strips.length
+  /** What it draws: its own frames, and those it plays on with. */
+  const has = Array.from({ length: end - first }, (_, i) => first + i)
+  const nth = new Map(has.map((frame, i) => [frame, i]))
   let place: number[] = [] // of its frames on the strip: see `arrange`
   /** Slides the strip to a frame; HOME, where the other of the two orders has it. */
   const HOME = -1
-  const move = (frame: number) => `transform:translateY(${frame === HOME ? 0 : fx(-place[frame - first]! * f.step, 3)}px)`
-  const show = (on: number) => (on === WAITS ? `opacity:1;transform:translateX(${ASIDE}px)` : `opacity:${on};transform:translateX(0px)`)
+  const move = (frame: number) => `transform:translateY(${frame === HOME ? 0 : fx(-place[nth.get(frame)!]! * f.step, 3)}px)`
+  const show = (on: number) =>
+    on === WAITS ? `opacity:1;transform:translateX(${ASIDE}px)`
+      : on === RISES || on === FALLS ? `opacity:${on === RISES ? FAINT : 1};transform:translateX(0px);animation-timing-function:linear`
+      : `opacity:${on};transform:translateX(0px)`
   const length = play.loop.length * ms
   const lead = play.intro.length * ms
 
   /** When this drawing shows what, over one of the two orders, and which of its frames follow each other while it is seen. */
-  const marks = (order: number[], cyclic: boolean, nextPart?: number) => {
+  const marks = (order: number[], cyclic: boolean) => {
     const turns = turnsOf(order, partOf)
     const mine = turns.map((t, i) => ({ ...t, i })).filter(t => t.part === p)
     const moves: [number, number][] = []
     const shows: [number, number][] = []
     const runs: number[][] = []
     const round = cyclic && turns.length > 1
+    const whole = order.length * ms
     const lasts = (t: Turn) => (t.to - t.from) * ms
+    /** The turns after its `i`th, up to its next one: each with how long after the end of the `i`th it begins, and its end. */
+    const until = (i: number) => {
+      const list: { part: number; from: number; to: number }[] = []
+      for (let j = i + 1, gone = 0; j < i + turns.length + (round ? 1 : 0); j++) {
+        const t = turns[j] ?? (round ? turns[j - turns.length] : undefined)
+        if (!t) break
+        list.push({ part: t.part, from: gone, to: (gone += lasts(t)) })
+        if (t.part === p) break
+      }
+      return list
+    }
+    /** How many frames it plays on for after its `i`th turn: as many as there are to spare, and until what is to cover it then has come in; but no more than until it is on again. */
+    const spare = (i: number) => {
+      const list = until(i), end = list[list.length - 1]
+      if (!end) return 0
+      const most = Math.round((end.part === p ? end.from : end.to) / ms)
+      let n = spareOf(ms)
+      for (const [j, t] of list.entries()) if (t.from < n * ms - 0.1 && t.part > (list[j - 1]?.part ?? p)) n = Math.max(n, Math.round(t.from / ms) + spareOf(ms))
+      return Math.min(n, most)
+    }
     /** Whether, after its `i`th turn, it may stay until the next: when that comes soon, and all that is seen until then covers it. */
     const stays = (i: number) => {
-      let gone = 0
-      for (let j = i + 1; j < i + turns.length + (round ? 1 : 0); j++) {
-        const t = turns[j] ?? (round ? turns[j - turns.length] : undefined)
-        if (!t) return false
-        if (t.part === p) return gone <= AHEAD + LATE
-        if (t.part < p) return false
-        gone += lasts(t)
-      }
-      return false
+      const list = until(i), again = list[list.length - 1], more = spare(i) * ms
+      return again?.part === p && again.from <= more + AHEAD + LATE && list.every(t => t.part >= p || t.to <= more + 0.1)
+    }
+    /** From `from` to `to` it comes, or goes. (Where the loop begins anew in the midst of that, at once: it can't be told in one go.) */
+    const fade = (from: number, to: number, on: number) => {
+      const split = to - from < 1 || (cyclic ? Math.floor(from / whole + 1e-9) !== Math.ceil(to / whole - 1e-9) - 1 : to > whole + 1e-6)
+      if (!split) shows.push([from, on === 1 ? RISES : FALLS])
+      shows.push([split && on === 1 ? from : to, on])
     }
     mine.forEach((t, k) => {
       const [from, to] = [t.from * ms, t.to * ms]
       const last = turns[t.i - 1] ?? (round ? turns[turns.length - 1] : undefined)
-      const next = turns[t.i + 1] ?? (round ? turns[0] : undefined)
+      const more = spare(t.i)
       // when it was seen before, and from then on has time to get to where it begins this time
       const was = mine[k - 1] ?? (round ? mine[mine.length - 1] : undefined)
-      const left = was ? was.to * ms - (k ? 0 : length) : -Infinity
+      const left = was ? (was.to + spare(was.i)) * ms - (k ? 0 : whole) : -Infinity
       // It is there for a while before it is seen, to be painted: under the one whose turn it is until then, if that covers
-      // it, or off to the side. On top it then comes and goes just in time; from under another it goes a little late.
-      const ahead = last ? Math.min(AHEAD, lasts(last), (from - left) / 2) : 0
+      // it (as it does once it has come in itself), or off to the side. On top it then comes just in time; from under another it goes a little late.
+      const ahead = last ? Math.max(0, Math.min(AHEAD, last.part > p ? lasts(last) - HAND - SPARE : lasts(last), (from - left) / 2)) : 0
       moves.push([!last ? from : was ? Math.min(left + (from - left > LONG_TURN ? LATER : LATE) + 10, from - ahead) : 0, order[t.from]!])
-      for (let j = t.from + 1; j < t.to; j++) moves.push([j * ms, order[j]!])
-      runs.push(order.slice(t.from, t.to))
+      const run = [...order.slice(t.from, t.to), ...Array.from({ length: cyclic ? more : Math.min(more, order.length - t.to) }, (_, j) => order[(t.to + j) % order.length]!)]
+      run.forEach((frame, j) => { if (j) moves.push([from + j * ms, frame]) })
+      runs.push(run)
       if (!last) shows.push([0, 1])
       else if (!was || !stays(was.i)) {
-        if (last.part < p) shows.push([from - ahead, WAITS])
-        shows.push([last.part < p ? from : from - ahead, 1])
+        if (last.part < p) {
+          shows.push([from - ahead, WAITS])
+          fade(from, from + Math.min(HAND, lasts(t)), 1)
+        } else shows.push([from - ahead, 1])
       }
-      if (!next && (nextPart === undefined || nextPart === p)) return
-      if (!stays(t.i)) shows.push([to + (next && next.part > p ? Math.min(lasts(next) > LONG_TURN ? LATER : LATE, lasts(next)) : 0), 0])
+      const then = until(t.i), over = more * ms
+      if (!then.length || stays(t.i)) return
+      // what is on when it has played on: if that covers it, it stays a while longer, but no longer than it is covered
+      const on = then.findIndex(n => n.to > over + 0.1), below = then.findIndex((n, j) => j >= on && n.part <= p)
+      if (on >= 0 && then[on]!.part < p) fade(to + Math.max(0, over - HAND), to + over, 0)
+      else shows.push([to + Math.min(over + (then[Math.max(0, on)]!.to - over > LONG_TURN ? LATER : LATE), below < 0 ? Infinity : then[below]!.from), 0])
     })
     if (cyclic && turns.length === 1 && runs[0]) runs[0].push(order[0]!)
     return { turns, moves, shows, runs }
   }
 
   const loop = marks(play.loop, true)
-  const intro = play.intro.length ? marks(play.intro, false, partOf(play.loop[0]!)) : null
-  place = arrange(end - first, [...(intro?.runs ?? []), ...loop.runs].map(run => run.map(frame => frame - first)))
+  const intro = play.intro.length ? marks(play.intro, false) : null
+  const runs = [...(intro?.runs ?? []), ...loop.runs]
+  for (const frame of runs.flat()) if (!nth.has(frame)) nth.set(frame, has.push(frame) - 1)
+  place = arrange(has.length, runs.map(run => run.map(frame => nth.get(frame)!)))
   const shared = cuts.length > 1
   const wait = lead
   let css = ''
@@ -702,29 +767,17 @@ function loopPart(f: Film, play: Play, ms: number, look: SvgLook, when: Plan, cu
     } else if (h.still) css += `#${id}{${h.still}}`
   }
   if (intro) {
-    const next = partOf(play.loop[0]!)
-    // the loop's first drawing gets ready as the intro ends; from there on the loop's own animations rule
-    const last = intro.turns[intro.turns.length - 1]!.part
-    const fresh = next === p && p > last && !intro.runs.length // on top of what the intro ends in, and not seen yet: it needs time to be painted
-    if (next === p && last !== p) {
-      intro.moves.push([fresh ? Math.max(0, lead - AHEAD) : lead - READY, play.loop[0]!])
-      if (fresh) intro.shows.push([Math.max(0, lead - AHEAD), WAITS])
-      else if (p < last) intro.shows.push([lead - READY, 1])
-    }
-    // What the intro ends in, if it has no more to do after that, stays a little under the loop's first drawing, in case that is late.
-    const longer = last === p && next > p && !loop.moves.length ? Math.min(LATER, loop.turns[0]!.to * ms) : 0
-    if (longer) intro.shows = [...intro.shows.filter(([t, on]) => on || t < lead - 1), [lead + longer, 0]]
     if (!intro.moves.length) intro.moves.push([0, first])
     if (!intro.shows.length || !intro.shows.some(([t]) => t <= 0)) intro.shows.push([0, 0])
-    give('i', lead, held(intro.moves, lead, false, move, loop.moves.length ? HOME : intro.moves[intro.moves.length - 1]![1]))
+    give('i', lead, held(intro.moves, lead, false, move, play.loop.length > 1 && loop.moves.length ? HOME : intro.moves[intro.moves.length - 1]![1]))
     // one that has no part in what comes after stays out of sight then
-    if (shared) give('a', lead + longer, held(intro.shows, lead + longer, false, show, loop.moves.length ? 1 : 0))
+    if (shared) give('a', lead, held(intro.shows, lead, false, show, loop.moves.length ? 1 : 0))
   }
   if (play.loop.length > 1 && loop.moves.length) give('r', undefined, held(loop.moves, length, true, move))
   if (shared && (loop.moves.length || !intro?.runs.length)) give('b', undefined, loop.shows.length ? held(loop.shows, length, true, show) : { still: show(loop.moves.length ? 1 : 0) })
 
   let strip = ''
-  for (let i = first; i < end; i++) strip += `<g transform="translate(0 ${fx(place[i - first]! * f.step, 3)})">${f.strips[i]}</g>`
+  has.forEach((frame, i) => (strip += `<g transform="translate(0 ${fx(place[i]! * f.step, 3)})">${f.strips[frame]}</g>`))
   const defs = `<clipPath id="c"><rect x="${f.x0}" width="${f.w}" height="${f.h}"/></clipPath>${f.glow}`
   // The background comes in with the letters, not before them: when a busy page is late with those, what is under this shows a
   // little longer, and not an empty box. (Too faint to see, it is there from the start: what fades and moves has to have something in it.)
@@ -732,7 +785,9 @@ function loopPart(f: Film, play: Play, ms: number, look: SvgLook, when: Plan, cu
     `<g id="z"><g id="f"><g id="a"><g id="b"><g fill-opacity="${FAINT}">${backdrop(look.background)}</g><g class="H">${backdrop(look.background)}</g>` +
     `<g transform="${f.place}"><g${f.glow ? ' filter="url(#g)"' : ''}><g clip-path="url(#c)">${f.still ? `<g class="H">${f.still}</g>` : ''}<g id="i"><g id="r"><g class="H">${strip}</g></g></g></g></g></g>` +
     `</g></g></g></g>`
-  const still = lettering(look.ink) + apart('z') + css
+  // Never quite solid: a browser draws letters a little softer in what is solid than in what fades, so with each change from
+  // one drawing to the next their look changed for as long as it took.
+  const still = lettering(look.ink) + apart('z') + '#z{opacity:.999}' + css
   // Laid out one drawing after another; of many, each a while before its first turn, which may be long after the change.
   const turn = intro?.turns.find(t => t.part === p)?.from ?? play.intro.length + (loop.turns.find(t => t.part === p)?.from ?? 0)
   const letters = (at: number) => {

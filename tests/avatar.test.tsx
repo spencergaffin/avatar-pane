@@ -587,11 +587,11 @@ test('a course: it goes on from round to clip to round without a break, now one 
       up = await layersOf(ui)
     }
     const own = up.filter(l => !before.includes(l.id.split('-')[0]!))
-    return { flight: own.filter(l => isFlight(l.svg)).flatMap(l => names(l.svg)), loop: own.filter(l => !isFlight(l.svg)).flatMap(l => names(l.svg)) }
+    return { flight: own.filter(l => isFlight(l.svg)).flatMap(l => names(l.svg)), loop: [...new Set(own.filter(l => !isFlight(l.svg)).flatMap(l => names(l.svg)))] } // (each once: drawings have some of the next one's as well)
   }
   await pass(500)
   await avatar('squid')
-  await pass(7000)
+  await pass(8500)
   let up = await layersOf(ui)
   expect(changes(up).length).toBe(1)
   let on1 = names(up[0]!.svg)[0]!
@@ -622,7 +622,7 @@ test('a course: it goes on from round to clip to round without a break, now one 
     } else {
       expect(flight.concat(loop).every(f => (right(f) !== f) === flipped && right(f)[0] === file)).toBe(true)
     }
-    await pass(5000)
+    await pass(6500)
     up = await layersOf(ui)
     expect(changes(up).length).toBe(1)
   }
@@ -826,57 +826,79 @@ test('the dance: twists with one, two or three turns, the other way round first,
   expect([r(), r(), r()]).not.toEqual([chance(8)(), chance(8)(), chance(8)()])
 })
 
-test('a loop in several drawings shows the right frame at every moment, even when they are a picture apart', () => {
-  const frames = Array.from({ length: 30 }, (_, i) => `${String.fromCharCode(97 + (i % 26))}${i}`.padEnd(40, i % 2 ? 'x' : 'y'))
-  const all = frames.map((_, i) => i)
-  // the second: some frames are seen once, and only the others go round (see `once` in skins.ts)
-  for (const play of [dance({ clips: [10, 6, 14], round: 2 }, 3, 2, 3), { intro: all.slice(0, 12), loop: all.slice(12) }]) {
+test('a loop in several drawings goes on without a hop or a gap, though the clock of each may be a few tenths of a second off', { timeoutMs: 20000 }, () => {
+  const frames = Array.from({ length: 90 }, (_, i) => `${String.fromCharCode(97 + (i % 26))}${i}`.padEnd(400, i % 2 ? 'x' : 'y'))
+  const all = Array.from({ length: 64 }, (_, i) => i)
+  const plays = [
+    dance({ clips: [30, 18, 42], round: 6 }, 3, 2, 3),
+    { intro: all.slice(0, 20), loop: all.slice(20) }, // some are seen once, and only the others go round (see `once` in skins.ts)
+    { intro: [40, 42, 44, 46, 48, 50, 51], loop: [...all.slice(52), ...all.slice(0, 52)] }, // it lands quick at first, in the midst of a round
+    { intro: [], loop: all },
+    { intro: all, loop: [63] }, // as a flight is
+  ]
+  plays.forEach((play, which) => {
+    const some = which ? frames.slice(0, 64) : frames
     const ms = 1000 / 30
     const look = { background: '#04110b', ink: '#bdf7c8', mid: '', faint: '', ramp: null, glow: 0.25 }
-    const parts = loopDrawings(frames, play, ms, look, { begin: 200, on: 100 }, play.intro.length === 12 ? 4700 : 5600).map(d => d(500))
+    const parts = loopDrawings(some, play, ms, look, { begin: 200, on: 100 }, which ? 17000 : 30000).map(d => d(500))
     expect(parts.length).toBeGreaterThan(2)
     // each element's animation: how long, from when, and what it says when
     const timing = (svg: string, id: string) => {
       const m = new RegExp(`#${id}\\{animation:${id} ([\\d.]+)ms step-end ([\\d.]+)ms( infinite)?( both)?`).exec(svg)
       return m ? { whole: Number(m[1]), from: Number(m[2]), again: !!m[3], keys: keys(svg, id) } : null
     }
-    const says = (a: ReturnType<typeof timing>, t: number, base: string, before: boolean) => {
-      if (!a) return base
+    const at = (a: ReturnType<typeof timing>, t: number, base: string, before: boolean) => {
+      if (!a) return { css: base }
       let u = t - a.from
-      if (u < 0) return before ? a.keys[0]![1] : base
+      if (u < 0) return { css: before ? a.keys[0]![1] : base }
       // (without a last keyframe of its own it goes back to what it is without the animation)
-      if (!a.again && u >= a.whole) return a.keys[a.keys.length - 1]![0] === 100 ? a.keys[a.keys.length - 1]![1] : base
-      u %= a.whole
-      return a.keys.filter(([at]) => at <= (u / a.whole) * 100 + 1e-7).pop()![1]
+      if (!a.again && u >= a.whole) return { css: a.keys[a.keys.length - 1]![0] === 100 ? a.keys[a.keys.length - 1]![1] : base }
+      u = ((u % a.whole) / a.whole) * 100
+      const n = a.keys.filter(([k]) => k <= u + 1e-5).length - 1
+      return { css: a.keys[n]![1], to: a.keys[n + 1]?.[1], part: a.keys[n + 1] ? (u - a.keys[n]![0]) / (a.keys[n + 1]![0] - a.keys[n]![0]) : 0 }
     }
+    const opacity = (css: string) => (/translateX\(0px\)/.test(css) ? Number(/opacity:([\d.]+)/.exec(css)![1]) : 0)
     const drawn = parts.map(svg => ({
-      svg,
-      own: [...svg.matchAll(/<g transform="translate\(0 ([\d.]+)\)"><text[^>]*>(\w+)/g)].map(m => ({ y: Number(m[1]), text: m[2]! })),
+      own: new Map([...svg.matchAll(/<g transform="translate\(0 ([\d.]+)\)"><text[^>]*>(\w+)/g)].map(m => [Math.round(Number(m[1])), m[2]!])),
+      still: (id: string) => new RegExp(`#${id}\\{(opacity:[^}]*)\\}`).exec(svg)?.[1],
       times: { i: timing(svg, 'i'), a: timing(svg, 'a'), r: timing(svg, 'r'), b: timing(svg, 'b') },
     }))
     const SHOWN = 'opacity:1;transform:translateX(0px)'
-    const see = (t: number, apart: number, late?: number) => {
-      let top: string | undefined
-      drawn.forEach((d, k) => {
-        const at = t + (k === late ? -100 : k % 2 ? apart : 0)
-        if (['a', 'b'].some(id => says(d.times[id as 'a' | 'b'], at, SHOWN, id === 'a') !== SHOWN)) return
-        const down = -said(says(d.times.i, at, 'translateY(0px)', true)) - said(says(d.times.r, at, 'translateY(0px)', false))
-        top = d.own.find(o => Math.abs(o.y - down) < 0.01)?.text ?? 'none'
-      })
-      return top
+    /** What each drawing shows, and how much of it is to be seen, with their clocks behind by so much; and how much of what is under them all. */
+    const see = (t: number, behind: number[]) => {
+      let under = 1
+      const seen: { frame: string; much: number; clock: number }[] = []
+      for (let k = drawn.length - 1; k >= 0; k--) {
+        const d = drawn[k]!, clock = t - behind[k]!
+        const much = (['a', 'b'] as const).reduce((n, id) => {
+          const now = at(d.times[id], clock, d.still(id) ?? SHOWN, id === 'a'), here = opacity(now.css)
+          return n * (/linear/.test(now.css) && now.to !== undefined ? here + (opacity(now.to) - here) * now.part! : here)
+        }, 1)
+        const down = -said(at(d.times.i, clock, 'translateY(0px)', true).css) - said(at(d.times.r, clock, 'translateY(0px)', false).css)
+        if (much * under > 0.01) seen.push({ frame: d.own.get(Math.round(down)) ?? 'none', much: much * under, clock })
+        under *= 1 - much
+      }
+      return { seen, under }
     }
-    const order = [...play.intro, ...play.loop, ...play.loop]
-    for (let k = 1; k < order.length - 1; k += 1) {
-      const t = 700 + k * ms + 12
-      expect(see(t, 0)).toBe(frames[order[k]!]!)
-      for (const apart of [-16, 16]) expect([order[k - 1], order[k], order[k + 1]].map(f => frames[f!]!)).toContain(see(t, apart))
+    const order = [...play.intro, ...play.loop, ...play.loop, ...play.loop]
+    const right = (clock: number) => frames[order[Math.min(order.length - 1, Math.max(0, Math.floor((clock - 700) / ms + 1e-6)))]!]!
+    const until = play.intro.length + (play.loop.length > 1 ? 2 * play.loop.length : 10)
+    const r = chance(5 + which)
+    for (const most of [0, 125, 200]) {
+      for (let round = 0; round < (most ? 2 : 1); round++) {
+        // the ones above are mostly the later ones; and once any may be
+        const behind = drawn.map(() => r() * most)
+        if (round) behind.sort((a, b) => a - b)
+        for (let k = 0; k < until; k++) {
+          const t = 700 + most + k * ms + 12
+          const { seen, under } = see(t, behind)
+          expect(under).toBeLessThan(0.02)
+          // up to what they have to spare each goes on moving for as long as any of it can be seen
+          if (most <= 125) for (const { frame, clock } of seen) if (Math.abs(((clock - 700) / ms) % 1 - 0.5) < 0.49) expect(frame).toBe(right(clock))
+        }
+      }
     }
-    // where the one goes over into the other there is something to see even when the next drawing is a good deal late
-    if (play.intro.length !== 12) continue
-    const next = drawn.findIndex(d => d.own.some(o => o.text === frames[12]))
-    expect(drawn[next]!.own.some(o => o.text === frames[11])).toBe(false)
-    for (let t = 700 + 12 * ms; t < 700 + 12 * ms + 95; t += 8) expect(see(t, 0, next)).toBe(frames[11]!)
-  }
+  })
 })
 
 test('what stands still in a loop is drawn once, and nothing is lost', () => {

@@ -46,22 +46,23 @@ const bump = (x, m, w) => Math.exp(-(((x - m) / w) ** 2))
 const ease = (x, a, b) => { const t = clamp((x - a) / (b - a)); return t * t * t * (t * (6 * t - 15) + 10) }
 
 /**
- * LONG, THICK: an arm, in pixels; WEB: how far down the arms the web between them reaches (0 to 1); FAN: how far they spread to the sides; WAVE: how much they bend as they flow. BAG: which way the
+ * LONG, THICK: an arm, in pixels; TAPER: how much thinner its end is than it would be, tapering evenly; WEB: how far down the arms the web between them reaches (0 to 1); FAN: how far they spread to the sides; WAVE: how much they bend as they flow. BAG: which way the
  * body hangs behind the head as it swims to the right, seen from above: to the left, and a little away from us.
  */
-const LONG = 342, THICK = 17, STEPS = 84, WEB = 0.5, FAN = 0.95, WAVE = 0.8, BAG = Math.atan2(-0.38, -0.92)
+const LONG = 342, THICK = 17, TAPER = 0.3, STEPS = 84, WEB = 0.5, FAN = 0.95, WAVE = 0.8, BAG = Math.atan2(-0.38, -0.92)
 
 /**
- * They weigh nothing in the water, and now and then one of them shows it: it rolls up in a wide bend toward the body, its tip first, hangs there
- * for a while, and rolls out again, its root first. CURLS: how many do in 20 s, each once, so that about two are at it at any moment, never the same ones for long.
+ * They weigh nothing in the water, and now and then one of them shows it: it bends round toward the body, its tip first, hangs there
+ * for a while, and comes loose again, its root first. Only ever one of INNER, the two in the middle of the back row, does, the others being in front of
+ * it: rolled up at the sides, or over the top, it was all one looked at. CURLS: how many times in 20 s.
  */
-const CURLS = 6
+const CURLS = 1, INNER = [3, 5]
 function curling(seconds, seed) {
-  const R = rng(seed * 7 + 3), n = Math.max(1, Math.round((CURLS * seconds) / 20)), order = [1, 6, 0, 5, 2, 7], from = Math.floor(R() * 6), by = Array.from({ length: 8 }, () => [])
-  for (let k = 0; k < n; k++) by[order[(k + from) % 6]].push({ at: ((k + 0.5 * R()) * seconds) / n, own: Math.min(mix(5.4, 8, R()), seconds * 0.8), full: mix(4.6, 6, R()), high: mix(-0.1, 0.4, R()), from: mix(0.34, 0.46, R()) })
+  const R = rng(seed * 7 + 3), n = Math.max(1, Math.round((CURLS * seconds) / 20)), from = Math.floor(R() * 2), by = Array.from({ length: 8 }, () => [])
+  for (let k = 0; k < n; k++) by[INNER[(k + from) % 2]].push({ at: ((k + 0.5 * R()) * seconds) / n, own: Math.min(mix(5.4, 7, R()), seconds * 0.8), full: mix(3.5, 4.2, R()), high: mix(0.7, 0.95, R()), from: mix(0.4, 0.5, R()) })
   const w = (e, s, t) => { const x = (((t - e.at) % seconds) + seconds) % seconds; return ease(x - 0.9 * (1 - s), 0, 2.6) * (1 - ease(x + 0.9 * (1 - s), e.own - 1.7, e.own + 0.9)) }
   /** How an arm lies at the place `s` as it does: how much of it, and at what angle there. */
-  return (i, s, t) => { for (const e of by[i]) { const much = w(e, s, t); if (much > 0) return { much, angle: mix(e.high, 0.9, soft(s, 0, e.from + 0.1)) + (e.full - 0.9) * clamp((s - e.from + 0.08) / (1.08 - e.from)) ** 1.9 } } return null }
+  return (i, s, t) => { for (const e of by[i]) { const much = w(e, s, t); if (much > 0) return { much, angle: mix(e.high, 1.25, soft(s, 0, e.from + 0.1)) + (e.full - 1.25) * clamp((s - e.from + 0.08) / (1.08 - e.from)) ** 1.9 } } return null }
 }
 
 /**
@@ -139,8 +140,8 @@ function front(S) { return { ...S, bag: t => -TAU / 4 + 0.2 * Math.sin((TAU * t)
 const SHORT_SWIM = round({ seconds: 6, strokes: 1, roam: 0.3, seed: 11, path: u => [44 + 0.3 * waves([1, 66, 0], [2, 10, 1])(u), 0.3 * waves([2, 14, 0.6])(u)], far: u => 1 + 0.3 * waves([1, 0.1, TAU / 4], [2, 0.09, TAU / 4])(u) })
 
 /**
- * How it forages, while something runs: it sits low over the floor of the tank and hardly stirs, its legs at rest about it, some of them rolled up. One of
- * them, or two, are out: each goes off on its own to do one of ERRANDS, takes its time over it, rolls up round what it has found, and
+ * How it forages, while something runs: it sits low over the floor of the tank and hardly stirs, its legs loose about it, one at the back now and then rolled up a little. One of
+ * them, or two, are out: each goes off on its own to do one of ERRANDS, takes its time over it, draws in, and
  * comes back to rest. Which way a leg runs is told by three angles, near its root, in its middle and at its end (0: straight out, a quarter turn: straight down, more: back under it).
  */
 const ERRANDS = {
@@ -153,11 +154,11 @@ const ERRANDS = {
 const EVERY = 4, OUT = [5.6, 7.4]
 function foraging({ seconds, seed, path, far }) {
   const R = rng(seed), S = round({ seconds, strokes: Math.max(1, Math.round(seconds / 7)), roam: 0.35, seed, path, far }), names = Object.keys(ERRANDS), n = Math.max(1, Math.round(seconds / EVERY))
-  const legs = Array.from({ length: 8 }, (_, i) => { const { long, root } = S.build(i); return { long, x: root[0] / 13, z: root[2] / 13, high: 0.3 * (R() - 0.5), turn: 0.24 * (R() - 0.5), p: R() * TAU, tuck: R() * TAU, full: mix(3.6, 5, R()), errand: null } })
+  const legs = Array.from({ length: 8 }, (_, i) => { const { long, root } = S.build(i); return { long, x: root[0] / 13, z: root[2] / 13, high: 0.3 * (R() - 0.5), turn: 0.24 * (R() - 0.5), p: R() * TAU, tuck: R() * TAU, full: mix(3.3, 4, R()), errand: null } })
   // the ones to the sides go, as they can be seen; by turns one on the left and one on the right, each once in a round
   const sides = [-1, 1].map(m => legs.filter(a => a.x * m > 0.3).sort((a, b) => ((a.p * 7) % 1) - ((b.p * 7) % 1))), first = Math.floor(R() * 4)
   for (let k = 0; k < Math.min(n, 6); k++) { const leg = sides[(k + seed) % 2][Math.floor(k / 2) % 3]; if (leg && !leg.errand) leg.errand = { does: names[(k + first) % 4], at: ((k + 0.4 * R()) * seconds) / n, own: Math.min(mix(...OUT, R()), seconds * 0.8), beat: 0.24 + 0.12 * R(), way: R() < 0.5 ? -1 : 1, big: 0.8 + 0.4 * R() } }
-  /** How much a leg is out on its errand, and how much it has rolled up at the end of that, at a place along it: it sets out root first. */
+  /** How much a leg is out on its errand, and how much it has drawn in at the end of that, at a place along it: it sets out root first. */
   const away = (e, s, t) => { const x = (((t - e.at) % seconds) + seconds) % seconds, y = x - 0.9 * s; return { x, out: ease(y, 0, 1.9) * (1 - ease(y, e.own - 1.6, e.own + 0.6)), back: ease(x + 0.5 * s, e.own - 2.6, e.own - 0.7) } }
   const hook = (s, full, high) => mix(high, 0.95, soft(s, 0, 0.46)) + (full - 0.95) * clamp((s - 0.32) / 0.7) ** 1.8
   return {
@@ -168,12 +169,12 @@ function foraging({ seconds, seed, path, far }) {
     glow(i, s, t) { const e = legs[i].errand; if (!e) return -0.2; const { x, out, back } = away(e, s, t); return -0.2 + out * mix(1.3 * bump((((s * 0.7 + 0.42 * x) % 1) + 1) % 1, 0.5, 0.16), 0.8 * soft(s, 0.1, 0.6), back) },
     bend(i, s, t) {
       const a = legs[i], e = a.errand, slow = TAU * (t / seconds), three = (l, s) => mix(mix(l[0], l[1], soft(s, 0.04, 0.42)), l[2], soft(s, 0.4, 0.95)), near = soft(a.z, 0.2, 0.7)
-      // at rest it lies loosely, or is rolled up, and goes from the one to the other in its own time
-      const tuck = soft(0.5 + 0.5 * Math.sin(slow + a.tuck - 0.8 * s), 0.2, 0.75), sway = Math.sin(slow * 2 - 3.4 * s + a.p)
-      let tilt = mix(three([0.5 + a.high, 1.12, 1.36], s), hook(s, a.full, 0.2 + a.high), tuck) + 0.13 * s * sway, out = 1, aside = 0.12 * s * Math.sin(slow * 2 - 3 * s + 2 * a.p)
+      // at rest it lies loosely; one of those at the back rolls up a little now and then, and comes loose again in its own time
+      const tuck = i === INNER[seed % 2] ? soft(0.5 + 0.5 * Math.sin(slow + a.tuck - 0.8 * s), 0.45, 0.9) : 0, sway = Math.sin(slow * 2 - 3.4 * s + a.p)
+      let tilt = mix(three([0.42 + a.high, 1.08 + 0.5 * a.high, 0.78 + a.turn], s), hook(s, a.full, 0.6 + a.high), tuck) + 0.3 * s ** 0.8 * sway, out = 1, aside = 0.12 * s * Math.sin(slow * 2 - 3 * s + 2 * a.p)
       if (e) {
         const { x, out: gone, back } = away(e, s, t), { lies, out: far } = ERRANDS[e.does], beat = Math.sin(TAU * (e.beat * x - 0.4 * s)) * e.big, there = three(lies, s) + (e.does === 'probe' ? 0.34 : 0.16) * beat * soft(s, 0.3, 0.9)
-        tilt = mix(tilt, mix(there, hook(s, 5, 0.1), back), gone); out = mix(out, far, gone); aside += gone * (1 - back) * (e.does === 'feel' ? 0.5 : 0.16) * e.way * beat * soft(s, 0.1, 0.8)
+        tilt = mix(tilt, mix(there, three([0.35, 1.05, 1.75], s), back), gone); out = mix(out, far, gone); aside += gone * (1 - back) * (e.does === 'feel' ? 0.5 : 0.16) * e.way * beat * soft(s, 0.1, 0.8)
       }
       tilt += 0.7 * near * (1 - soft(s, 0.04, 0.42)) // (those in front of its face stay lower at their roots)
       // out from the middle, each on its own way, so that they seldom cross
@@ -300,9 +301,9 @@ function lunging(S, at) {
       if (has + push <= 0) return b
       const lies = (h, g) => { const along = unit([h[0] * Math.cos(g), Math.sin(g), h[2] * Math.cos(g)]); return { along, under: unit(add(b.under, along, -dot(b.under, along))) } }
       if (has <= 0) return lies(b.h, mix(b.tilt, 0.55 + 0.3 * own(i), push))
-      // thrown out; closed over it; rolled in, so that its end comes to the mouth; and that pushes, one leg after another; and loose again
+      // thrown out; closed over it; folded, as at an elbow, so that its end comes to the mouth; and that pushes, one leg after another; and loose again
       const thrown = mix(0.35 + 0.35 * own(i + 2), 0.75, s), shut = mix(0.3 + 0.3 * own(i + 2), 2.4, soft(s, 0.12, 0.95)), stuffs = eats(T) * Math.sin(TAU * (0.85 * T + (i % 2 ? 0.5 : 0)))
-      const fed = (Z > 0 ? 0.3 : -0.25) + (5.2 + 0.6 * stuffs) * soft(s, -0.12, 1.1), loose = mix(0.4, 1.5, soft(s, 0, 0.8))
+      const fed = (Z > 0 ? 0.45 : 0.15) + (3.2 + 0.35 * stuffs) * soft(s, 0.2, 0.66) + 0.5 * soft(s, 0.66, 1), loose = mix(0.4, 1.5, soft(s, 0, 0.8))
       const g = mix(mix(mix(thrown, shut, ease(T - 0.35 * s, 1.35, 2.3)), fed, ease(T - 0.35 * (1 - s), 2.3, 4)), loose, ease(T - 0.7 * (1 - s), 6.6, 8.8)), h = [1, 0, 0.55 * Z]
       return lies(unit(b.h.map((x, k) => mix(x, h[k], has))), mix(b.tilt, g, has))
     },
@@ -315,7 +316,7 @@ export function arm(S, i, t) {
   let p = root
   for (let k = 0; k <= STEPS; k++) {
     const s = k / STEPS, { along, under } = S.bend(i, s, t), late = S.place(t - 2 * s ** 1.3), drag = (S.drag ?? 0.8) * s
-    pts.push({ s, p: [p[0] + (late[0] - here[0]) * drag, p[1] + (late[1] - here[1]) * drag * 0.6, p[2]], r: THICK * (1 - 0.82 * s ** 0.72) * mix(0.6, 1.1, soft(s, 0, 0.07)) + 0.9, under, along })
+    pts.push({ s, p: [p[0] + (late[0] - here[0]) * drag, p[1] + (late[1] - here[1]) * drag * 0.6, p[2]], r: THICK * (1 - 0.82 * s ** 0.72) * mix(0.6, 1.1, soft(s, 0, 0.07)) * (1 - TAPER * soft(s, 0.55, 1)) + 0.9, under, along })
     p = add(p, along, ds)
   }
   // where the box has no room for all of it, it tilts toward us or away, and so looks shorter: it never lies down along the edge

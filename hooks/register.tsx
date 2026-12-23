@@ -198,12 +198,12 @@ async function label($: EngineInterface) {
 const LEAD = 900 // the least time the app gets to load a change's drawings before the first of them shows. (At 600, a heavy one came on before its letters were painted: the avatar blinked.)
 const FETCH_MS = 1030 // how far apart the app's fetches are, at the least
 const TRIP_MS = 130 // from a change here to the fetch it brings about, if none was made in the last second
-const AFTER_MS = 500 // once a flight is down, before what it covered is taken away
+const AFTER_MS = 1600 // once a flight is down, before it and what it covered are taken away: on a busy page it begins up to a second later than it was made for, and at 500 it was now and then gone before it had landed, which was a skip
 const LABEL_MS = 350 // how long the label waits for a flight to go up with
 const LABEL_MOST_MS = 1500 // and how much longer if one is on its way
 const SETTLE_MS = 300 // a state that is over sooner than this is passed by
 const CLOSING_MS = 1200 // so shortly before all has gone into its hole, a change waits for that
-const COVERED_MS = 900 // from a flight's takeoff until, however late the app has it, it covers what was there: only then may that be taken away
+const COVERED_MS = 1200 // from a flight's takeoff until, however late the app has it, it covers what was there: only then may that be taken away
 const TURN_MS = 2000 // a flight goes on for this long at least before it turns to somewhere else: the next can go up only once the first has COVERED_MS behind it, and then has to load
 const UNDER_MS = 450 // how long before a flight is down what it ends in turns up under it: at the takeoff, when a busy page was late with the flight, that showed for some pictures instead
 const AHEAD_MS = 2300 // how long before it takes over the next clip of a course goes up: whenever the app fetches it, it has time to load
