@@ -904,7 +904,7 @@ const alike = (a: Placed, b: Placed) => Math.abs(a.s - b.s) < 1e-6 && Math.abs(a
  */
 export function* shift(from: End, to: End): Generator<void, Flight | null, void> {
   const T = SHIFTS - 1
-  const up = 6
+  const up = EDGE
   const lands = (T - up) * MS
   const leaving = (k: number) => from(k * MS + MS / 4)
   const playing = (k: number) => to((k - T + up) * MS + MS / 4)
@@ -953,6 +953,9 @@ export function* shift(from: End, to: End): Generator<void, Flight | null, void>
   return { frames, ms: MS, length, lands, at: ms => (ms < length ? frames[Math.max(0, Math.floor(ms / MS + 1e-6))]! : to(ms - lands)), shifts: true }
 }
 const SHIFTS = 67 // 2.2 s
+const EDGE = 6 // so many frames at each end are the loops' own
+/** When a shift has come to the loop it ends in, in ms (the middle of that frame's time: see `leaving`). */
+export const SHIFTED = (SHIFTS - 1 - EDGE) * MS + MS / 4
 /** How much of a shift goes by between the first patch of it and the last, 0 to 1. */
 const PATCHY = 0.45
 

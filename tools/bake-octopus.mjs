@@ -3,13 +3,14 @@
  * Bakes the octopus (`/avatar octopus`): node tools/bake-octopus.mjs [state ...]
  *
  * An octopus under water, not quite of this earth: a small calm eye on top of the head, the body
- * hanging behind it like a bag, eight long arms with a web between them, beaded with suckers. It is a model in 3D, all of it worked out here (nothing but
- * Node is needed), drawn as shaded characters like the other avatars.
+ * hanging behind it like a bag, eight long arms with a web between them, beaded with suckers. It is a model
+ * in 3D, all of it worked out here (nothing but Node is needed), drawn as shaded characters like the other avatars.
  *
  * It swims a round, near and far, in slow strokes. Each arm moves by itself, and each part of it does what
  * the part before it did a moment ago, and stays a little behind where the body went, as things do in water.
  * Every wave fits the loop a whole number of times, so the loop has no seam.
  *
+ * It thinks in light: it swims on just the same, and waves of it run through its skin (see `thoughts`).
  * It writes as a murmuration (see bake-flock.mjs), one of its own.
  */
 import { mkdirSync, writeFileSync } from 'node:fs'
@@ -93,6 +94,56 @@ export function arm(a, u) {
   if (fits < 1) for (const q of pts) { const f = mix(1, fits, soft(q.s, 0, 0.3)); q.p = [q.p[0] * f, q.p[1] * f, q.p[2] + Math.sign(Math.sin(a.at)) * Math.hypot(q.p[0], q.p[1]) * Math.sqrt(1 - f * f) * 0.35] }
   return pts
 }
+/** Soft noise over a plane, 0 to 1. */
+const noise = (x, y, seed) => {
+  const at = (i, j) => { let h = Math.imul(i, 374761393) ^ Math.imul(j, 668265263) ^ Math.imul(seed, 1274126177); h = Math.imul(h ^ (h >>> 13), 1103515245); return ((h ^ (h >>> 16)) >>> 0) / 4294967296 }
+  const i = Math.floor(x), j = Math.floor(y), a = soft(x - i, 0, 1), b = soft(y - j, 0, 1)
+  return mix(mix(at(i, j), at(i + 1, j), a), mix(at(i, j + 1), at(i + 1, j + 1), a), b)
+}
+/**
+ * How light runs through its skin as it thinks. Every wave is one of its own: how fast and how wide it is, and what pattern it
+ * is made of. `q` is how far along its body a place is: the back of the head at -HEAD, the arms' roots at 0, their tips at 1;
+ * `t` is the angle round it there. Most waves set out at the back of the head and run down the arms, each arm passing them on at
+ * its own pace; some set out at the tip of one arm, run up to the head, and from there down all the others.
+ */
+const HEAD = 0.47
+const PATTERNS = [
+  () => 1, // one plain glow
+  (q, t, e, x) => soft(Math.cos(TAU * (q * e.fine - x * 0.5)), -0.35, 0.45), // bands across, which fall behind the wave
+  (q, t, e, x) => soft(noise(q * e.fine * 3.4, (t / TAU) * 4 + 9, e.seed) + 0.16 * Math.sin(x * 5 + 7 * q), 0.46, 0.66) * 1.25, // spots that open and shut
+  (q, t, e, x) => soft(Math.sin(TAU * q * e.fine * 0.8 + t - x * 4), -0.2, 0.5), // stripes that wind round
+  (q, t, e) => soft(Math.sin(TAU * q * e.fine + 2 * t) * Math.sin(TAU * q * e.fine - 2 * t), -0.1, 0.35), // a net
+  (q, t, e, x) => soft(noise(q * e.fine * 2 - x * 2.2, t * 0.9 + 3, e.seed) * 0.7 + 0.3 * noise(q * 22, x * 6, e.seed + 1), 0.4, 0.62) * 1.15, // a shimmer
+]
+export function thoughts(seed, seconds) {
+  const R = rng(seed), waves = [], last = []
+  for (let at = 0; at < seconds - 0.6; ) {
+    let kind; do kind = Math.floor(R() * PATTERNS.length); while (last.includes(kind)); last.push(kind); if (last.length > 2) last.shift()
+    const up = waves.length % 4 === 2 ? Math.floor(R() * 8) : -1, plain = kind === 0
+    const speed = 0.3 + 0.3 * R(), wide = plain ? 0.1 + 0.08 * R() : 0.24 + 0.2 * R()
+    waves.push({ at, kind, up, speed, wide, seed: 1 + Math.floor(R() * 1e6), fine: 2.2 + 1.5 * R(), bright: 0.85 + 0.3 * R(), arms: Array.from({ length: 8 }, () => ({ pace: 0.75 + 0.6 * R(), wait: 0.9 * R(), bright: 0.7 + 0.45 * R() })) })
+    at += plain ? 0.9 + 0.8 * R() : 1.2 + 1.3 * R()
+  }
+  /** How bright the skin is at moment `u` on arm `i` (-1: the head). */
+  return (u, i, q, t) => {
+    let sum = 0
+    for (const e of waves) {
+      let x = (((u * seconds - e.at) % seconds) + seconds) % seconds // since it set out
+      if (x > 9) continue
+      const own = i < 0 ? null : e.arms[i]
+      let far // how far behind the wave's crest this is
+      if (e.up >= 0) {
+        const there = 1 / (e.speed * 1.5) // when it comes to the head
+        far = i === e.up ? x * e.speed * 1.5 - (1 - q) : (x - there - (own ? own.wait * soft(q, 0, 0.5) : 0)) * e.speed * (own ? mix(1, own.pace, soft(q, 0, 0.3)) : 1) - Math.abs(q)
+      } else far = (x - (own ? own.wait * soft(q, 0, 0.5) : 0)) * e.speed * (own ? mix(1, own.pace, soft(q, 0, 0.3)) : 1) - (q + HEAD) - e.wide
+      const ahead = far < 0 ? Math.exp(-((far / (e.wide * 0.55)) ** 2)) : Math.exp(-((far / e.wide) ** 2)) // a sharper front than back
+      if (ahead < 0.02) continue
+      sum += ahead * PATTERNS[e.kind](q, t, e, x) * e.bright * (own ? mix(1, own.bright, soft(q, 0, 0.3)) : 1) * soft(9 - x, 0, 1)
+    }
+    return 1.5 * (1 - Math.exp(-1.2 * sum))
+  }
+}
+
 /** Near the box's edge things bend away from it: nothing gets farther out than `most`, and it begins `from` before that. */
 const wall = (v, most, from) => { const a = Math.abs(v) - most + from; return a <= 0 ? v : Math.sign(v) * (most - from + from * Math.tanh(a / from)) }
 const bump = (x, m, w) => Math.exp(-(((x - m) / w) ** 2))
@@ -123,17 +174,17 @@ export function draw(u, w, h, look) {
   const sheet = (rowsOf, paint, round) => { for (let i = 0; i + 1 < rowsOf.length; i++) { const A = rowsOf[i], B = rowsOf[i + 1], n = A.length; for (let j = 0; j < (round ? n : n - 1); j++) { const k = (j + 1) % n, wrap = v => (round && k === 0 ? { ...v, b: v.b + TAU } : v); tri(A[j], wrap(A[k]), B[j], paint); tri(wrap(A[k]), wrap(B[k]), B[j], paint) } } }
   const shade = (N, amb, tone, rim) => { const d = Math.max(0, dot(N, L)), f = clamp(N[2]); return tone * (amb + (1 - amb) * d ** 1.5) * (0.3 + 0.7 * f ** 0.6) + rim * (1 - f) ** 3 * clamp(-N[1] + 0.3) }
 
-  const arms = ARMS.map(a => arm(a, u)), glow = (s, a) => bump(((((s * 0.8 - SWIM.strokes * u * 1 + a.p / TAU) % 1) + 1) % 1), 0.5, 0.13)
+  const arms = ARMS.map(a => arm(a, u)), dark = look.light ? 0.17 : 1, lit = look.light ? (i, q, t, N) => look.light(u, i, q, t) * (0.35 + 0.65 * clamp(N[2]) ** 0.7) : () => 0, glow = (s, a) => (look.light ? 0 : 1) * bump(((((s * 0.8 - SWIM.strokes * u * 1 + a.p / TAU) % 1) + 1) % 1), 0.5, 0.13)
   // the arms, and on their under sides two rows of suckers
   arms.forEach((pts, i) => {
     who = i + 1
     const rings = pts.map(q => { const side = unit(cross(q.along, q.under)); return Array.from({ length: 12 }, (_, j) => { const t = (j / 12) * TAU, n = add([0, 0, 0].map((_, k) => q.under[k] * Math.cos(t)), side, Math.sin(t)); return { v: see(add(q.p, n, q.r)), n: turn(n), a: q.s, b: t } }) })
-    sheet(rings, (N, s, t) => shade(N, 0.12 + 0.2 * s, 0.8 + 0.35 * glow(s, ARMS[i]), 0.15), true)
+    sheet(rings, (N, s, t) => dark * shade(N, 0.12 + 0.2 * s, 0.8 + 0.35 * glow(s, ARMS[i]), 0.15) + lit(i, s, t, N), true)
     let next = 0.1
     pts.forEach((q, j) => {
       while (j + 1 < pts.length && next < pts[j + 1].s && next < 0.58) {
         const f = (next - q.s) * STEPS, b = pts[j + 1], p = q.p.map((x, k) => mix(x, b.p[k], f)), r = mix(q.r, b.r, f), side = unit(cross(q.along, q.under)), big = r * 0.46 * (1 - 0.75 * soft(next, 0.4, 0.58)) // on the thin ends they would be smaller than a character, and only flicker
-        for (const m of [-1, 1]) bead(add(add(p, q.under, r * 0.86), side, m * r * 0.62), big, 1.05 - 0.25 * next + 0.25 * glow(next, ARMS[i]))
+        for (const m of [-1, 1]) bead(add(add(p, q.under, r * 0.86), side, m * r * 0.62), big, look.light ? 0.11 - 0.03 * next + 1.2 * look.light(u, i, next, 0) : 1.05 - 0.25 * next + 0.25 * glow(next, ARMS[i]))
         next += Math.max(0.0105, (r * 1.35) / (LONG * ARMS[i].long))
       }
     })
@@ -157,7 +208,7 @@ export function draw(u, w, h, look) {
     }))
     const g = P.map((row, r) => row.map((q, c) => { const d = (a, b) => add(P[a[0]][a[1]].p, P[b[0]][b[1]].p, -1), t = d([Math.min(m, r + 1), c], [Math.max(0, r - 1), c]), x = d([r, Math.min(n, c + 1)], [r, Math.max(0, c - 1)]); let N = turn(unit(cross(t, x))); if (N[2] < 0) N = N.map(e => -e); return { v: see(q.p), n: N, a: q.s, b: q.v } }))
     // thin skin: light comes through it, and folds run down it
-    sheet(g, (N, s, v) => (0.12 + 0.3 * Math.abs(dot(N, L)) ** 1.2) * look.web * (1 + 0.3 * Math.sin(v * TAU * 2.5 + 5 * s)) * (1 - 0.25 * s) + 0.35 * soft(s, 0.88, 1) * look.web, false)
+    sheet(g, (N, s, v) => ((0.12 + 0.3 * Math.abs(dot(N, L)) ** 1.2) * look.web * (1 + 0.3 * Math.sin(v * TAU * 2.5 + 5 * s)) * (1 - 0.25 * s) + 0.35 * soft(s, 0.88, 1) * look.web) * (look.light ? 0.15 + 1.3 * look.light(u, v < 0.5 ? i : (i + 1) % 8, s * 0.36, 1) : 1), false)
   })
   // the head: rings round a line that goes up from between the arms to the eyes, and from there bends over backward: the
   // body hangs behind the head like a bag. It squeezes as the arms close.
@@ -174,7 +225,7 @@ export function draw(u, w, h, look) {
   const winks = 1 - 0.94 * bump(u, 0.42, 0.006)
   who = 10
   sheet(skin, (N, s, t) => {
-    let c = shade(N, 0.13, 1.1, 0.2) * (0.88 + 0.12 * Math.sin(5 * t + 9 * s + 2 * Math.sin(3 * t)) * Math.sin(17 * s + 2 * Math.cos(2 * t)) * soft(s, 0.35, 0.5))
+    let c = lit(-1, -HEAD * s, t, N) + dark * shade(N, 0.13, 1.1, 0.2) * (0.88 + 0.12 * Math.sin(5 * t + 9 * s + 2 * Math.sin(3 * t)) * Math.sin(17 * s + 2 * Math.cos(2 * t)) * soft(s, 0.35, 0.5))
     // an eye on each side of its top, on a little rise, small and calm: a bright slit in a dark hollow
     for (const at of look.eyes) {
       const a = off(t, at) * 28, b = (s - 0.31) * look.head, x = a * 0.5 + b * 0.87, y = b * 0.5 - a * 0.87
@@ -188,40 +239,45 @@ export function draw(u, w, h, look) {
 
 /** The picture at moment `u`, in characters. */
 export function octopus(u, cols, rows, look = LOOK) {
-  const SX = 4, SY = 8, w = cols * SX, h = rows * SY, { depth, light } = draw(u, w, h, look), out = new Float32Array(cols * rows)
+  const SX = 4, SY = 8, w = cols * SX, h = rows * SY, { depth, light } = draw(u, w, h, look), out = new Float32Array(cols * rows), there = new Float32Array(cols * rows)
   const reach = [[-3, 0], [3, 0], [0, -3], [0, 3], [-2, -2], [2, -2], [-2, 2], [2, 2], [-5, 0], [5, 0], [0, -5], [0, 5]]
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
     const i = y * w + x, z = depth[i]; if (z < -1e8) continue
     // what lies behind something else is dark along its edge, and dimmer the farther off it is
     let hid = 0; reach.forEach(([a, b], k) => { const X = x + a, Y = y + b; if (X >= 0 && Y >= 0 && X < w && Y < h && depth[Y * w + X] > z + 11) hid = Math.max(hid, k < 8 ? 0.85 : 0.5) })
+    there[Math.floor(y / SY) * cols + Math.floor(x / SX)] += (1 - hid) / (SX * SY)
     out[Math.floor(y / SY) * cols + Math.floor(x / SX)] += (light[i] * (1 - hid) * mix(0.62, 1.1, soft(z, -100, 60))) / (SX * SY)
   }
-  return Array.from({ length: rows }, (_, r) => { let l = ''; for (let c = 0; c < cols; c++) { const v = 12 * (1 - Math.exp(-out[r * cols + c] * look.gain)); l += RAMP[v < 0.55 ? 0 : Math.min(12, Math.round(v))] } return l.trimEnd() }).join('\n')
+  return Array.from({ length: rows }, (_, r) => { let l = ''; for (let c = 0; c < cols; c++) { const v = Math.max(12 * (1 - Math.exp(-out[r * cols + c] * look.gain)), look.light && there[r * cols + c] > 0.3 ? 1 : 0); l += RAMP[v < 0.55 ? 0 : Math.min(12, Math.round(v))] } return l.trimEnd() }).join('\n')
 }
 export const LOOK = { size: 0.86, yaw: 0.1, pitch: 0.12, back: 1.95, aside: [0.92, 0.38], head: 190, eyes: [rad(62), rad(-40)], web: 0.75, gain: 3.4 }
 
 const LABELS = { idle: 'Idle', thinking: 'Thinking', talking: 'Writing', tool: 'Running', done: 'Done' }
+/** How it thinks: swimming on just as it does when idle, frame for frame, darker, with light running through its skin. Each seed is a take of its own. */
+const THINKING = [3, 8, 21]
 /** How it writes: as a flock, which flies like no other avatar's (its seed is its own), broad and slow, as a shoal does. */
 const WRITING = { seconds: 24, seed: 79, pace: 0.95, open: 1 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   mkdirSync(dir, { recursive: true })
   const range = n => Array.from({ length: n }, (_, f) => f)
-  const swims = (cols, rows, swim) => { SWIM = swim; const n = swim.seconds * FPS, all = range(n).map(f => octopus(f / n, cols, rows)); SWIM = LONG_SWIM; return all }
+  const swims = (cols, rows, swim, seed) => { SWIM = swim; const n = swim.seconds * FPS, look = seed ? { ...LOOK, light: thoughts(seed, swim.seconds) } : LOOK, all = range(n).map(f => octopus(f / n, cols, rows, look)); SWIM = LONG_SWIM; return all }
   const writes = (cols, rows, seconds, birds) => { const m = murmuration({ ...WRITING, seconds, birds, fps: FPS, cols, rows }); return range(m.N).map(f => m.frame(f)) }
-  const bake = { idle: small => (small ? swims(48, 20, SHORT_SWIM) : swims(COLS, ROWS, LONG_SWIM)), talking: small => (small ? writes(48, 20, 5, 1500) : writes(72, 30, WRITING.seconds, 3400)) }
+  const bake = { idle: small => (small ? swims(48, 20, SHORT_SWIM) : swims(COLS, ROWS, LONG_SWIM)), thinking: (small, take = 0) => (small ? swims(48, 20, SHORT_SWIM, THINKING[0]) : swims(COLS, ROWS, LONG_SWIM, THINKING[take])), talking: small => (small ? writes(48, 20, 5, 1500) : writes(72, 30, WRITING.seconds, 3400)) }
   // the first frame to the full size of the grid, so that all states are placed alike
   const save = (file, frames, cols, rows) => writeFileSync(join(dir, file), [frames[0].split('\n').map((l, r) => (r === rows - 1 ? l.padEnd(cols) : l)).join('\n'), ...frames.slice(1)].join('\f'))
   for (const name of process.argv.slice(2).length ? process.argv.slice(2) : Object.keys(bake)) {
     const long = bake[name](false), small = bake[name](true)
-    save(`${name}-${COLS}.txt`, long, ...(name === 'idle' ? [COLS, ROWS] : [72, 30]))
+    save(`${name}-${COLS}.txt`, long, ...(name === 'talking' ? [72, 30] : [COLS, ROWS]))
+    if (name === 'thinking') for (let take = 1; take < THINKING.length; take++) save(`${name}-${COLS}-${take + 1}.txt`, bake[name](false, take), COLS, ROWS)
     save(`${name}-48.txt`, small, 48, 20) // where a whole loop has to fit in one drawing: smaller and shorter
     console.log(`${name}: ${long.length} frames, ${Math.round(long.reduce((n, f) => n + f.replace(/\s/g, '').length, 0) / long.length)} characters each; small ${Math.round(small.join('').length / 1000)}K`)
   }
-  const still = { idle: octopus(0.05, 72, 30), talking: murmuration({ ...WRITING, fps: FPS, cols: 62, rows: 26 }).frame(60) }
+  const still = { idle: octopus(0.05, 72, 30), thinking: octopus(0.05, 72, 30, { ...LOOK, light: thoughts(THINKING[0], LONG_SWIM.seconds) }), talking: murmuration({ ...WRITING, fps: FPS, cols: 62, rows: 26 }).frame(60) }
   const modes = Object.fromEntries(Object.entries(LABELS).map(([name, label]) => [name, {
     color: '#bdf7c8', label, ramp: RAMP.trim(), msPerFrame: 1000 / FPS, anywhere: true,
     ...(name in bake ? {} : { as: 'idle' }), // not drawn yet: until then it goes on swimming
+    ...(name === 'idle' ? { near: ['thinking'], step: true } : name === 'thinking' ? { near: ['idle', 'thinking'], step: true, takes: THINKING.length } : {}),
     frames: [still[name] ?? still.idle],
     stream: { dir: 'ascii/octopus', sizes: [['48', 48]], count: (name === 'talking' ? 5 : 6) * FPS },
   }]))

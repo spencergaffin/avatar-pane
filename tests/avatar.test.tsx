@@ -43,16 +43,19 @@ const HOLE = { ...FLOCK, modes: { ...FLOCK.modes, done: { ...FLOCK.modes.done, a
 // The octopus, half made: only idle and writing have a picture of their own
 const OCTO = { ...FLOCK, modes: Object.fromEntries(Object.entries(FLOCK.modes).map(([m, look]) => [m, m === 'idle' || m === 'talking' ? look : { ...look, as: 'idle' }])) }
 
+// One that thinks just as it idles, frame for frame, in three takes
+const SQUID = { ...FLOCK, modes: { ...FLOCK.modes, idle: { ...FLOCK.modes.idle, near: ['thinking'], step: true }, thinking: { ...FLOCK.modes.thinking, near: ['idle', 'thinking'], step: true, takes: 3 } } }
+
 /** Which files were read, in order. */
 const reads: string[] = []
 
 function disk(on: Parameters<Parameters<typeof test>[1]>[1], files: Record<string, string>) {
-  on('fs.list', () => ({ value: ['monkey', 'flock', 'black-hole', 'octopus'].map(name => ({ name, kind: 'dir' as const, size: 0, mtimeMs: 0, isLink: false })) }))
+  on('fs.list', () => ({ value: ['monkey', 'flock', 'black-hole', 'octopus', 'squid'].map(name => ({ name, kind: 'dir' as const, size: 0, mtimeMs: 0, isLink: false })) }))
   on('fs.read', (_, e) => {
     const path = String(e.path)
     reads.push(path)
     if (path.endsWith('/ascii/monkey/skin.json')) return { value: JSON.stringify(SKIN) }
-    if (/\/ascii\/(flock|black-hole|octopus)\//.test(path)) return { value: path.endsWith('skin.json') ? JSON.stringify(path.includes('black-hole') ? HOLE : path.includes('octopus') ? OCTO : FLOCK) : (/-64(-\d)?\.txt$/.test(path) ? LONG : CLOUD(40, 20)).join('\f') }
+    if (/\/ascii\/(flock|black-hole|octopus|squid)\//.test(path)) return { value: path.endsWith('skin.json') ? JSON.stringify(path.includes('black-hole') ? HOLE : path.includes('octopus') ? OCTO : path.includes('squid') ? SQUID : FLOCK) : (/-64(-\d)?\.txt$/.test(path) ? LONG : CLOUD(40, 20)).join('\f') }
     if (path.endsWith('.txt')) return { value: FRAMES.join('\f') }
     const name = Object.keys(files).find(f => path.endsWith(f))
     if (name) return { value: files[name]! }
@@ -525,6 +528,57 @@ test('a state with no picture of its own goes on as another: the loop plays on, 
   expect(await caption()).toBe('Idle')
   await pass(8000)
   expect(await caption()).toBe('Writing')
+  await ui.unmount()
+})
+
+test('states that move alike keep step: one goes on where the other was, and once a take has been seen, another', { timeoutMs: 30000 }, async ($, on) => {
+  const clock = pane($, on)
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const avatar = (args: string) => $.command.run({ command: 'avatar', args, origin: { kind: 'composer' }, presentation: { isFullscreen: true, columns: 120 } })
+  const pass = async (ms: number) => {
+    for (let t = 0; t < ms; t += 50) {
+      await clock.advance(50)
+      await clock.settle()
+    }
+  }
+  // which frames its flight shows: each says its number at the end of its lines, and between two that differ there would be other signs there
+  const flown = async (before: string[]) => {
+    let up = await layersOf(ui)
+    for (let t = 0; t < 14000 && changes(up).every(c => before.includes(c)); t += 50) {
+      await pass(50)
+      up = await layersOf(ui)
+    }
+    const own = changes(up).filter(c => !before.includes(c))
+    const flight = up.filter(l => own.some(c => changes([l]).includes(c)) && l.svg.includes('style(--g:1)'))
+    expect(flight.length).toBe(1)
+    return [...new Set([...flight[0]!.svg.matchAll(/~\.(\d+)\s*</g)].map(m => Number(m[1])))].sort((a, b) => a - b)
+  }
+  const inARow = (n: number[]) => {
+    expect(n.length).toBeGreaterThan(60)
+    expect(n.length).toBeLessThan(80)
+    expect(n.filter(k => !n.includes((k + 1) % 300)).length).toBe(1)
+  }
+  await pass(500)
+  await avatar('squid')
+  await pass(7000)
+  let before = changes(await layersOf(ui))
+  await avatar('show thinking')
+  inARow(await flown(before))
+  await pass(4000)
+  // it is held there: and yet, once the loop has been round, the next take comes in, in step as well
+  for (let n = 0; n < 2; n++) {
+    before = changes(await layersOf(ui))
+    expect(before.length).toBe(1)
+    inARow(await flown(before))
+    await pass(4000)
+  }
+  expect(new Set(reads.filter(path => /thinking-64/.test(path))).size).toBeGreaterThan(1)
+  before = changes(await layersOf(ui))
+  await avatar('show idle')
+  inARow(await flown(before))
+  await pass(14000)
+  expect(changes(await layersOf(ui)).length).toBe(1)
   await ui.unmount()
 })
 

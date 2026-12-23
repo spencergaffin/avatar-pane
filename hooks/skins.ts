@@ -59,6 +59,11 @@ export type SkinMode = {
   as?: Mode
   /** States whose picture is much the same as this one's: from here to there it only shifts (see `shift` in murmur.ts), and nothing flies. */
   near?: Mode[]
+  /**
+   * It moves just as the states `near` it that say so too, frame for frame: from one to the other it goes on from the same moment.
+   * If there are several `takes` of it, and it is near itself, it goes over into another of them each time one has been seen.
+   */
+  step?: boolean
   ink?: string
   ink2?: string
 }

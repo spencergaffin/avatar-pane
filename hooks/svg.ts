@@ -358,8 +358,8 @@ export type Play = { intro: number[]; loop: number[] }
  * pictures late: at 60 there was now and then nothing at all between the two.)
  */
 const LATE = 200
-/** The same between drawings that each play for a good while: there is time for more, and with others loading meanwhile the next was once later than that. */
-const LATER = 500
+/** The same between drawings that each play for a good while: there is time for more, and with others loading meanwhile the next was once later than that, and once, as the pane had just opened, later than 500. */
+const LATER = 900
 const LONG_TURN = 1500
 /** How long before the first turn of a loop, after its intro, a drawing is ready for it. */
 const READY = 60

@@ -6,7 +6,7 @@ import { FRAME, bestSvg, carryOver, flightDrawings, shiftDrawings, loopDrawings,
 import type { Drawing, Placed, Play, SvgLook } from './svg'
 import { dance, storm } from './dance'
 import type { Dance } from './dance'
-import { COMES, LONG, LONGER, murmuration, shadeOf, shift } from './murmur'
+import { COMES, LONG, LONGER, murmuration, shadeOf, shift, SHIFTED } from './murmur'
 import type { End, Flight } from './murmur'
 import { defaultSkin, skins as drawnSkins } from './skins'
 import type { Skin, SkinMode } from './skins'
@@ -177,7 +177,7 @@ const UNSEEN_MS = 6000 // no fetch for so long: nobody is looking
 /** When a change begins, in `$.clock.now()` ms: settled as the app fetches it. */
 type When = { at: number }
 /** What a change ends in: `begin` ms into the change it starts to play. */
-type Loop = { skin: string; mode: Mode; film: Film; play: Play; /** How many frames into it all has gone (see `gone` in skins.ts). */ gone?: number; look: SvgLook; when: When; begin: number }
+type Loop = { skin: string; mode: Mode; film: Film; play: Play; /** The frame of its film it begins on. */ first: number; /** Whether, once seen, it goes over into another take of it (see `step` in skins.ts). */ again: boolean; /** How many frames into it all has gone (see `gone` in skins.ts). */ gone?: number; look: SvgLook; when: When; begin: number }
 
 type Change = {
   id: number
@@ -204,6 +204,8 @@ let wanted: { skin: string; mode: Mode } | null = null
 /** Since when, in `$.clock.now()` ms. */
 let wantedAt = 0
 let pumping = false
+/** What has been seen once and is to go over into another take of the same state. */
+let seen: Change | null = null
 let lastFetch = -Infinity
 /** How long a flight takes to work out, in ms, learned as they are. */
 let work = 1500
@@ -255,7 +257,7 @@ function send(c: Change, t: number): string[] {
 }
 
 /** Something new to end in, `begin` ms into a change: a loop from its beginning, or, for one that is never the same (Flock), from anywhere in it. */
-async function restOf($: EngineInterface, skin: string, mode: Mode, when: When, begin: number, from: Mode | null): Promise<Loop | null> {
+async function restOf($: EngineInterface, skin: string, mode: Mode, when: When, begin: number, from: Mode | null, step?: (film: Film) => number | null): Promise<Loop | null> {
   const all = await allSkins($)
   const s = all[skin]
   if (!s) return null
@@ -270,15 +272,21 @@ async function restOf($: EngineInterface, skin: string, mode: Mode, when: When, 
   // Out of running something or of writing into the dance: the first two twists go the other way.
   const seed = Math.floor(Math.random() * 1e6)
   const play = film.dance ? dance(film.dance, seed, from === 'tool' || from === 'talking' ? 2 : 0) : film.storm ? storm(film.storm, seed) : { intro: [], loop: film.order }
+  let start = 0
   if (s.modes[mode].anywhere) {
-    const k = Math.floor(Math.random() * play.loop.length)
+    const k = (start = step?.(film) ?? Math.floor(Math.random() * play.loop.length))
     play.loop = [...play.loop.slice(k), ...play.loop.slice(0, k)]
   }
   const first = film.gone?.opens ?? 0
+  start += first
   if (first) play.loop = [...play.loop.slice(first), ...play.loop.slice(0, first)]
   const gone = film.gone && (film.gone.frame - first + play.loop.length) % play.loop.length
-  return { skin, mode, film, play, gone, look, when, begin }
+  return { skin, mode, film, play, first: start, again: takes > 1 && film.step && film.near.includes(mode), gone, look, when, begin }
 }
+
+/** For a state that moves just as the one before it (see `step` in skins.ts): the frame that one comes to `ms` after `at`, or null if they don't. */
+const inStep = (was: Loop, at: number, film: Film) =>
+  was.film.step && film.step && !was.play.intro.length && film.order.length === was.film.order.length && film.ms === was.film.ms ? (was.first + Math.floor(Math.max(0, at - was.when.at - was.begin) / film.ms + 1e-6)) % film.order.length : null
 
 /** When what a change ends in has all gone into its hole, for the first time (see `gone` in skins.ts), in `$.clock.now()` ms; null for one that goes on for ever. */
 const ends = (c: Change) => (c.to.gone === undefined ? null : c.when.at + c.to.begin + c.to.gone * c.to.film.ms)
@@ -319,7 +327,7 @@ async function pump($: EngineInterface) {
   try {
     for (let n = 0; n < 100; n++) {
       const want = wanted
-      if (!want || !current || (current.to.skin === want.skin && current.to.mode === want.mode)) break
+      if (!want || !current || (current.to.skin === want.skin && current.to.mode === want.mode && seen !== current)) break
       const settles = current.to.skin === want.skin ? wantedAt + SETTLE_MS - (await $.clock.now()) : 0
       if (settles > 0) {
         await $.clock.sleep(settles)
@@ -394,7 +402,7 @@ async function fly($: EngineInterface, want: { skin: string; mode: Mode }) {
   }
   // ---- where to, and through what ----
   const when = { at }
-  const to = await restOf($, want.skin, want.mode, when, 0, was.to.mode)
+  const to = await restOf($, want.skin, want.mode, when, 0, was.to.mode, film => (want.skin === was.to.skin ? inStep(was.to, at + SHIFTED, film) : null))
   if (!to) throw new Error('nothing to fly to')
   const [from, into]: [End, End] = [endAt(was, at), ms => frameOf(to, ms)]
   const worked = async <T,>(steps: Generator<void, T, void>): Promise<T | undefined> => {
@@ -429,7 +437,7 @@ async function fly($: EngineInterface, want: { skin: string; mode: Mode }) {
   // of a loop in many drawings, only those with a turn until it has been covered (and a while longer, should that be late)
   const needed = (l: Layer) => {
     const since = was.when.at + (l.part < was.stays ? was.to.begin : 0) // a flight's own are timed from its takeoff
-    return l.change !== was.id || (was.drawings[l.part]!.seen?.(now - since - 200, at - since + 1200) ?? true)
+    return l.change !== was.id || (was.drawings[l.part]!.seen?.(now - since - 1000, at - since + 1200) ?? true)
   }
   await update($, stage, s => ({ ...s, layers: [...inSight(s.layers.length ? s.layers : layersOf(was), now).filter(needed), ...layersOf(change)] }))
   const kept = new Set((await read($, stage)).layers.map(l => l.change))
@@ -437,6 +445,14 @@ async function fly($: EngineInterface, want: { skin: string; mode: Mode }) {
   await label($)
   if (!(await within(UNSEEN_MS, change.fetched))) return afresh($)
   $.clock.after(Math.max(0, when.at + f.length + AFTER_MS - (await $.clock.now())), () => tidy($, change))
+  if (to.again) {
+    const round = when.at + to.begin + to.play.loop.length * to.film.ms
+    $.clock.after(Math.max(0, round - work - LEAD - SHIFTED - (await $.clock.now())), () => {
+      if (current !== change || wanted?.skin !== to.skin || wanted.mode !== to.mode) return
+      seen = change
+      return pump($)
+    })
+  }
 }
 
 /** Once a flight is down, takes away it and all it covered (unless another has set off from it since: then that takes all away). */
@@ -737,7 +753,7 @@ function svgFor($: EngineInterface, name: string, skin: Skin, mode: Mode): Promi
 }
 
 /** A loop as the desktop app plays it: each frame once, and the order they are shown in. */
-type Film = { frames: string[]; near: Mode[]; order: number[]; ms: number; dance: Dance | null; storm?: SkinMode['storm']; /** The frames, in the order they come, by which all has gone and on which it begins, and for how many there is nothing. */ gone?: NonNullable<SkinMode['gone']> & { none: number }; place: (frame: string) => Placed; /** How wide its glow is, in pixels. */ bloom: number }
+type Film = { frames: string[]; near: Mode[]; step: boolean; order: number[]; ms: number; dance: Dance | null; storm?: SkinMode['storm']; /** The frames, in the order they come, by which all has gone and on which it begins, and for how many there is nothing. */ gone?: NonNullable<SkinMode['gone']> & { none: number }; place: (frame: string) => Placed; /** How wide its glow is, in pixels. */ bloom: number }
 
 const reels = new Map<string, Promise<Film | null>>()
 
@@ -767,7 +783,7 @@ function filmOf($: EngineInterface, name: string, skin: Skin, mode: Mode, take =
       const { ox, oy } = lay('')
       const hole = gone && { x: ox + gone.at[0] * (FRAME.width - 2 * ox), y: oy + gone.at[1] * (FRAME.height - 2 * oy) }
       const place = (frame: string): Placed => (hole && frame === nothing ? { ...lay(frame), hole } : lay(frame))
-      return { frames, near: look.near ?? [], storm: long ? look.storm : undefined, gone: gone && { ...gone, none }, order: best.frames.map(f => at.get(f)!), ms: look.msPerFrame ?? speed, dance: look.dance ?? null, place, bloom: (FRAME.width - 2 * (place('').ox - 6 * place('').s)) / 40 }
+      return { frames, near: look.near ?? [], step: !!look.step, storm: long ? look.storm : undefined, gone: gone && { ...gone, none }, order: best.frames.map(f => at.get(f)!), ms: look.msPerFrame ?? speed, dance: look.dance ?? null, place, bloom: (FRAME.width - 2 * (place('').ox - 6 * place('').s)) / 40 }
     })()
     reels.set(key, film)
   }
