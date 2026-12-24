@@ -1,55 +1,92 @@
-"""Eris in her poses. python poses.py <out folder> <pose>... writes a still of each: <pose>.npz with light, depth and what is what."""
-import sys, os, time; from mane import *; from stage import Stage
-U = f.U; SLY = {U+'mouth-corner-puller': .75, U+'mouth-parling': .5, U+'eyebrows-%-extern-up': .7, U+'eyebrows-%-down': .3}
-POSES = {
- 'stands': {'chest': (0.16, 0.02, -0.06), 'hips': (0.24, 0, 0.13), 'head': (0.12, -0.36, 0.14), 'hair': {}, 'legs': [(0, 0.1, 0), (0.3, 0.02, 0.1), (0.5, -0.12, 0), (0.8, -0.1, -0.1), (1, 0.1, -0.1)], 'tail': 1.0, 'eye': (0, 6.0, 12), 'at': (0, -2.5, 0), 'wide': 18.8, 'big': 1.24, 'strands': 2,
-  'arms': {'R': {'wrist': (-3.0, -4.75, 0.7), 'pole': (-1, 0, -0.7), 'hand': {'way': (-0.55, -1, 0.25), 'palm': (0.2, -0.15, -1), 'curl': (0.05, 0.15, 0.25, 0.35), 'fan': 0.2}},
-           'L': {'wrist': (1.75, -4.0, 0.75), 'pole': (1, 0.1, -0.5), 'hand': {'way': (-0.75, -0.5, 0.25), 'palm': (-0.35, 0.1, -1), 'curl': (0.1, 0.15, 0.2, 0.25), 'fan': 0.1}}}},
- 'floats': {'chest': (-0.3, -0.06, -0.12), 'hips': (-0.5, 0.12, 0.16), 'head': (-0.16, -0.3, 0.08), 'hair': {'lean': 0.15}, 'legs': [(0, 0.15, 0.35), (0.2, 0.3, 0.45), (0.4, -0.3, -0.5), (0.6, -1.1, -0.6), (0.8, -1.75, -0.1), (1, -2.6, 0.1)], 'tail': 0.86, 'eye': (0, 5.2, 11.5), 'at': (0.3, -1.9, 0), 'wide': 17.4, 'big': 1.24, 'strands': 2,
-  'arms': {'R': {'wrist': (-4.9, -2.3, 1.3), 'pole': (-0.2, -1, -0.5), 'hand': {'way': (-0.9, 0.1, 0.3), 'palm': (0, -0.7, 0.7), 'curl': (0.05, 0.1, 0.2, 0.25), 'fan': 0.22}},
-           'L': {'wrist': (4.7, 0.45, 1.2), 'pole': (0.1, -1, -0.4), 'lift': (0.1, 0), 'hand': {'way': (0.7, 0.65, 0.2), 'palm': (0.3, -0.3, 0.9), 'curl': (0.05, 0.15, 0.25, 0.3), 'fan': 0.22}}}},
- # lying on her front in the water, up on her elbows, chin on her hands: big, close to us, all of her trailing off behind
- 'lies': {'chest': (-0.75, 0.75, 0.06), 'hips': (-1.2, 1.35, 0.05), 'head': (0.02, -0.2, -0.2), 'hair': {'right': 1.0, 'longR': 1.0}, 'strands': 3, 'legs': [(0, 1.3, -0.35), (0.3, 1.35, -0.3), (0.55, 1.75, -0.2), (0.8, 2.4, 0), (1, 3.2, 0)], 'tail': 0.8, 'big': 1.24, 'eye': (0.7, 3.4, 9.6), 'at': (1.75, -0.1, 0), 'wide': 14.0,
-  'arms': {'L': {'wrist': (0.8, -0.02, 2.0), 'pole': (0.75, -1.5, 0.5), 'lift': (0.12, 0.15), 'hand': {'way': (-0.9, 0.1, 0.15), 'palm': (0, -1, 0.15), 'curl': (0.12, 0.2, 0.25, 0.3), 'fan': 0.1}},
-           'R': {'wrist': (-0.55, -0.12, 2.15), 'pole': (-0.5, -1.7, 0.6), 'lift': (0.12, 0.15), 'hand': {'way': (0.8, -0.5, 0.1), 'palm': (0.3, -0.7, -0.3), 'curl': (0.25, 0.35, 0.4, 0.45), 'fan': 0.2}}}},
- # sitting on nothing, her gown swept aside and up
- 'sits': {'chest': (0.22, 0.02, 0.1), 'hips': (0.7, -0.35, 0.12), 'head': (0.05, -0.26, -0.12), 'hair': {}, 'strands': 2, 'legs': [(0, 1.0, 0.9), (0.2, 1.25, 0.75), (0.42, 1.35, 0.1), (0.62, 1.6, -0.2), (0.82, 2.2, -0.2), (1, 3.0, 0)], 'tail': 0.9, 'big': 1.22, 'eye': (0.8, 4.6, 11.5), 'at': (2.35, -1.45, 0), 'wide': 17.8,
-  'arms': {'R': {'wrist': (-3.35, -4.3, 1.1), 'pole': (-0.9, -0.1, -0.7), 'hand': {'way': (-0.75, -0.55, 0.4), 'palm': (0, -0.7, -0.7), 'curl': (0.05, 0.1, 0.15, 0.2), 'fan': 0.2}},
-           'L': {'wrist': (0.95, -0.35, 1.75), 'pole': (0.9, -1, 0.3), 'lift': (0.06, 0.1), 'hand': {'way': (-0.45, 0.9, -0.1), 'palm': (-0.3, -0.1, -1), 'curl': (0.25, 0.4, 0.55, 0.65), 'fan': 0.08}}}},
-}
-class Her:
-    """She, in Blender. `show` puts her in a pose, at a moment `w` of a round (0 to a whole turn), and gives the picture."""
-    def __init__(s, size=(480, 396), samples=8, rows=63, light=None):
-        g = s.g = Stage(size, samples); s.rows = rows; s.paints = {}
-        # how light a place is: by how it is turned to a lamp up on our left, and to one behind her on the right; nothing casts a shadow
-        body = lambda n, low=.13: n.add(n.add(low, n.mul(.87, n.power(n.toward(-.60, .50, .72), 1.5))), n.mul(.5, n.power(n.toward(.95, .25, -.12), 2.)))
-        cloth = lambda n, tone: n.add(n.mul(tone, n.add(n.add(.30, n.mul(.70, n.toward(-.50, .30, .80))), n.mul(.45, n.power(n.toward(.95, .25, -.12), 2.)))), n.mul(.30, n.power(n.toward(-.35, .35, .85), 14.)))
-        g.material('skin', lambda n: n.glows(n.add(n.mul(n.less(1., n.picture('cloth', 'wide', 0)), n.mul(n.attr('tone'), body(n))), n.mul(n.picture('cloth', 'wide', 0), cloth(n, n.mul(n.picture('cloth', 'wide', 1), .55))))))
-        fair = light or (lambda n: n.add(.44, n.add(n.mul(.52, n.power(n.toward(-.62, .30, .72), 1.15)), n.mul(.16, n.toward(.1, .1, 1.)))))
-        g.material('head', lambda n: n.glows(n.mul(n.mul(n.picture('face', 'front'), n.attr('tone')), fair(n))))
-        g.material('gown', lambda n: n.glows(n.add(n.mul(n.less(1., n.attr('tone', 1)), cloth(n, n.mul(n.attr('tone'), .62))), n.mul(n.attr('tone', 1), n.mul(n.attr('tone'), n.power(n.facing(), 2.2))))))
-        g.material('hair', lambda n: n.glows(n.mul(n.attr('tone'), n.add(n.add(n.attr('tone', 1), n.mul(n.less(1., n.attr('tone', 1)), n.power(n.facing(), 3.))), n.mul(.55, n.power(n.toward(.93, .3, .15), 3.))))))
-        g.paint('cloth', bodice())
-    def paint(s, **how):
-        k = tuple(sorted(how.items()))
-        if k != s.paints.get('now'): s.g.paint('face', face(**how)); s.paints['now'] = k
-    def show(s, P, w=0., mood=SLY, turned=None, before=None, **looks):
-        """`before(j)`: the pose she had j moments ago, for her hair to come after her; `turned(points, part, along)`: she spins, and what hangs comes after."""
-        g = s.g; big = P.get('big', 1.2); at, to, wide = np.array(P['eye'], float), np.array(P['at'], float), P['wide']; g.camera(at, to, wide); z = unit(at - to); x = unit(np.cross([0, 1, 0], z)); y = np.cross(z, x); room = lambda q: to + x * q[0] + y * q[1] + z * q[2]
-        V = f.shape({**f.HER, **mood}); X, J, base = f.pose(V, P); k = smooth(5.7, 6.35, REST[:, 1])[:, None] * (np.abs(REST[:, 0]) < 1.6)[:, None]
-        X = X + (X - J['head'][1]) * (big - 1) * k; up = (J['head'][0] @ np.array([0, .8, -.1]) + J['chest'][0] @ np.array([0, .2, 0])) * P.get('neck', .32); X = X + up * k; head = (J['head'][0], J['head'][1] + up, J['head'][2], big) # her head a little larger than life, for it is what one looks at; and a longer neck
-        was = None
-        if before is not None:
-            past = []
-            for j in range(5): Q = before(j); _, Jq, _ = f.pose(V, Q, skin=False); u = (Jq['head'][0] @ np.array([0, .8, -.1]) + Jq['chest'][0] @ np.array([0, .2, 0])) * Q.get('neck', .32); past.append((Jq['head'][0], Jq['head'][1] + u, Q.get('big', 1.2)))
-            was = lambda root: np.stack([(root - J['head'][2]) @ R_.T * b_ + a_ for R_, a_, b_ in past])
-        (gv, gf, gt), spine = gown(J['waist'], J['hips'], P['legs'], w, tail=P.get('tail', 1)); hp, hr, ht, hl = mane(head, J['chest'], w, P['hair'], was=was); look = z
-        if turned is not None: n_ = hp.shape[1]; X, gv, hp, spine = turned(X, 0, 0.), turned(gv, 1, soft(-gv[:, 1], 2.5, 11.)), turned(hp.reshape(-1, 3), 2, np.tile(np.linspace(0, 1, n_), len(hp))).reshape(hp.shape), turned(spine, 1, soft(-spine[:, 1], 2.5, 11.))
-        hv, hf, hc = locks(hp, hr, ht, hl, look, strands=P.get('strands', 4))
-        far = np.linalg.norm(at - to); px = far / wide / ((at - head[1]) @ z - 1.2) * big * g.size[0]; s.row = g.size[1] / s.rows / px; s.paint(row=round(s.row, 3), **looks)
-        for name, part_, i, lamp in (('her', BODY, 1, 'skin'), ('head', HEAD, 4, 'head'), ('eyes', EYES, 4, 'head')): d = part_.ids; g.put(name, X[d], part_.F, lamp, i, 1, (), tone=TONE[d], front=FRONT[d], wide=WIDE[d])
-        g.put('gown', gv, gf, 'gown', 3, 0, (), tone=gt); g.put('hair', hv, hf, 'hair', 2, 0, (), False, tone=hc)
-        d = g.shoot(); d['w'] = w; d['view'] = np.array([*at, *to, wide]); d['tail'] = g.where(spine[::3]); d['face'] = g.where(head[0] @ (np.array([0, 6.95, 1.35]) - head[2]) * big + head[1]); return d
-if __name__ == '__main__':
-    os.makedirs(sys.argv[1], exist_ok=True); her = Her(size=(560, 462), samples=12)
-    for n in sys.argv[2:]: t = time.time(); d = her.show(POSES[n]); np.savez(f'{sys.argv[1]}/{n}.npz', **d); np.save(f'{sys.argv[1]}/{n}.face.npy', d['face']); print(n, 'row', round(her.row, 3), 'took', round(time.time() - t, 2), flush=True)
+"""Her four poses. `w` goes round once (0 to 2 pi) in each: everything she does comes back to where it began."""
+from her import *
+s_ = np.sin; c_ = np.cos
+def bump(w, at, wide): d = (w - at + np.pi) % TAU - np.pi; return np.exp(-(d / wide) ** 2)
+def crown(S, h, w=0., n=3, sway=.12, down=1., shine=.42):
+    """The hair at her brow: from a peak in its middle back over both sides of her head."""
+    R = lambda *p: tuple(h.one(*p)); k = h.k
+    for q, sd in ((-1, 4), (1, 5)): hair(S, Sheet_([[R(q*-1,-43,20),R(q*9,-60,14),R(q*25,-61,4),R(q*39,-46,-6),R(q*44,-20,-14),R(q*43,8*down,-18)],[R(0,-45,18),R(q*10,-47,18),R(q*21,-41,10),R(q*29,-28,2),R(q*32.5,-12,-4),R(q*33.5,8*down,-8)]], w, sway, q), n, seed=sd, tip=.6, line=max(.8, .9 * k), shine=shine)
+def lights(S, spots, inside):
+    """Soft light on cloth that is round there."""
+    for P, w, v in spots: S.fill(taper(P, w), v, inside=inside, blur=5, a=.75)
+def breath(w): return s_(w - .6)
+def lean(w=0.):
+    """Big: chin on her hands, both elbows down; the rest of her lies away behind her and goes up in smoke."""
+    B, S = Sheet(.95, (290, 440)), Sheet(.95, (290, 440)); br = breath(w); x, y = 9 * s_(w), 3.5 * br
+    h = Head(292 + x, 190 + y, 196, .08 + .30 * s_(w + .5), .10 + .09 * s_(w + 1.4), .17 + .125 * s_(w)); R = lambda *p: tuple(h.one(*p)); c, a, e = R(1, -52, 0), R(-28, -30, -4), R(29, -30, -4); ch = np.array(R(0, 50, 26))
+    plume(B, (470, 366), -1.25, 10, 96, w, 3, 2.0, 24)
+    t = 18 * s_(w - 1.2); Q = [(330,372),(404,340+br),(462,316+br),(506,292+t*.3),(526+t*.4,250+t*.5),(518+t,208),(494+1.5*t,188)]; g = limb(S, Q, [120,96,98,70,36,16,2], CLOTH, 2.6, 1, FOLD, .40)
+    for d in (-14, 4): S.fill(taper([(p[0] + d, p[1] + d) for p in Q[2:6]], [.4, 2.8, 2, .3]), .10, inside=g)
+    lights(S, [([(430,306),(470,292),(508,274)], [4,30,6], .62)], g)
+    strand(S, [c,(250,24),(160,10),(92,40),(56,110),(44,190)], 4, w0=w, phase=3.4); strand(S, [c,(400,10),(470,8),(520,50),(538,120),(532,190)], 4, w0=w, phase=1.); strand(S, [c,(330,10),(250,-4),(170,2),(112,36),(70,34)], 3, w0=w, phase=2.)
+    hair(S, Sheet_([[e,(400,60),(452,52),(492,96),(508,166),(508,256),(502,340)],[e,(396,84),(430,84),(462,126),(480,196),(478,270),(476,360)],[e,(388,112),(408,122),(428,166),(434,226),(432,280),(428,340)],[R(25,-24,-6),R(27,-4,-8),R(24,14,-8),(372,246),(380,290),(388,326),(392,356)]], w, 1., 2.1), 6, seed=2)
+    hair(S, Sheet_([[R(20,-46,0),(420,46),(410,10),(330,4),(230,10),(122,50),(62,150),(46,312)],[R(12,-50,0),(384,54),(372,24),(300,16),(210,34),(124,98),(82,200),(78,350)],[c,(340,56),(316,36),(262,36),(196,66),(136,136),(108,236),(116,376)],[a,(270,72),(236,74),(196,106),(170,160),(158,230),(160,290),(170,366)],[R(-29,-24,-4),R(-33,-6,-6),R(-34,14,-6),(210,220),(204,256),(200,300),(204,340),(210,372)]], w, 1., 0), 9, seed=1)
+    limb(S, [R(2, 30, -20), (300,316)], [66, 84], SHADE * .8, 0); q = lambda P: [(p[0], p[1] + br * 1.6, *p[2:]) for p in P]
+    T = spline(q([(196,372),(208,334),(244,310),(306,312),(368,304),(402,322),(414,360),(404,404),(376,440),(306,452),(236,442),(206,408)]), closed=True); S.fill(T, SKIN, line=3)
+    S.fill(spline(q([(226,290),(300,330),(382,286),(366,346),(306,372),(246,350)]), closed=True), SHADE, inside=T)
+    D = spline(q([(190,376,1),(236,378),(272,388),(306,402,1),(342,388),(376,376),(420,366,1),(414,412),(384,456),(306,466),(230,458),(200,420)]), closed=True); S.fill(D, CLOTH, inside=T, line=1.6); lights(S, [(q([(222,408),(258,404),(284,420)]), [4,30,4], .60)], D); S.fill(spline(q([(306,402,1),(340,392),(376,378),(424,364,1),(414,456),(340,470),(356,426)]), closed=True), FOLD, inside=T)
+    limb(S, q([(212,340),(166,384),(124,440)]), [50,48,40], SHADE * .8, 3); limb(S, q([(402,332),(442,378),(478,436)]), [50,48,40], SHADE * .8, 3)
+    face(S, h, frown=.8 - .3 * bump(w, 3.6, .9), raised=.45 + .75 * bump(w, 3.6, .9), lid=.55 - .3 * bump(w, 3.6, .9), grin=.75 + .4 * s_(w - 1.6), smirk=.6, look=(.7 * s_(w + .9), .1), shut=bump(w, 5.3, .16)); crown(S, h, w)
+    # her chin rests on the backs of her hands: one hangs its fingers, the other lays them along her cheek, and they ripple
+    l, r = ch + (-30, 20), ch + (46, 16); f = lambda p, i, k=.3: k * s_(2 * w - .8 * i + p)
+    limb(S, [(122,442),(162,398),(206,352),tuple(l)], [34,46,34,20], SKIN, 3, 1); limb(S, [(480,438),(452,388),(414,334),tuple(r)], [34,44,33,20], SKIN, 3, -1)
+    hand(S, l + (-3, 2), .95, 56, -1, .14, [.40 + f(0, i) for i in range(4)], .55, bend=.05, line=2.2); hand(S, r + (1, 2), -1.32, 52, -1, .12, [.2 + f(2, i, .22) for i in range(4)], 1.0, line=2.2)
+    return over(smoke(B, w), S)
+def body(S, m, w, arms=(), neck=None):
+    """Shoulders, and the gown in one line from her throat down to where it is smoke."""
+    T = spline(m([(230,196),(231,174),(246,161),(272,152),(290,149),(308,152),(334,161),(349,174),(350,196),(336,212),(246,212)]), closed=True); group(S, [neck, *arms, (T, None, SKIN, 0)] if neck else [*arms, (T, None, SKIN, 0)], 2.8)
+    S.fill(spline(m([(254,132),(290,158),(326,132),(314,164),(290,178),(266,164)]), closed=True), SHADE, inside=T)
+    D = spline(m([(289,155,1),(262,171),(238,198,1),(246,217),(258,238),(251,262),(236,292),(232,330),(242,372),(246,410),(228,446),(196,470,1),(290,474),(384,470,1),(346,440),(326,408),(330,372),(346,328),(342,290),(327,262),(320,238),(332,217),(342,196,1),(316,169)]), closed=True); S.fill(D, CLOTH, line=2.6)
+    lights(S, [(m([(258,196),(268,204),(280,206)]), [4,24,4], .62), (m([(250,280),(252,310),(258,350)]), [4,22,4], .62)], D)
+    S.fill(spline(m([(300,158,1),(318,169),(348,194,1),(336,217),(326,238),(350,290),(352,330),(336,372),(334,410),(400,474,1),(300,474),(302,420),(312,370),(322,320),(306,280),(298,246),(306,214),(300,184)]), closed=True), FOLD, inside=D)
+    for P, q in ([(262,262),(282,290),(316,300)], 2.4), ([(268,320),(270,370),(262,420),(240,466)], 3.6), ([(290,330),(288,380),(284,430),(290,470)], 3.): S.fill(taper(m(P), [.3, q, q, .3]), .10, inside=D)
+def smokes(B, w): plume(B, (250, 420), 3.75, 11, 112, w, 11, 1.5, 28); plume(B, (314, 420), -.6, 11, 112, w, 13, 1.5, 28)
+def stand(w=0.):
+    """All of her: a hand on her hip, the other hanging; her hair falls long on both sides; from her knees down she is smoke."""
+    B, S = Sheet(), Sheet(); br = breath(w); sw = s_(w); m = lambda P: [(p[0] + sw * 10 * np.exp(-((p[1] - 285) / 75) ** 2) - sw * 6 * float(soft(230 - p[1], 0, 90)), p[1] + br * 1.4 * float(soft(300 - p[1], 0, 120)), *p[2:]) for p in P]; o = lambda x, y: m([(x, y)])[0]
+    h = Head(288 - 8 * sw, 88 + 2 * br, 112, -.08 + .32 * s_(w + 2.6), .18 + .08 * s_(w), -.04 + .125 * s_(w + .5)); R = lambda *p: tuple(h.one(*p)); c, a, e = R(2, -50, 0), R(-27, -32, -4), R(27, -32, -4)
+    smokes(B, w)
+    strand(S, [c,(262,8),(220,2),(176,30),(160,80),(170,120)], 3.4, w0=w, phase=3.4); strand(S, [c,(320,2),(372,4),(410,44),(414,100),(400,140)], 3.4, w0=w, phase=1.); strand(S, [c,(284,14),(300,0),(330,3),(326,22)], 3.5, w0=w, phase=5.)
+    hair(S, Sheet_([[R(-10,-50,0),(262,30),(296,4),(352,12),(392,60),(406,140),(418,224),(456,300)],[c,(290,24),(320,16),(356,36),(378,90),(386,166),(394,246),(418,322)],[e,(330,48),(346,62),(356,100),(362,150),(364,206),(366,262),(382,332)],[R(28,-24,-6),R(32,-6,-8),R(33,12,-8),(330,150),(336,196),(338,240),(342,280),(348,322)]], w, .8, 2.), 6, seed=22, shine=.40)
+    hair(S, Sheet_([[R(16,-49,0),(312,24),(276,2),(222,10),(184,58),(172,136),(160,222),(114,302)],[c,(284,22),(256,14),(218,34),(198,90),(190,166),(182,246),(158,326)],[a,(248,46),(232,62),(222,102),(216,152),(212,212),(208,270),(194,338)],[R(-28,-24,-6),R(-32,-6,-8),R(-33,12,-8),(248,150),(242,196),(238,240),(234,284),(226,328)]], w, .8, 0), 6, seed=21, shine=.40)
+    be = bump(w, 2.3, 1.05); f = lambda i: .28 + .16 * s_(2 * w - .8 * i) + 1.0 * bump(w, 2.0 + .16 * i, .42) + .8 * bump(w, 2.9 + .12 * i, .3); wr = np.array((200 + 5 * s_(w - .8) - 52 * be, 312 - 74 * be))
+    A = ([o(242,178),(226 - 6 * be + sw,216),(211 + 2 * sw - 12 * be,262 - 8 * be),tuple(wr)], [30,24,19,11], SKIN, 1); hand(S, wr, 1.8 + .15 * s_(w - 1.2) + 2.0 * be, 35, -1, .17, [f(i) for i in range(4)], .5, line=1.9)
+    hp = np.array(o(346, 280)); body(S, m, w, [A, ([o(338,178),(371 + 3 * sw,210),(397 + 7 * sw,248 - 3 * sw)], [30,25,20], SHADE, 0)], ([R(0, 34, -14), o(289,166)], [27, 33], SHADE * .8, 0)); group(S, [([(397 + 7 * sw,249 - 3 * sw),(376 + 5 * sw,268),tuple(hp)], [19,17,11], SKIN, 1)], 2.4); hand(S, hp, 2.75, 33, 1, .14, [.22 + .10 * s_(2 * w - .7 * i) for i in range(4)], .9, line=1.9)
+    face(S, h, frown=.75, raised=.3 + .8 * bump(w, 2.4, .9), lid=.5, grin=.0 + .75 * bump(w, 2.6, 1.1), smirk=.8, look=(.7 * s_(w + 3.2), 0), shut=bump(w, 5.6, .16)); crown(S, h, w, shine=.36)
+    return over(smoke(B, w), S, w, low=410)
+def rise(w=0.):
+    """All of her, arms lifted on both sides like wings, her hair streaming out over them."""
+    B, S = Sheet(), Sheet(); br = breath(w); sw = s_(w); m = lambda P: [(p[0] - 6 + sw * 11 * np.exp(-((p[1] - 285) / 80) ** 2) - sw * 7 * float(soft(230 - p[1], 0, 90)), p[1] + 8 + br * 2 * float(soft(300 - p[1], 0, 120)), *p[2:]) for p in P]; o = lambda x, y: m([(x, y)])[0]
+    h = Head(284 - 8 * sw, 96 + 3 * br, 112, .05 + .26 * s_(w + .4), .02 + .10 * s_(w + 1), .07 + .125 * sw); R = lambda *p: tuple(h.one(*p)); c, a, e = R(2, -50, 0), R(-27, -32, -4), R(27, -32, -4)
+    smokes(B, w)
+    for q in (1, -1):
+        X = lambda P: [p if len(p) == 3 else (284 + q * (p[0] - 284), p[1]) for p in P]; r = e if q > 0 else a; c2 = (*R(-q * 8, -50, 0),)
+        strand(S, [c] + X([(330,2),(396,-2),(456,24),(492,10),(520,36)]), 3.6, w0=w, phase=q); strand(S, [r] + X([(380,70),(436,62),(480,108),(512,100),(526,140)]), 3.2, w0=w, phase=2 + q); 0
+        hair(S, Sheet_([[(*R(16,-49,0),) if q < 0 else c2] + ([(306,18)] if q < 0 else X([(290,26)])) + X([(326,2),(400,10),(462,52),(500,120),(540,160)]),[c] + ([(292,30)] if q < 0 else X([(306,26)])) + X([(344,20),(394,42),(434,92),(458,158),(500,212)]),[r] + X([(338,56),(362,66),(392,102),(410,156),(424,216),(462,268)]),[r] + X([(334,84),(350,104),(364,146),(372,196),(384,246),(420,300)]),[R(q*28,-20,-6),R(q*32,0,-8)] + X([(328,136),(336,176),(344,220),(350,264),(372,312)])], w, 1.15, 1 + q), 8, seed=31 + q, shine=.40)
+    AR = []
+    for q in (-1, 1):
+        up = 24 * s_(w - .7 + .5 * q); el = (284 + q * 142, 232 - .5 * up + q * 3); wr = np.array((284 + q * 176 + q * .3 * up, 150 - up)); AR += [([o(290 + q * 48, 178), (284 + q * 100, 212 - .2 * up), el], [30,25,19], SHADE if q > 0 else SKIN, 0 if q > 0 else -1), ([el, (284 + q * 167, 194 - .8 * up), tuple(wr)], [19,18,11], SKIN, 1)]; hand(S, wr, -np.pi / 2 + q * (.45 + .02 * up), 38, q * 1, .26, [.30 + .16 * s_(2 * w - .7 * i + q) for i in range(4)], .9, line=1.9)
+    body(S, m, w, AR, ([R(0, 34, -14), o(290,166)], [27, 33], SHADE * .8, 0))
+    face(S, h, frown=.9, raised=.3 + .5 * bump(w, 4., 1.), lid=.35, grin=1. + .2 * s_(w), smirk=.35, open_=.5 * bump(w, 3.6, 1.2), look=(.5 * s_(w + 2), 0), shut=bump(w, .6, .16)); crown(S, h, w, shine=.36)
+    return over(smoke(B, w), S, w, low=410)
+def recline(w=0.):
+    """All of her along the floor: on her side, her head on her hand, her gown running out into smoke."""
+    B, S = Sheet(), Sheet(); br = breath(w); sw = s_(w)
+    h = Head(188 + 6 * sw, 192 + 3 * br, 142, .14 + .30 * s_(w + 2), .08 + .08 * s_(w + 1), -.17 + .11 * sw); R = lambda *p: tuple(h.one(*p)); c, a, e = R(2, -50, 0), R(-27, -32, -4), R(27, -32, -4); ck = np.array(R(-24, 26, 0))
+    plume(B, (470, 392), -.5, 13, 150, w, 41, 2.2, 28); plume(B, (400, 330), -1.3, 7, 90, w, 43, 1.8, 20)
+    strand(S, [c,(220,40),(300,20),(370,50),(410,20),(450,40)], 3.6, w0=w, phase=1.); strand(S, [c,(150,40),(94,30),(48,78),(26,160),(34,220)], 3.6, w0=w, phase=2.)
+    hair(S, Sheet_([[R(-10,-49,0),(200,56),(258,24),(330,50),(384,110),(416,176),(460,216)],[c,(222,72),(268,60),(320,92),(350,150),(366,214),(400,264)],[e,(262,122),(286,134),(306,176),(312,226),(322,272),(350,312)],[R(26,-16,-6),R(28,8,-8),(238,250),(250,274),(264,296),(280,316),(300,336)]], w, .9, 2.4), 7, seed=45, shine=.42)
+    hair(S, Sheet_([[R(20,-47,0),(236,62),(196,22),(110,34),(44,104),(24,220),(12,360)],[R(8,-51,0),(196,58),(150,46),(92,90),(62,170),(52,266),(46,370)],[a,(128,104),(106,124),(90,176),(84,240),(82,310),(84,380)],[R(-28,-16,-6),R(-33,6,-8),(116,226),(110,270),(108,310),(110,350),(116,384)]], w, .9, 0.), 6, seed=44, shine=.42)
+    q = lambda P: [(p[0], p[1] + br * 1.6 * float(soft(380 - p[0], 0, 120)), *p[2:]) for p in P]
+    T = spline(q([(150,330),(160,298),(192,278),(236,276),(272,288),(286,318),(268,356),(226,380),(178,376),(152,356)]), closed=True); group(S, [([R(2, 32, -16), (214,310)], [40, 54], SHADE * .8, 0), (T, None, SKIN, 0), (q([(262,306),(298,332),(326,340)]), [32,26,20], SKIN, 1)], 3); S.fill(spline(q([(176,262),(216,300),(260,262),(256,310),(222,326),(188,308)]), closed=True), SHADE, inside=T)
+    t = 16 * s_(w - 1.4)
+    D = spline(q([(214,322,1),(248,302),(280,290,1),(306,306),(330,302),(366,268),(404,258),(446,276),(484,312),(520,352),(548+t*.4,392+t*.5),(540,420,1),(500,414),(440,424),(370,428),(300,420),(240,404),(190,384),(166,352,1),(192,340)]), closed=True); S.fill(D, CLOTH, line=2.8); lights(S, [(q([(352,290),(396,276),(440,296)]), [4,34,4], .66), (q([(222,346),(244,336),(264,334)]), [4,24,4], .6)], D)
+    S.fill(spline(q([(166,360,1),(214,378),(264,380),(312,366),(356,372),(410,384),(470,388),(544,404,1),(530,440),(300,440),(190,410)]), closed=True), FOLD, inside=D)
+    for P, k in ([(330,306),(344,336),(384,352)], 2.8), ([(400,300),(440,330),(490,366),(536,396)], 3.6), ([(372,330),(420,356),(470,376),(520,394)], 3.): S.fill(taper(q(P), [.3, k, k, .3]), .10, inside=D)
+    # the arm along her side, its hand on her hip; the other props her head
+    hp = np.array((378 + 22 * sw, 272 - 5 * c_(w) + 3 * sw ** 2)); group(S, [(q([(258,304),(296,332),(326,340)]), [30,26,20], SKIN, 1), ([q([(326,340)])[0], (352,314), tuple(hp)], [20,17,11], SKIN, 1)], 2.6); hand(S, hp, -.15, 38, 1, .15, [.2 + .34 * s_(2 * w - .8 * i) for i in range(4)], .7, line=2)
+    limb(S, q([(166,322),(128,362),(98,410)]), [38,38,34], SHADE * .8, 3)
+    wr = ck + (-9, 22); limb(S, [(92,414),(102,352),(122,300),tuple(wr)], [30,33,26,15], SKIN, 3, -1); hand(S, wr, -1.95, 48, -1, .12, [.25 + .08 * s_(2 * w - i) for i in range(4)], .9, line=2)
+    face(S, h, frown=.65, raised=.4 + .6 * bump(w, 1.2, 1.), lid=.6 - .2 * bump(w, 1.2, 1.), grin=.45 + .45 * s_(w - .4), smirk=.7, look=(.7 * s_(w + 2.4), 0), shut=bump(w, 4.4, .16)); crown(S, h, w, shine=.38)
+    return over(smoke(B, w), S, w, side=478)
+ALL = [lean, stand, recline, rise]
