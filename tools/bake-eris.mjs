@@ -10,9 +10,13 @@
  * of it does what the part before it did a moment ago. Below the knees her dress goes up in smoke (`hem`).
  */
 export const COLS = 120, ROWS = 49, W = 560, H = 462
-const RAMP = ' .,-~:;=!*#$@', TAU = Math.PI * 2 
-/** The characters by how light they are (as the RAMP has them), and how much more of each lies in the upper half of its place than in the lower (−1 to 1): where a place is light at one end only, one that is so too is taken. */
-const SIGNS = [['.', 1, -0.9], [',', 2, -0.9], ["'", 1.6, 1], ['-', 3, 0], ['~', 4, 0.1], ['"', 4.6, 1], [':', 5, 0], [';', 6, -0.25], ['^', 5.6, 0.6], ['=', 7, 0], ['!', 8, 0], ['*', 8.4, 0.5], ['#', 10, 0], ['$', 11, 0], ['@', 12, 0]]
+const TAU = Math.PI * 2 
+/** The characters, and how much of its place each fills in three by five parts (measured, in hundredths): so one can be taken that is as light as what it stands for, and light where that is. */
+const SIGNS = Object.entries({ " ": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], ".": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 39, 0, 0, 0, 0], "'": [0, 9, 0, 0, 43, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0], ",": [0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 42, 0, 5, 15, 0], "-": [0, 0, 0, 0, 0, 0, 7, 32, 7, 0, 0, 0, 0, 0, 0], "~": [0, 0, 0, 0, 0, 1, 27, 34, 27, 0, 0, 0, 0, 0, 0], ":": [0, 0, 0, 0, 25, 0, 0, 13, 0, 0, 38, 0, 0, 0, 0], ";": [0, 0, 0, 0, 25, 0, 0, 13, 0, 0, 43, 0, 1, 19, 0], "\"": [5, 9, 5, 23, 40, 23, 1, 1, 1, 0, 0, 0, 0, 0, 0], "^": [0, 8, 0, 15, 47, 15, 16, 2, 16, 0, 0, 0, 0, 0, 0], "!": [0, 7, 0, 0, 47, 0, 0, 39, 0, 0, 26, 0, 0, 0, 0], "+": [0, 0, 0, 0, 22, 0, 23, 59, 23, 0, 19, 0, 0, 0, 0], "=": [0, 0, 0, 11, 16, 11, 27, 39, 27, 7, 10, 7, 0, 0, 0], "*": [0, 4, 0, 11, 50, 11, 13, 34, 13, 4, 2, 4, 0, 0, 0], "x": [0, 0, 0, 20, 3, 20, 7, 71, 7, 30, 21, 30, 0, 0, 0], "o": [0, 0, 0, 12, 33, 12, 47, 0, 47, 31, 33, 30, 0, 0, 0], "#": [0, 4, 4, 17, 45, 44, 43, 48, 37, 27, 26, 1, 0, 0, 0], "%": [5, 1, 3, 46, 40, 19, 23, 52, 32, 18, 28, 39, 0, 0, 0], "$": [1, 17, 1, 36, 47, 23, 15, 53, 30, 27, 51, 33, 0, 8, 0], "@": [1, 12, 2, 36, 30, 45, 45, 37, 47, 43, 30, 30, 10, 28, 10] }).map(([ch, parts]) => { const all = parts.reduce((n, x) => n + x, 0) / 1500; return { ch, all, off: parts.map(x => x / 100 - all) } })
+const FULL = SIGNS.reduce((n, x) => Math.max(n, x.all), 0)
+/** How light something looked, by the older reckoning (an even row of characters), as a share of the fullest. */
+const STEPS = [0, 0.02, 0.05, 0.11, 0.16, 0.18, 0.22, 0.29, 0.34, 0.42, 0.62, 0.84, 1]
+const plain = v => { const g = clamp(v, 0, 1) ** 0.92 * 12, i = Math.min(11, Math.floor(g)); return mix(STEPS[i], STEPS[i + 1], g - i) }
 const rng = s => () => { s = (s + 0x6d2b79f5) | 0; let t = Math.imul(s ^ (s >>> 15), 1 | s); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296 }
 const clamp = (x, a = 0, b = 1) => Math.max(a, Math.min(b, x))
 const soft = (x, a, b) => { const t = clamp((x - a) / (b - a)); return t * t * (3 - 2 * t) }
@@ -50,63 +54,81 @@ const limb = (p, a, b, r, q) => { const ab = [b[0] - a[0], b[1] - a[1], b[2] - a
 /** What lies between the places of a list, by the first number of each. */
 function along(list) { return (y, k) => { let i = 0; while (i < list.length - 2 && y < list[i + 1][0]) i++; const a = list[i], b = list[i + 1], t = soft(clamp((a[0] - y) / (a[0] - b[0])), 0, 1); return mix(a[k], b[k], t) } }
 
-/** Her head: the skull, high cheekbones, a narrow jaw, a pointed chin, a fine straight nose. */
-function headOf(q) {
-  let d = egg(q, [0, 0.13, -0.08], [0.345, 0.385, 0.41])
-  d = melt(d, egg(q, [0, -0.13, 0.1], [0.262, 0.32, 0.235]), 0.16)
-  d = melt(d, limb(q, [0, -0.36, 0.17], [0, -0.41, 0.2], 0.1, 0.075), 0.14)
-  for (const s of [-1, 1]) d = melt(d, egg(q, [s * 0.185, -0.035, 0.17], [0.115, 0.1, 0.12]), 0.1)
-  return melt(d, limb(q, [0, 0.08, 0.29], [0, -0.115, 0.395], 0.03, 0.042), 0.06)
+const near = (x, y, a, b, w, h) => Math.exp(-(((x - a) / w) ** 2) - ((y - b) / h) ** 2)
+/** What the skull and jaw alone do not give: how far her face stands out from them (or lies in) at a place of it, in heads. Everything is soft: it is the light on it that draws her. */
+function relief(x, y, M) {
+  const a = Math.abs(x), s = x < 0 ? 0 : 1, smile = M.smile[s], up = 0.018 * smile, gap = M.parts
+  let d = -0.075 * near(a, y, 0.128, 0.03, 0.082, 0.062) // where the eyes lie
+  d += 0.034 * near(a, y, 0.135, 0.008, 0.062, 0.04) // the eyes under their lids
+  d += 0.02 * near(a, y, 0.15, 0.135, 0.11, 0.03) - 0.012 * near(x, y, 0, 0.1, 0.035, 0.04) // the brow
+  d += 0.03 * near(a, y, 0.215, -0.085 + 0.4 * up, 0.075, 0.055) - 0.032 * near(a, y, 0.205, -0.225, 0.075, 0.09) // high cheekbones, and hollow below
+  d += 0.085 * Math.exp(-((x / mix(0.03, 0.04, soft(-y, -0.05, 0.12))) ** 2)) * soft(y, -0.185, -0.12) * (1 - soft(y, -0.08, 0.14)) // the nose: a fine ridge
+  d += 0.028 * near(x, y, 0, -0.135, 0.032, 0.03) + 0.03 * near(a, y, 0.046, -0.15, 0.022, 0.022)
+  const c = MOUTH + up * 2 * (a / 0.11) ** 1.6 // the line between her lips
+  d += 0.036 * near(a, y, 0.02, c + 0.026 + 0.012 * gap, 0.062, 0.021) + 0.042 * near(x, y, 0, c - 0.032 - 0.03 * gap, 0.065, 0.024)
+  d -= 0.03 * near(x, y, 0, c, 0.1, 0.01 + 0.012 * gap) + 0.026 * near(x, y, 0, c - 0.082 - 0.03 * gap, 0.07, 0.024) + 0.012 * near(a, y, 0.125, c + up, 0.02, 0.022)
+  d += 0.028 * near(x, y, 0, -0.44, 0.07, 0.05)
+  return d
+}
+const MOUTH = -0.272
+/** Her head: the skull, a narrow jaw, a pointed chin, and her face on that. */
+function headOf(q, M) {
+  let d = egg(q, [0, 0.12, -0.08], [0.345, 0.385, 0.41])
+  d = melt(d, egg(q, [0, -0.1, 0.06], [0.285, 0.34, 0.255]), 0.14)
+  d = melt(d, limb(q, [0, -0.38, 0.17], [0, -0.42, 0.18], 0.085, 0.07), 0.16)
+  if (q[2] > 0 && d < 0.2) d = (d - relief(q[0], q[1], M) * soft(q[2], 0.02, 0.16)) * 0.72
+  return d
 }
 
 /**
- * How she looks. brow: how far the inner ends are drawn down (−1 raised, 1 cross), for the brow on the left and that on the right as we see it; arch: how high each rises;
+ * How she looks. brow: how far the inner ends are drawn down (-1 raised, 1 cross), for the brow on the left and that on the right as we see it; arch: how high each rises;
  * open: how far her eyes are; gaze: where she looks; smile: the corners of her mouth, each; parts: how far it is open.
  */
 export const MOODS = {
-  playful: { brow: [0.55, 0.1], arch: [0.35, 1.25], open: [0.72, 0.95], gaze: [0.35, -0.1], smile: [0.55, 1.25], parts: 0.75 },
-  interested: { brow: [-0.1, -0.2], arch: [0.8, 1], open: [0.95, 1], gaze: [0.45, 0.1], smile: [0.5, 0.7], parts: 0.15 },
-  annoyed: { brow: [1.15, 0.85], arch: [0.2, 0.95], open: [0.5, 0.62], gaze: [0, -0.05], smile: [-0.75, -0.55], parts: 0 },
-  bored: { brow: [-0.1, -0.15], arch: [0.35, 0.5], open: [0.42, 0.42], gaze: [-0.55, -0.35], smile: [-0.35, -0.3], parts: 0 },
-  thoughtful: { brow: [0.35, -0.2], arch: [0.4, 1.1], open: [0.8, 0.95], gaze: [0.6, 0.6], smile: [0.1, 0.35], parts: 0 },
+  playful: { brow: [0.35, 0], arch: [0.35, 1.1], open: [0.75, 0.9], gaze: [0.3, -0.1], smile: [0.55, 1.1], parts: 0.5 },
+  interested: { brow: [-0.1, -0.25], arch: [0.7, 0.9], open: [1, 1], gaze: [0.35, 0.1], smile: [0.45, 0.6], parts: 0 },
+  annoyed: { brow: [1, 0.8], arch: [0.15, 0.7], open: [0.6, 0.66], gaze: [0, -0.05], smile: [-0.6, -0.45], parts: 0 },
+  bored: { brow: [-0.05, -0.1], arch: [0.3, 0.45], open: [0.45, 0.45], gaze: [-0.5, -0.35], smile: [-0.3, -0.25], parts: 0 },
+  thoughtful: { brow: [0.3, -0.2], arch: [0.4, 1], open: [0.8, 0.95], gaze: [0.6, 0.6], smile: [0.1, 0.3], parts: 0 },
 }
-/** What is painted on her face at a place of her head: how bright that is, 1 the skin itself; null where there is nothing. */
+/** What her skin is like at a place of her head: how light by itself (1: bare skin), and how much light reaches it. Brows, lashes, irises and lips are darker; hollows get less light. */
 function face([x, y, z], M, small) {
-  if (z < 0.05) return 1
-  let v = 1
-  const s = x < 0 ? 0 : 1, sign = s ? 1 : -1, a = Math.abs(x)
-  const by = small ? 1.6 : 1 // from afar only what is boldest is left, and that has to be bolder
-  // the shadow under the brow, beside the nose
-  v = Math.min(v, 1 - 0.35 * bump(a, 0.075, 0.03) * soft(y, 0.0, 0.07) * (1 - soft(y, 0.1, 0.17)))
-  // brows: from beside the nose up in a high arch, and down again to a point
-  const u = (a - 0.055) / 0.25
-  if (u > -0.08 && u < 1.12) {
-    const low = 0.165 - 0.06 * M.brow[s], top = 0.03 + 0.065 * M.arch[s], line = mix(low, 0.18, soft(u, 0, 0.7)) + top * Math.sin(Math.PI * clamp(u) ** 1.35 * 0.82), t = by * 0.027 * (1.2 - 0.7 * clamp(u))
-    v = Math.min(v, mix(0.02, 1, soft(Math.abs(y - line), t * 0.8, t * 1.4)))
+  if (z < 0.05) return [1, 1]
+  const s = x < 0 ? 0 : 1, sign = s ? 1 : -1, a = Math.abs(x), by = small ? 1.5 : 1
+  let v = 1, air = 1
+  air *= 1 - 0.2 * near(a, y, 0.075, 0.05, 0.05, 0.045) // under the brow
+  air *= 1 - 0.55 * near(x, y, 0, -0.178, 0.05, 0.016) // under the nose
+  const c0 = MOUTH + 0.036 * M.smile[s] * Math.min(1.2, a / 0.11) ** 1.6
+  air *= 1 - 0.3 * near(x, y, 0, c0 - 0.088 - 0.03 * M.parts, 0.06, 0.02) // under the lower lip
+  // brows: soft at the nose, fullest a third along, thin at the end
+  const u = (a - 0.052) / 0.225
+  if (u > -0.1 && u < 1.1) {
+    const low = 0.132 - 0.036 * M.brow[s], line = mix(low, 0.135, soft(u, 0, 0.75)) + (0.018 + 0.042 * M.arch[s]) * Math.sin(Math.PI * clamp(u) ** 1.3 * 0.86), thick = by * 0.021 * (0.55 + 0.6 * soft(u, 0, 0.3)) * (1 - 0.72 * soft(u, 0.45, 1))
+    v = Math.min(v, 1 - 0.97 * soft(u, -0.08, 0.14) * (1 - soft(u, 0.96, 1.08)) * (1 - soft(Math.abs(y - line), thick * 0.75, thick * 1.6)))
   }
-  // eyes: long and narrow, their outer ends higher; a heavy upper lid, and lashes beyond it
-  const ex = 0.146, e = (a - ex) / 0.102, tilt = 0.028 * e, open = M.open[s], mid = 0.012 + tilt
-  if (Math.abs(e) < 1.5) {
-    const lens = Math.max(0, 1 - e * e), up = mid + 0.066 * open * lens ** 0.6 * by ** 0.5, down = mid - 0.042 * lens ** 0.8
-    if (y < up && y > down) {
-      const ix = ex + sign * M.gaze[0] * 0.036, iy = mid + 0.012 + 0.012 * M.gaze[1], r = Math.hypot((a - ix) / 0.036, (y - iy) / 0.05)
-      v = small ? 0.1 : r < 1 ? 0.02 : 1.35
+  // eyes: almonds, their outer ends higher; the upper lid's edge dark with lashes, that run on beyond it
+  const e = (a - 0.137) / 0.097, open = M.open[s], mid = -0.002 + 0.018 * e, lens = Math.max(0, 1 - e * e), up = mid + 0.062 * open * lens ** 0.55 * (1 - 0.12 * e), down = mid - 0.033 * lens ** 0.75
+  if (Math.abs(e) < 1.6) {
+    if (Math.abs(e) < 1 && y < up && y > down) {
+      const r = Math.hypot(a - 0.137 - sign * M.gaze[0] * 0.034, (y - mid - 0.014 - 0.012 * M.gaze[1])) / 0.041
+      v = small ? 0.1 : mix(0.02, 1.1, soft(r, 0.85, 1.05)); air = 1 - 0.2 * soft(y, up - 0.015, up) // the lid's shade on it
     }
-    const lash = e > 0.6 ? 0.035 * (e - 0.6) : 0
-    if (e > -1.02 && e < 1.42) v = Math.min(v, mix(0.0, 1, soft(Math.abs(y - up - 0.014 - lash), 0.017 * by, 0.03 * by)))
-    if (Math.abs(e) < 1) v = Math.min(v, mix(0.5, 1, soft(Math.abs(y - down), 0.004, 0.014)))
+    const lash = 0.028 * Math.max(0, e - 0.75), thick = by * 0.015 * (0.75 + 0.6 * soft(e, -0.6, 0.8)) * (1 - soft(e, 1, 1.42))
+    if (e > -1.03 && e < 1.42) v = Math.min(v, mix(0, 1, soft(Math.abs(y - up - 0.006 - lash), thick, thick * 2.1)))
+    if (!small && Math.abs(e) < 0.96) { v = Math.min(v, 1 - 0.35 * (1 - soft(Math.abs(y - down), 0.003, 0.012))); v = Math.min(v, 1 - 0.16 * bump(y, up + 0.034 - 0.004 * e, 0.0095) * soft(lens, 0, 0.5)) } // the lower lid, and the fold above
   }
-  // nose: the shadow at one side of it, and below
-  if (!small) v = Math.min(v, 1 - 0.4 * bump(x, 0.052, 0.02) * soft(y, -0.12, -0.06) * (1 - soft(y, 0, 0.07)), 1 - 0.75 * bump(y, -0.158, 0.017) * bump(x, 0, 0.055))
-  // the mouth: full lips, a corner drawn up, and teeth where it opens
-  const w = 0.13 + 0.024 * Math.max(...M.smile), m = (x - 0.012 * (M.smile[1] - M.smile[0])) / w
-  if (Math.abs(m) < 1.06) {
-    const c = -0.252 + 0.05 * M.smile[s] * Math.abs(m) ** 1.7 - 0.012 * Math.max(0, M.smile[s]), lens = Math.sqrt(Math.max(0, 1 - m * m)), gap = 0.036 * M.parts * lens
-    const top = c + gap * 0.6 + 0.044 * lens * (1 - 0.35 * bump(m, 0, 0.16)), low = c - gap - 0.052 * lens
-    if (y < top && y > low) v = small ? 0.2 : y < c + gap * 0.6 && y > c - gap ? (M.parts > 0.4 ? 1.35 : 0.02) : 0.16
-    if (!small && Math.abs(y - c) < 0.009 && M.parts <= 0.4) v = 0.04
+  // lips: full, the upper one with a bow, darker than her skin; the line between them darkest
+  const w = 0.108 + 0.016 * Math.max(0, ...M.smile), m = (x - 0.01 * (M.smile[1] - M.smile[0])) / w
+  if (Math.abs(m) < 1.05) {
+    const lens2 = Math.max(0, 1 - m * m), gap = 0.026 * M.parts * lens2 ** 0.7, top = c0 + gap * 0.6 + 0.041 * lens2 ** 0.8 * (1 - 0.25 * bump(m, 0, 0.14)) * (1 - 0.15 * Math.abs(m)), low = c0 - gap - 0.05 * lens2 ** 0.62
+    if (y < top + 0.004 && y > low - 0.004) {
+      const lip = y > c0 ? 0.2 : 0.34, edge = soft(Math.min(top - y, y - low), -0.004, 0.006)
+      v = mix(1, small ? 0.3 : lip, edge)
+      if (y < c0 + gap * 0.6 && y > c0 - gap) v = M.parts > 0.25 ? 0.96 : 0.1
+      v = Math.min(v, mix(0.08, 1, soft(Math.min(Math.abs(y - c0 - gap * 0.6), Math.abs(y - c0 + gap)), 0.004, 0.011)))
+    }
   }
-  return v
+  return [v, air]
 }
 
 /** Her body from the neck down, upright: how far down, half as wide, half as deep, and how far it bends to the side and forward there (times the pose's `sway`, `arch`). */
@@ -136,11 +158,11 @@ function handOf(wrist, { way, palm, curl = [0.3, 0.35, 0.45, 0.55], fan = 0.16, 
  * All that is solid of her in a pose, as a few shapes, each with what it is made of. A pose: neck: where her neck comes out of the body; body, head: how those are turned (yaw, pitch, roll);
  * sway, arch: how much her body bends; arms (the one at the left as we see it first): wrist: where that is, pole: where the elbow points, hand, up: how high the shoulder is drawn.
  */
-function solids(P) {
+function solids(P, M) {
   const B = frame(P.neck, ...P.body), at = P.look ?? [0, 0, 0], neck = B.out([0, 0, 0]), over = B.way([0.1 * at[0], 0.52, 0.16 + (P.juts ?? 0)]), Hd = frame(add(neck, over), ...P.head)
   const spine = q => { const y = clamp(q[1], -7.6, 0.1); return [q[0] - TRUNK(y, 3) * P.sway, q[2] - TRUNK(y, 4) * P.arch] }
   const all = [], shoulders = P.arms.map((A, k) => { const side = k ? 1 : -1, S = B.out([side * 0.73, -0.58 + (A.up ?? 0), 0]), { elbow } = elbowOf(S, A.wrist, A.pole); return [S, add(S, add(elbow, S, -1), 0.3), B.out([side * 0.2, -0.22, -0.04])] })
-  all.push({ kind: 'head', c: Hd.out([0, 0, 0]), r: 0.62, d: p => headOf(Hd.in(p)) })
+  all.push({ kind: 'head', c: Hd.out([0, 0, 0]), r: 0.62, d: p => headOf(Hd.in(p), M) })
   const throat = Hd.out([0, -0.2, -0.12])
   all.push({ kind: 'skin', c: add(neck, over, 0.4), r: 0.75, d: p => limb(p, B.out([0, -0.15, -0.02]), throat, 0.15, 0.122) })
   all.push({
@@ -165,40 +187,45 @@ function solids(P) {
   return { all, B, Hd, spine, joints }
 }
 
+/** The light on her face, from above and to the left, softer than that on the rest. */
+const KEY = unit([-0.42, 0.5, 0.8])
 const SUN = unit([-0.78, 0.42, 0.42])
 /** The halter's edge: at the throat, and from there down to under the arms. */
 const NECK = x => -0.36 - 0.86 * Math.abs(x) ** 0.95
 
 /**
- * Her hair: big smooth locks that lie over one another, widest a little way out and running to a point that curls, and a few thin ones that go their own way. All of them root on her
- * head (`from`: how far round, -1 her right ear, 0 the crown, 1 her left; `back`: how far behind). They drift as one in slow water, each a little in its own way, and
- * each part does what the part nearer the root did a moment ago.
+ * Her hair: long locks that lie over one another, from the parting over her head to the sides and down, as if in slow water: they hang, but weigh nothing, so all of it drifts, bellies out
+ * and lifts at the ends. Each part of a lock does what the part nearer the root did a moment ago. When she is cross it rises and spreads (`wild`).
+ * side: which side it falls to; z: how far to the front its root is; low: how far from her it hangs, in heads; front: whether it falls before her shoulder.
  */
 const HAIR = (() => {
-  const R = rng(7), all = []
-  const lock = (from, back, to, long, wide, own) => all.push({ from, back, to, long, wide, own, tone: (back > 0.8 ? 0.5 : back > 0.4 ? 0.85 : 1.15) * (0.8 + 0.4 * R()), p: R() * TAU, q: R() * TAU, slow: 0.8 + 0.5 * R(),  z: R() })
-  const row = (n, back, spread, reach, long, wide, own) => { for (let i = 0; i < n; i++) { const u = (i / (n - 1)) * 2 - 1; lock(u * spread, back, u * reach + 0.16 * (R() - 0.5), long * (0.82 + 0.36 * R()), wide * (0.8 + 0.4 * R()), own) } }
-  row(8, 0.9, 0.95, 1.35, 2.2, 0.24, 0.45)
-  row(6, 0.5, 0.9, 1.1, 1.95, 0.16, 0.7)
-  row(5, 0.05, 0.6, 0.75, 1.6, 0.11, 0.95)
-  row(6, 0.3, 0.9, 1.25, 2.4, 0.04, 1.3)
+  const R = rng(12), all = []
+  const lock = (side, z, low, long, wide, own, front = 0) => all.push({ side, z, low, long, wide, own, front, tone: 0.8 + 0.4 * R(), p: R() * TAU, q: R() * TAU, slow: 0.8 + 0.5 * R(), z0: R(), up: R() * 2 - 1 })
+  for (const side of [-1, 1]) {
+    for (let i = 0; i < 5; i++) lock(side, -0.42 + 0.05 * i, 0.3 + 0.2 * i + 0.08 * R(), 2.2 + 0.5 * R(), 0.24, 0.5)
+    for (let i = 0; i < 4; i++) lock(side, -0.2 + 0.07 * i, 0.22 + 0.16 * i + 0.08 * R(), 2 + 0.6 * R(), 0.16, 0.75)
+    for (let i = 0; i < 3; i++) lock(side, 0.06 + 0.055 * i, 0.12 + 0.1 * i, 1.7 + 0.5 * R(), 0.11, 0.8, i === 1 ? 1 : 0)
+    for (let i = 0; i < 3; i++) lock(side, -0.15 + 0.12 * i, 0.5 + 0.25 * i, 2.3 + 0.4 * R(), 0.032, 1.3)
+  }
   return all
 })()
 /** Where the hair ends on her forehead. */
 const inHair = ([x, y, z], by = 0) => z < -0.02 - by - 0.5 * Math.max(0, -y - 0.1) || y > 0.325 + by - 1.35 * x * x - 0.25 * Math.max(0, 0.18 - z)
 
-/** A lock at the moment `t`: the places it goes through, in heads, from the root on. `P.hair`: which way all of it drifts (0: up; to the right), how far it spreads, how strongly it waves, how long it is. */
+/** A lock at the moment `t`: the places it goes through, in heads, from the root on. `P.hair`: which way all of it drifts (to the right), how strongly it waves, how long it is, how `wild` it is (0 to 1). */
 function lockOf(L, t, Hd, P) {
-  const N = 40, { lean = 0, spread = 1, wave = 1, long = 1 } = P.hair ?? {}
-  const a = L.from * 1.6, b = L.back * 1.25, root = Hd.out([0.33 * Math.sin(a), 0.13 + 0.37 * Math.cos(a) * Math.cos(b), -0.08 - 0.38 * Math.sin(b)]), out = [root]
-  const first = Hd.way(unit([Math.sin(a), Math.max(0.25, Math.cos(a)), -0.8 * L.back])), roll = Math.atan2(first[0], first[1]), l = (L.long * long) / N; let p = root
+  const N = 48, { lean = 0, wave = 1, long = 1, wild = 0 } = P.hair ?? {}, S = L.side, R = 0.4
+  const top = Hd.out([S * 0.015, 0.13 + 0.385 * Math.sqrt(Math.max(0.05, 1 - ((L.z + 0.08) / 0.47) ** 2)), L.z]), out = [top], l = (L.long * long) / N; let p = top
+  const lift = L.front ? 0.2 * wild : wild * (0.7 + 0.9 * L.z0) // how far its end rises when she is cross
   for (let k = 1; k <= N; k++) {
-    const u = k / N, then = t - 2 * u
-    const all = 0.85 * Math.sin(TAU * (0.07 * then - 0.62 * u) + 0.8) * u ** 0.7 + 0.25 * Math.sin(TAU * (0.12 * then - 1.0 * u) + 2) * u
-    const own = L.own * (0.55 * Math.sin(TAU * (0.09 * L.slow * then - 0.75 * u) + L.p) * u + 0.9 * Math.sin(TAU * 0.06 * L.slow * then + L.q) * u ** 3)
-    const g = mix(roll * 0.75, L.to * spread * 0.85, soft(u, 0, 0.5)) + 0.6 * L.to * soft(u, 0.35, 1.1) + lean * soft(u, 0.05, 0.9) + wave * (all + own)
-    const z = mix(first[2], -0.25 * L.back, soft(u, 0, 0.4)) + 0.2 * Math.sin(TAU * (0.08 * then - 0.6 * u) + L.q)
-    p = add(p, unit([Math.sin(g), Math.cos(g), z]), l); out.push(p)
+    const u = k / N, at = k * l, then = t - 2.2 * u, free = soft(at, 0.45, 1.15) // over her head first, then as it likes
+    const all = 0.5 * Math.sin(TAU * (0.07 * then - 0.55 * at) + 0.8) + 0.2 * Math.sin(TAU * (0.12 * then - 0.9 * at) + 2)
+    const own = L.own * (0.4 * Math.sin(TAU * (0.09 * L.slow * then - 0.6 * at) + L.p) + 0.7 * Math.sin(TAU * 0.06 * L.slow * then + L.q) * u ** 3)
+    const over = S * (Math.PI / 2) * (1 + Math.min(1, at / (R * 1.5 + 0.35 * L.low))) // round her head and down
+    const hang = over - S * (0.75 * L.low * bump(at, 0.95, 0.45) + (0.35 + 0.8 * L.low + 0.35 * L.up) * soft(u, 0.5, 1.05) + lift * 2 * soft(u, 0.12, 0.95)) // away from her, and up again at the end
+    const g = hang + (free * (wave * (all * 0.7 + own)) - lean * free * soft(u, 0.2, 1))
+    const h = Hd.way([Math.sin(g), Math.cos(g), 0]), d = unit([mix(h[0], Math.sin(g), free), mix(h[1], Math.cos(g), free), mix(h[2], 0, free)]), to = L.front ? 0.42 : -0.42 - 0.3 * (0.3 - L.z)
+    p = add(p, d, l); p[2] += (to - p[2]) * (L.front ? 0.05 : 0.07) * soft(at, 0.35, 0.9) + 0.004 * Math.sin(TAU * (0.08 * then - 0.6 * u) + L.q); out.push([...p])
   }
   return out
 }
@@ -206,7 +233,7 @@ function lockOf(L, t, Hd, P) {
 /** Draws her in a pose at the moment `t`: `cols` by `rows` characters. P.at: where her neck is in the box, in pixels from its middle; P.size: how many pixels a head is. */
 export function draw(P, t = 0, cols = COLS, rows = ROWS, raw = 0) {
   const SX = raw || 3, SY = raw ? raw * 2 : 5, w = cols * SX, h = rows * SY, light = new Float32Array(w * h), deep = new Float32Array(w * h).fill(-99), what = new Int8Array(w * h), D = P.far ?? 13
-  const S = solids(P), mood = typeof P.mood === 'string' ? MOODS[P.mood] : P.mood, small = P.size < 90
+  const mood = typeof P.mood === 'string' ? MOODS[P.mood] : P.mood, S = solids(P, mood), small = P.size < 90
   const px = W / 2 + P.at[0], py = H / 2 + P.at[1]
   const cam = [0, 0, D], sees = p => { const k = D / (D - p[2]); return [((px + p[0] * k * P.size) / W) * w, ((py - p[1] * k * P.size) / H) * h, k] }
   // which shapes there may be at a point of the picture
@@ -222,22 +249,24 @@ export function draw(P, t = 0, cols = COLS, rows = ROWS, raw = 0) {
     for (const e of own) { const d = e.d(p); if (d < least) { least = d; o = e } }
     const e = 0.012, n = unit([0, 1, 2].map(k => { const a = [...p], b = [...p]; a[k] += e; b[k] -= e; return whole(a) - whole(b) }))
     const sun = dot(n, SUN), lit = soft(sun, 0.02, 0.5), rim = (1 - Math.abs(dot(n, dir))) ** 3
-    let v = o.kind === 'head' ? mix(0.66, 0.96, soft(sun, -0.55, 0.3)) + 0.05 * Math.max(0, sun) : mix(0.3, 0.8, lit) + 0.12 * Math.max(0, sun), id = 1
+    let v = plain(mix(0.3, 0.8, lit) + 0.12 * Math.max(0, sun)), id = 1
     if (o.kind === 'head') {
       const q = S.Hd.in(p)
-      if (inHair(q)) { v = (0.2 + 0.1 * lit) * (0.75 + 0.55 * Math.cos(9 * Math.atan2(q[0], q[1] + 0.25) + 1)); if (!inHair(q, small ? 0.03 : 0.055)) v = 0.02; id = 3 } else { v *= face(q, mood, small); id = 2 }
-      if (id === 2) v = Math.min(1, v)
+      if (inHair(q)) { v = 0.03; id = 3 } else {
+        const [own, air] = face(q, mood, small), key = dot(n, KEY), shine = Math.max(0, dot(n, unit(add(KEY, [0, 0, 1])))) ** 14
+        v = own * air * (0.42 + 0.52 * soft(key, -0.25, 0.85)) + 0.1 * shine * own; id = 2
+      }
     } else if (o.kind === 'body') {
       const q = S.B.in(p), [x, z] = S.spine(q)
       if (q[1] < NECK(x) && (z > -0.1 || q[1] < -0.9)) {
         id = 4
         // the dress: darker than her skin, with folds that run down from the hips
         const fold = Math.sin(7 * x + 2.2 * q[1] + 1.5 * Math.sin(0.9 * q[1] + 0.5 * t)) * soft(-q[1], 1.6, 3)
-        v = 0.13 + 0.24 * lit + 0.12 * Math.max(0, sun) + 0.08 * fold + 0.12 * rim
+        v = plain(0.13 + 0.24 * lit + 0.12 * Math.max(0, sun) + 0.08 * fold + 0.12 * rim) * (small ? 1.5 : 1.15)
         if (q[1] > NECK(x) - 0.05) v = 0.05
         // and from the knees on it is smoke
         const gone = soft(-q[1], P.smoke?.[0] ?? 3.7, P.smoke?.[1] ?? 5.6)
-        if (gone > 0) { const c = cloud(1.5 * x + 3, 1.1 * q[1] + 0.5 * t, z + 0.2 * t); if (c < 0.18 + 0.52 * gone) continue; v = mix(v, 0.12 + 0.55 * (c - 0.3), gone) }
+        if (gone > 0) { const c = cloud(1.5 * x + 3, 1.1 * q[1] + 0.5 * t, z + 0.2 * t); if (c < 0.18 + 0.52 * gone) continue; v = mix(v, plain(0.12 + 0.55 * (c - 0.3)), gone) }
       }
     } else id = o.kind === 'hand' ? 6 : 5
     if (o.arm !== undefined) id = 5 + 2 * o.arm
@@ -253,16 +282,16 @@ export function draw(P, t = 0, cols = COLS, rows = ROWS, raw = 0) {
       const full = L.wide * near * P.size * (0.55 + 0.45 * soft(u, 0, 0.3)) * (1 - soft(u, 0.22, 1.04) ** 1.05), r = Math.max(small ? 1.8 : 3.2 - 1.4 * u, full) // half as wide, in pixels
       const X0 = x0 / cx, Y0 = y0 / cy, dx = x1 / cx - X0, dy = y1 / cy - Y0, l = Math.hypot(dx, dy) || 1, nx = -dy / l, ny = dx / l, steps = Math.ceil(l * 1.4)
       const lit = 0.5 + 0.5 * (nx * SUN[0] - ny * SUN[1] > 0 ? 1 : -1) * Math.abs(nx * SUN[0] - ny * SUN[1])
-      const shine = 0.75 + 0.5 * bump((u * 1.1 + 0.17 * n) % 1, 0.4, 0.2), deepIn = mix(1, 0.6, soft(L.back, 0.2, 0.9) * (1 - soft(u, 0.2, 0.6)))
+      const shine = 0.75 + 0.5 * bump((u * 1.1 + 0.17 * n) % 1, 0.4, 0.2), deepIn = mix(0.42, 1.12, soft(L.z, -0.4, 0.12)) * mix(0.25, 1, soft(u * L.long, 0.02, 0.2))
       for (let m = 0; m <= steps; m++) {
         const X = X0 + (dx * m) / steps, Y = Y0 + (dy * m) / steps
         for (let q = -Math.ceil(r); q <= r; q += 0.6) {
           const e = q / r, i = Math.floor((X + nx * q) * cx), j = Math.floor((Y + ny * q) * cy)
           if (i < 0 || j < 0 || i >= w || j >= h || Math.abs(e) > 1) continue
-          const at = j * w + i, zz = mix(z0, z1, m / steps) + 0.05 * Math.sqrt(1 - e * e) + 0.02 * L.z
+          const at = j * w + i, zz = mix(z0, z1, m / steps) + 0.05 * Math.sqrt(1 - e * e) + 0.01 * L.z0
           if (zz < deep[at] - 0.02) continue
           const big = soft(r, 5, 12), rib = mix(0.9, 0.12 + 0.88 * (0.5 + 0.5 * Math.cos(Math.PI * clamp(e + 0.12 * Math.sin(5 * u + L.p), -1, 1))) ** 0.8, big), edge = 1 - soft(Math.abs(e), 0.7, 1)
-          deep[at] = zz; what[at] = 10 + n; light[at] = (small ? 0.5 : 0.56) * L.tone * shine * deepIn * rib * mix(1, edge, big) * mix(0.85, 1.15, 0.5 + 0.5 * e * (lit - 0.5) * 2)
+          deep[at] = zz; what[at] = 10 + n; light[at] = (small ? 0.3 : 0.32) * L.tone * shine * deepIn * rib * mix(1, edge, big) * mix(0.85, 1.15, 0.5 + 0.5 * e * (lit - 0.5) * 2)
         }
       }
     }
@@ -283,25 +312,24 @@ export function draw(P, t = 0, cols = COLS, rows = ROWS, raw = 0) {
   }
   if (raw) return { w, h, shade }
   // ---- as characters ----
-  const cell = new Float32Array(cols * rows), tilt = new Float32Array(cols * rows)
-  for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
-    let up = 0, low = 0, n = 0
-    for (let j = 0; j < SY; j++) for (let i = 0; i < SX; i++) { const v = shade[(r * SY + j) * w + c * SX + i], k = clamp((SY / 2 - j) * 1, 0, 1); up += v * k; low += v * (1 - k); n += k }
-    cell[r * cols + c] = (up + low) / (SX * SY); tilt[r * cols + c] = up / n - low / (SX * SY - n)
-  }
+  const cell = new Float32Array(cols * rows), parts = new Float32Array(cols * rows * 15)
+  for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) { let n = 0; for (let j = 0; j < SY; j++) for (let i = 0; i < SX; i++) { const v = Math.min(1, shade[(r * SY + j) * w + c * SX + i]); parts[(r * cols + c) * 15 + j * 3 + i] = v; n += v } cell[r * cols + c] = n / 15 }
   const lines = []
   for (let r = 0; r < rows; r++) {
     let line = ''
     for (let c = 0; c < cols; c++) {
-      const v = cell[r * cols + c], lean = tilt[r * cols + c]
-      if (v < 0.045) { line += ' '; continue }
+      const v = cell[r * cols + c]
+      if (v < 0.055) { line += ' '; continue }
       // a little more of what tells it from what is round it, or thin dark lines are lost
       let sum = 0, all = 0
       for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) { const x = c + a, y = r + b; if (x < 0 || y < 0 || x >= cols || y >= rows) continue; const q = cell[y * cols + x]; if (q > 0.012) { sum += q; all++ } }
-      const g = clamp(clamp(v + 0.7 * (v - sum / all)) ** 0.92 * 12, 1, 12), k = Math.abs(lean) / (v + 0.12)
-      if (k < 0.45) { line += RAMP[Math.round(g)]; continue }
-      let best = ' ', least = 1e9
-      for (const [ch, at, up] of SIGNS) { const d = (at - g) ** 2 + 5 * k * (up - Math.sign(lean) * Math.min(1, k)) ** 2; if (d < least) { least = d; best = ch } }
+      const g = clamp(v + 0.45 * (v - sum / all), 0.07, 1) * FULL, k = (r * cols + c) * 15
+      let best = '.', least = 1e9
+      for (const S of SIGNS) {
+        let d = 60 * (S.all - g) ** 2
+        for (let i = 0; i < 15; i++) { const x = (parts[k + i] - v) * 0.5; d -= 0.035 * x * S.off[i] }
+        if (d < least) { least = d; best = S.ch }
+      }
       line += best
     }
     lines.push(line.replace(/ +$/, ''))
@@ -322,7 +350,7 @@ function hem(P, t, S, { w, h, light, deep, what, sees }) {
       const at = j * w + i, rough = cloud(2.4 * a + 5 * x, 2.4 * b + 5 * y, 0.35 * t), f = Math.atan2(b, a) / TAU
       const turn = ((((d * 2.1 + 0.9 * (rough - 0.5) - f - 0.1 * t) % 1) + 1) % 1), roll = soft(turn, 0, 0.55) * (1 - soft(turn, 0.72, 0.95)) // one turn of the scroll after another
       const v = much * soft(1 - d + 0.6 * (rough - 0.5), 0.02, 0.4) * (0.12 + 0.75 * roll) * soft(rough, 0.22, 0.5)
-      if (v > 0.05 && c[2] > deep[at] - (what[at] === 4 ? 0.2 : 0)) { if (what[at] === 9) light[at] = Math.max(light[at], v * 0.8); else light[at] = v * 0.8; if (v > 0.1) { deep[at] = c[2]; what[at] = 9 } }
+      if (v > 0.05 && c[2] > deep[at] - (what[at] === 4 ? 0.2 : 0)) { if (what[at] === 9) light[at] = Math.max(light[at], plain(v * 0.95)); else light[at] = plain(v * 0.95); if (v > 0.1) { deep[at] = c[2]; what[at] = 9 } }
     }
   }
 }
@@ -331,7 +359,7 @@ function hem(P, t, S, { w, h, light, deep, what, sees }) {
 export const POSES = {
   // large: leaning on her elbows, her chin on her hands
   leans: {
-    at: [-6, 74], size: 196, neck: [0, 0, 0], body: [-0.1, 0.45, -0.05], head: [0.16, 0.02, 0.2], juts: 0.25, sway: 0.4, arch: 0, mood: 'playful', hair: { lean: -0.35, long: 0.95 },
+    at: [-4, 104], size: 252, neck: [0, 0, 0], body: [-0.1, 0.45, -0.05], head: [0.16, 0.02, 0.2], juts: 0.25, sway: 0.4, arch: 0, mood: 'playful', hair: { lean: -0.25 },
     arms: [
       { wrist: [-0.36, -0.36, 0.95], pole: [-1, -1, 0.2], up: 0.06, hand: { way: [0.8, 0.22, 0.05], palm: [0.1, -1, 0.3], curl: [0.55, 0.65, 0.75, 0.8], fan: 0.12, thumb: 0.2 } },
       { wrist: [0.52, -0.34, 0.8], pole: [1, -1, 0.2], up: 0.06, hand: { way: [-0.05, 0.95, -0.05], palm: [-1, 0, 0.3], curl: [0.3, 0.4, 0.55, 0.65], fan: 0.12, thumb: 0.1 } },
@@ -339,28 +367,28 @@ export const POSES = {
   },
   // large: upright, her head to one side, a hand lifted toward us
   tilts: {
-    at: [-30, 62], size: 186, neck: [0, 0, 0], body: [0.3, 0.08, -0.06], head: [0.32, -0.06, 0.3], juts: 0.12, sway: 0.5, arch: 0, mood: 'interested', hair: { lean: -0.35, wave: 1.1, long: 0.95 },
-    arms: [{ wrist: [-1.3, -2.6, 0.2], pole: [-1, 0, -0.3], hand: { way: [0, -1, 0.1], palm: [1, 0, 0] } }, { wrist: [1.12, -0.62, 1.1], pole: [0.9, -1, -0.1], hand: { way: [0.35, 0.9, 0.2], palm: [-0.7, -0.1, 0.7], curl: [0.1, 0.3, 0.5, 0.6], fan: 0.26, thumb: 0.3 } }],
+    at: [-44, 104], size: 252, neck: [0, 0, 0], body: [0.3, 0.08, -0.06], head: [0.32, -0.06, 0.3], juts: 0.12, sway: 0.5, arch: 0, mood: 'interested', hair: { lean: -0.2 },
+    arms: [{ wrist: [-1.3, -2.6, 0.2], pole: [-1, 0, -0.3], hand: { way: [0, -1, 0.1], palm: [1, 0, 0] } }, { wrist: [0.86, -0.62, 1.1], pole: [0.9, -1, -0.1], hand: { way: [0.35, 0.9, 0.2], palm: [-0.7, -0.1, 0.7], curl: [0.1, 0.3, 0.5, 0.6], fan: 0.26, thumb: 0.3 } }],
   },
   // large: looking down at us, cross
   glares: {
-    at: [0, 58], size: 200, neck: [0, 0, 0], body: [0, 0.15, 0], head: [0.04, -0.16, -0.06], juts: 0.2, sway: 0, arch: 0, mood: 'annoyed', hair: { lean: 0.1, spread: 1.05, wave: 1.2, long: 0.95 },
+    at: [0, 104], size: 256, neck: [0, 0, 0], body: [0, 0.15, 0], head: [0.04, -0.16, -0.06], juts: 0.2, sway: 0, arch: 0, mood: 'annoyed', hair: { wild: 0.8, wave: 1.1 },
     arms: [{ wrist: [-1.25, -2.7, 0.3], pole: [-1, 0, -0.2], up: 0.06, hand: { way: [0, -1, 0], palm: [1, 0, 0] } }, { wrist: [1.25, -2.7, 0.3], pole: [1, 0, -0.2], up: 0.06, hand: { way: [0, -1, 0], palm: [-1, 0, 0] } }],
   },
   // large: bored, her chin on one hand, the fingers of the other tapping
   taps: {
-    at: [66, 26], size: 164, neck: [0, 0, 0], body: [-0.2, 0.25, 0.1], head: [-0.22, 0.02, 0.2], juts: 0.2, sway: 0.3, arch: 0, mood: 'bored', hair: { lean: 0.2, wave: 0.9 },
-    arms: [{ wrist: [-1.0, -0.66, 1.25], pole: [-1, -1, -0.4], hand: { way: [-0.85, 0.05, 0.35], palm: [0.1, -1, 0.1], curl: [0.35, 0.95, 1.1, 1.2], fan: 0.34, thumb: 0.7 } }, { wrist: [0.5, -0.36, 0.72], pole: [0.9, -1, 0.2], up: 0.06, hand: { way: [-0.25, 0.85, 0], palm: [-0.9, -0.3, 0.1], curl: [0.7, 0.8, 0.9, 1], fan: 0.08, thumb: 0.2 } }],
+    at: [72, 44], size: 200, neck: [0, 0, 0], body: [-0.2, 0.25, 0.1], head: [-0.22, 0.02, 0.2], juts: 0.2, sway: 0.3, arch: 0, mood: 'bored', hair: { lean: 0.15 },
+    arms: [{ wrist: [-0.9, -0.42, 1.1], pole: [-1, -1, -0.4], hand: { way: [-0.85, 0.05, 0.35], palm: [0.1, -1, 0.1], curl: [0.35, 0.95, 1.1, 1.2], fan: 0.34, thumb: 0.7 } }, { wrist: [0.5, -0.36, 0.72], pole: [0.9, -1, 0.2], up: 0.06, hand: { way: [-0.25, 0.85, 0], palm: [-0.9, -0.3, 0.1], curl: [0.7, 0.8, 0.9, 1], fan: 0.08, thumb: 0.2 } }],
   },
   // small: a hand on her hip
   stands: {
-    at: [0, -98], size: 57, neck: [0, 0, 0], body: [0.12, 0, 0.02], head: [0.15, -0.05, 0.1], juts: 0, sway: 1, arch: 1, mood: 'playful', hair: { lean: -0.35, spread: 1, wave: 1, long: 1.15 },
+    at: [0, -134], size: 65, neck: [0, 0, 0], body: [0.12, 0, 0.02], head: [0.15, -0.05, 0.1], juts: 0, sway: 1, arch: 1, mood: 'playful', hair: { lean: -0.2, long: 1.15 },
     arms: [{ wrist: [-1.02, -2.75, 0.15], pole: [-1, 0, -0.4], hand: { way: [-0.15, -1, 0.1], palm: [1, 0, 0], fan: 0.3 } }, { wrist: [0.42, -2.18, 0.42], pole: [1, 0.05, -0.3], hand: { way: [-0.8, -0.35, 0.4], palm: [0, -0.4, -1], fan: 0.2 } }],
     smokes: [[-2.5, -4.9, 0.8, 0.55], [2.4, -4.7, 0.75, 0.55], [-1.5, -5.3, 1.1, 0.8], [1.4, -5.2, 1.15, 0.8], [-0.6, -5.7, 1, 0.9, 0.6], [0.6, -5.9, 1.05, 0.95, 0.7]],
   },
   // small: afloat, her arms spread
   floats: {
-    at: [6, -96], size: 55, neck: [0, 0, 0], body: [-0.35, 0.05, -0.12], head: [-0.4, 0.06, -0.12], juts: 0, sway: -1.3, arch: 1.2, mood: 'interested', hair: { lean: -0.2, spread: 1.05, wave: 1.2, long: 1.2 },
+    at: [6, -134], size: 63, neck: [0, 0, 0], body: [-0.35, 0.05, -0.12], head: [-0.4, 0.06, -0.12], juts: 0, sway: -1.3, arch: 1.2, mood: 'interested', hair: { lean: -0.3, wave: 1.2, long: 1.2 },
     arms: [{ wrist: [-1.95, -2.05, 0.5], pole: [-0.6, -1, -0.2], hand: { way: [-0.85, -0.5, 0.2], palm: [0, -1, 0.3], curl: [0.1, 0.2, 0.3, 0.35], fan: 0.4 } }, { wrist: [2.0, -0.35, 0.2], pole: [0.2, -1, -0.2], hand: { way: [0.8, 0.6, 0.1], palm: [0.3, -0.6, 0.5], curl: [0.1, 0.25, 0.35, 0.4], fan: 0.35 } }],
     smokes: [[-3, -4.6, 0.85, 0.5], [2.2, -4.9, 0.9, 0.6], [-1.9, -5.1, 1.2, 0.75], [1.1, -5.4, 1.15, 0.8], [-0.9, -5.7, 1.1, 0.9, 0.6], [0.3, -5.9, 1.05, 0.95, 0.7]],
   },
