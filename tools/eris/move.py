@@ -61,7 +61,10 @@ X0,W0,Y0,H0=222,1217,11,1002
 reach=np.maximum.reduce([warp(hh,X-big(drift(w)[0]),Y-big(drift(w)[1])) for w in np.linspace(0,TAU,9)[:-1]]+[body.astype(np.float32)])>.5; reach=cv2.morphologyEx(reach.astype(np.uint8),cv2.MORPH_OPEN,np.ones((61,61)))>0
 away_=cv2.distanceTransform((~reach).astype(np.uint8),cv2.DIST_L2,5); rng=np.random.default_rng(8)
 wisps=sum(a*cv2.resize(rng.standard_normal((n,int(n*1.6))).astype(np.float32),(W,H),interpolation=cv2.INTER_CUBIC) for a,n in ((30,5),(17,12),(9,26)))
-back=back*(1-soft(soft_(away_,40)+wisps,10,165))*soft(np.minimum(X-X0,X0+W0-X)+.8*wisps,0,130)*soft(Y0+H0-Y+.8*wisps,-10,110)*soft(Y-Y0+.6*wisps,-30,60)
+CLOUD=(1-soft(soft_(away_,40)+wisps,150,360))*soft(np.minimum(X-X0,X0+W0-X)+.7*wisps,-25,75)*soft(Y0+H0-Y+1.1*wisps,-45,62)*soft(Y-Y0+.6*wisps,-45,30)
+# (and it is round, not as square as the box)
+CLOUD*=1-soft((np.abs((X-X0)/W0*2-1)**3.4+np.abs((Y-Y0)/H0*2-.95)**3.4)**(1/3.4)-.0016*wisps,.97,1.17)
+back=back*CLOUD; back=np.where(back>.20,.20+(back-.20)*.35,back) # (no brighter than the light signs, which do not fly: see `behind`)
 def picture(w):
     ax,ay=map(big,drift(w)); c=np.s_[:,X0:X0+W0]; x,y=(X-ax-SHIFT)[c],(Y-ay)[c]; h=np.zeros((H,W),np.float32); l=h.copy(); h[c]=warp(hh,x,y); l[c]=warp(strands,x,y)
     v=back*(1-h)+l*h
@@ -71,3 +74,4 @@ EDGE=np.clip(cv2.GaussianBlur(cv2.dilate(body.astype(np.float32),np.ones((9,9)))
 def hers(C,R):
     """The places of the grid where she is, or is not, for the water behind her."""
     return cv2.resize(bb[Y0:Y0+H0,X0:X0+W0],(C,R),interpolation=cv2.INTER_AREA)>.5
+cloud=lambda:tuple(a[Y0:Y0+H0,X0:X0+W0] for a in (CLOUD,(reach&~body).astype(np.float32),body.astype(np.float32)))

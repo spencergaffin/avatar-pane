@@ -8,7 +8,7 @@
 // apart from the page's main thread, so nothing the app is busy with can hold
 // them up (see `apart`).
 
-import type { Flares, Spot } from './skins'
+import type { Flares, Spot, Water } from './skins'
 
 /** The most characters an Svg's source may have. */
 const CAP = 131_072
@@ -519,12 +519,12 @@ export function loopDrawings(frames: string[], play: Play, ms: number, look: Svg
  * started six seconds after the others, and from then on there was nothing at all to be seen for two seconds of every round, and the rest came in the wrong order.
  * Here nothing waits for anything: at the worst one piece is a little behind the one next to it (and those load one right after the other).
  */
-export function* asideSteps(frames: string[], areas: Area[], play: Play, ms: number, look: SvgLook, when: Plan, limit = SVG_LIMIT, flares?: Flares, water?: Spot[]): Generator<void, Drawing[], void> {
+export function* asideSteps(frames: string[], areas: Area[], play: Play, ms: number, look: SvgLook, when: Plan, limit = SVG_LIMIT, flares?: Flares, water?: Water): Generator<void, Drawing[], void> {
   const parts: Drawing[] = []
   let made = pieces.get(frames)
   if (!made || made.glow !== look.glow || made.areas !== areas) {
     const all: Piece[] = []
-    for (const piece of piecesOf(frames, areas, look, water)) {
+    for (const piece of piecesOf(frames, areas, look, water?.own)) {
       all.push(piece)
       yield
     }
@@ -534,8 +534,8 @@ export function* asideSteps(frames: string[], areas: Area[], play: Play, ms: num
   for (const [k, { film, at }] of made.all.entries()) {
     const its: Play = at ? { intro: play.intro.map(i => at[i]!), loop: play.loop.map(i => at[i]!) } : { intro: [], loop: [0] }
     // (light and shade drift over all but the last: that is the avatar itself)
-    if (water && k === made.all.length - 1) parts.push(tideOf(look, when))
-    parts.push(loopPart(film, its, { intro: whole(its.intro), loop: whole(its.loop) }, ms, look, when, { from: 0, to: film.strips.length, of: 1, nth: parts.length }, 0))
+    if (water && k === made.all.length - 1) parts.push(tideOf(look, when, water))
+    parts.push(loopPart(film, its, { intro: whole(its.intro), loop: whole(its.loop) }, ms, look, when, { from: 0, to: film.strips.length, of: 1, nth: parts.length, sheets: at ? SHEETS : 1 }, 0))
     yield
   }
   // (a piece too long for one drawing: then in turns after all)
@@ -543,14 +543,22 @@ export function* asideSteps(frames: string[], areas: Area[], play: Play, ms: num
   return flares ? [...all, flareOf(frames, flares, ms, look, when, all.length)] : all
 }
 
+/**
+ * How many film strips a piece that is always on show has, or a flight, which take turns, picture by picture: while one is seen, each of the others already lies at
+ * the next picture that it has, too faint to be seen. A browser paints what lies some 300 pixels ahead; the rest of the next picture, only when it has nothing else
+ * to do. So a strip now and then came to one that was not painted yet, or half of it was not, and for a sixtieth of a second there was no hair. This way each
+ * picture is in its place for two others' time before it is seen, and a strip has three times as long to get to the next.
+ */
+const SHEETS = 3
+
 /** What flares up now and then, as a drawing by itself on top of all the others: only how strongly it is to be seen changes, so it comes and goes as softly as can be. */
-function flareOf(frames: string[], { at, round, when: times }: Flares, ms: number, look: SvgLook, when: Plan, nth: number): Drawing {
+function flareOf(frames: string[], { at, round, when: times, rest = 0 }: Flares, ms: number, look: SvgLook, when: Plan, nth: number): Drawing {
   const cols = frames.reduce((n, f) => f.split('\n').reduce((m, l) => Math.max(m, l.length), n), 0), rows = frames.reduce((n, f) => Math.max(n, f.split('\n').length), 0)
   const rs = at.map(a => a[0]), from = Math.min(...at.map(a => a[1])), to = Math.max(...at.map(a => a[1] + a[2])), c2 = from + to
   const lay = layOf(cols, rows), by = lay.by(c2), line = (r: number) => at.reduce((l, [row, c, n]) => (row === r ? l.slice(0, c) + '@'.repeat(n) + l.slice(c + n) : l), ' '.repeat(cols)).trimEnd()
   const lines = [...new Set(rs)].map(r => scattered(line(r), c2, 6 + (r + 1) * LINE_H - 3)).join('')
-  const share = (t: number) => fx((t / round) * 100, 3), keys = times.flatMap(([on, comes, stays, goes]) => [[on, 0], [on + comes, 1], [on + comes + stays, 1], [on + comes + stays + goes, 0]].map(([t, o]) => `${share(t!)}%{opacity:${o}}`))
-  const svg = `<g id="e"><g class="H"${by.inner}>${lines}</g></g>`, css = `@keyframes e{0%,to{opacity:0}${keys.join('')}}`
+  const share = (t: number) => fx((t / round) * 100, 3), keys = times.flatMap(([on, comes, stays, goes]) => [[on, rest], [on + comes, 1], [on + comes + stays, 1], [on + comes + stays + goes, rest]].map(([t, o]) => `${share(t!)}%{opacity:${o}}`))
+  const svg = `<g id="e"><g class="H"${by.inner}>${lines}</g></g>`, css = `@keyframes e{0%,to{opacity:${rest}}${keys.join('')}}`
   const veil: Veil = { svg, css, plays: begin => `#e{animation:e ${round}ms ease-in-out ${fx(begin, 1)}ms infinite both}` }
   const film: Film = { ...by, bare: true, strips: [''], own: { write: () => ({ still: '', strips: [''], veils: [veil] }), fill: () => [0] }, glow: lay.glow(look.glow * FLARE, [Math.min(...rs), Math.max(...rs) + 1, from, to]) }
   return loopPart(film, { intro: [], loop: [0] }, { intro: [], loop: [{ part: 0, from: 0, to: 1 }] }, ms, look, when, { from: 0, to: 1, of: 1, nth }, 0)
@@ -571,8 +579,18 @@ const TICKS = 8
 /** How often on their way they are told where to be, and where that is, each time. */
 const LEGS = 12
 const wayOf = (leg: number): [number, number] => [TIDE.sway * (0.7 * Math.sin((2 * Math.PI * leg) / LEGS) + 0.3 * Math.sin((4 * Math.PI * leg) / LEGS)), (-leg / LEGS) * TIDE.high]
+/**
+ * It swells and shrinks as well: all around it lie soft round shades, about so large, that push in on it and draw back, so its edge billows. A round lasts so many
+ * seconds and has two breaths in it, one deeper than the other; no two parts of the edge go together.
+ */
+const RIM = { size: 90, lasts: 24 }
+/** How far in the `i`th of them has pushed, from 0 to 1, so many seconds into the round. */
+const pull = (s: number, i: number) => {
+  const a = (2 * Math.PI * s) / RIM.lasts, breath = 0.5 - 0.5 * Math.cos(2 * a - 0.75 * Math.sin(2.4 * i))
+  return breath * (0.8 + 0.2 * Math.sin(a + 1.9 * i))
+}
 /** The wisps, and how they go, for a drawing in which the loop they belong to begins at a time; or as they are so many ms after that, `still`. */
-function tide(color: string, still?: number): Veil {
+function tide(color: string, water: Water, still?: number): Veil {
   const { high, lasts, sway, wisps, dark, seed } = TIDE, W = FRAME.width + 2 * sway + 80
   let last = seed * 7919
   const r = () => ((last = (last * 16807) % 2147483647) - 1) / 2147483646
@@ -583,21 +601,32 @@ function tide(color: string, still?: number): Veil {
     return [-1, 0, 1, 2].map(n => y + n * high).filter(at => at > -rx && at < FRAME.height + high + rx)
       .map(at => `<circle r="1" fill="url(#t)" fill-opacity="${fx(o, 2)}" transform="matrix(${fx(rx * c, 1)} ${fx(rx * s, 1)} ${fx(-ry * s, 1)} ${fx(ry * c, 1)} ${fx(x, 0)} ${fx(at, 0)})"/>`).join('')
   }).join('')
-  const stops = [[0, 1], [0.35, 0.72], [0.7, 0.2], [1, 0]].map(([at, o]) => `<stop offset="${at}" stop-color="${color}" stop-opacity="${o}"/>`).join('')
+  const soft = (id: string, all: number[][]) => `<radialGradient id="${id}">${all.map(([at, o]) => `<stop offset="${at}" stop-color="${color}" stop-opacity="${o}"/>`).join('')}</radialGradient>`
+  const kinds = soft('t', [[0, 1], [0.35, 0.72], [0.7, 0.2], [1, 0]]) + soft('u', [[0, 1], [0.6, 1], [0.7, 0.86], [0.8, 0.5], [0.9, 0.14], [1, 0]])
+  // the edge: what closes in on it all around, each with its own way in and out
+  // (none where there is no way for it to go: each costs a little with every picture of what moves below it)
+  const rims = water.edge.flatMap(([far, near], i) => {
+    if (far - near < 6) return []
+    const a = (2 * Math.PI * i) / water.edge.length, [x, y] = [Math.cos(a), Math.sin(a)], r = RIM.size * (1 + 0.16 * Math.sin(5 * i + 1)), d = far + r * 0.8
+    const at = (s: number) => { const n = pull(s, i) * (far - near); return [-x * n, -y * n] as [number, number] }
+    return [{ svg: `<circle r="${fx(r, 0)}" cx="${fx(water.at[0] + x * d, 0)}" cy="${fx(water.at[1] + y * d, 0)}" fill="url(#u)"/>`, at }]
+  })
   if (still !== undefined) {
     const leg = ((still / 1000 / lasts) * LEGS) % LEGS, part = leg % 1, [a, b] = [wayOf(Math.floor(leg)), wayOf(Math.floor(leg) + 1)], up = Math.max(0, Math.min(1, still / RISE))
-    return { svg: up ? `<radialGradient id="t">${stops}</radialGradient><g opacity="${fx(up * up * (3 - 2 * up), 2)}" transform="translate(${fx(a[0] + (b[0] - a[0]) * part, 1)} ${fx(a[1] + (b[1] - a[1]) * part, 1)})">${all}</g>` : '', css: '', plays: () => '' }
+    const put = ([x, y]: [number, number], what: string) => `<g transform="translate(${fx(x, 1)} ${fx(y, 1)})">${what}</g>`
+    return { svg: up ? `${kinds}<g opacity="${fx(up * up * (3 - 2 * up), 2)}">${put([a[0] + (b[0] - a[0]) * part, a[1] + (b[1] - a[1]) * part], all)}${rims.map(rim => put(rim.at(still / 1000), rim.svg)).join('')}</g>` : '', css: '', plays: () => '' }
   }
-  const keys = Array.from({ length: LEGS + 1 }, (_, i) => `${fx((i / LEGS) * 100, 3)}%{transform:translate(${wayOf(i).map(d => `${fx(d, 1)}px`).join()})}`).join('')
+  const way = (n: number, at: (i: number) => [number, number]) => Array.from({ length: n + 1 }, (_, i) => `${fx((i / n) * 100, 3)}%{transform:translate(${at(i).map(d => `${fx(d, 1)}px`).join()})}`).join('')
   return {
-    svg: `<radialGradient id="t">${stops}</radialGradient><g id="j"><g id="k">${all}</g></g>`,
-    css: `@keyframes j{from{opacity:0}to{opacity:1}}@keyframes k{${keys}}`,
-    plays: begin => `#j{animation:j ${RISE}ms ease-in-out ${fx(begin, 1)}ms backwards}#k{animation:k ${lasts}s steps(${(lasts * TICKS) / LEGS}) ${fx(begin, 1)}ms infinite both}`,
+    svg: `${kinds}<g id="j"><g id="k">${all}</g>${rims.map((rim, i) => `<g id="m${i}">${rim.svg}</g>`).join('')}</g>`,
+    css: `@keyframes j{from{opacity:0}to{opacity:1}}@keyframes k{${way(LEGS, wayOf)}}${rims.map((rim, i) => `@keyframes m${i}{${way(RIM.lasts, rim.at)}}`).join('')}`,
+    plays: begin => `#j{animation:j ${RISE}ms ease-in-out ${fx(begin, 1)}ms backwards}#k{animation:k ${lasts}s steps(${(lasts * TICKS) / LEGS}) ${fx(begin, 1)}ms infinite both}` +
+      rims.map((_, i) => `#m${i}{animation:m${i} ${RIM.lasts}s steps(${TICKS}) ${fx(begin, 1)}ms infinite both}`).join(''),
   }
 }
 /** That as a drawing by itself, to lie between what is behind the avatar and the avatar: with as little around it as can be, for all that costs once more. */
-function tideOf(look: SvgLook, when: Plan): Drawing {
-  const veil = tide(look.background)
+function tideOf(look: SvgLook, when: Plan, water: Water): Drawing {
+  const veil = tide(look.background, water)
   return Object.assign((zero: number) => root(`<style>${veil.plays(zero + when.begin)}</style><style>${apart('z')}${veil.css}</style>`, '', `<g id="z">${veil.svg}</g>`), { seen: () => true })
 }
 
@@ -662,7 +691,7 @@ function allOf<T>(steps: Generator<void, T, void>): T {
 }
 
 /** When a set of drawings plays, in ms of the change (see `loopDrawings`); `end`: when it is over, and out of sight. `thrown`: how far to the side, and down, each of the first frames of its intro is. */
-type Plan = { begin: number; on?: number; letters?: number; end?: number; thrown?: [number, number][] }
+type Plan = { begin: number; on?: number; letters?: number; end?: number; thrown?: [number, number][]; /** See SHEETS. */ sheets?: number }
 
 /** How often it is tried to cut a film by how long its drawings came out; and one that is dense. */
 const CUTS = 4, PACKS = 8
@@ -779,7 +808,7 @@ function* partsOf(f: Film, play: Play, ms: number, look: SvgLook, when: Plan, li
     const turns = { intro: inOrder.intro.map(lies), loop: inOrder.loop.map(lies) }
     const parts = new Array<Drawing>(cuts.length), long: number[] = []
     for (let p = 0; p < cuts.length; p++) {
-      const drawing = loopPart(f, plays, turns, ms, look, when, { from: cuts[p]!, to: cuts[p + 1] ?? f.strips.length, of: cuts.length }, pile[p]!, dense)
+      const drawing = loopPart(f, plays, turns, ms, look, when, { from: cuts[p]!, to: cuts[p + 1] ?? f.strips.length, of: cuts.length, sheets: when.sheets }, pile[p]!, dense)
       parts[pile[p]!] = drawing
       long.push(drawing(1000).length)
       yield
@@ -831,7 +860,7 @@ function onCells(frames: Placed[], { s: size, ox, oy }: Placed): string[] {
 export function flightDrawings(frames: Placed[], ms: number, look: SvgLook, bloom: number, end: number, still?: Placed, limit = SVG_LIMIT, behind?: Behind): Drawing[] {
   if (still) {
     // on the cells of the loops it goes between, and drawn as they are: so what stands still is the very same in all three, to the pixel
-    return allOf(partsOf(film(onCells(frames, still), look, still.lines), { intro: frames.map((_, i) => i), loop: [frames.length - 1] }, ms, look, { begin: 0, on: 0, letters: LETTERS.takeoff, end }, limit))
+    return allOf(partsOf(film(onCells(frames, still), look, still.lines), { intro: frames.map((_, i) => i), loop: [frames.length - 1] }, ms, look, { begin: 0, on: 0, letters: LETTERS.takeoff, end, sheets: SHEETS }, limit))
   }
   const at = (y: number) => (y + 1) * LINE_H - 3
   const placed = ({ s, ox, oy }: Placed, c2: number, inside: string) => `<g transform="matrix(${fx(s, 6)} 0 0 ${fx(s, 6)} ${fx(ox + (c2 * CHAR_W * s) / 2, 2)} ${fx(oy, 2)})">${inside}</g>`
@@ -866,7 +895,7 @@ export function flightDrawings(frames: Placed[], ms: number, look: SvgLook, bloo
     }
     f.own = { write, fill: filled(frames.length, open, false, [up, down]) }
   }
-  return allOf(partsOf(f, { intro: frames.map((_, i) => i), loop: [last] }, ms, look, { begin: 0, on: 0, letters: LETTERS.takeoff, end }, limit))
+  return allOf(partsOf(f, { intro: frames.map((_, i) => i), loop: [last] }, ms, look, { begin: 0, on: 0, letters: LETTERS.takeoff, end, sheets: SHEETS }, limit))
 }
 
 /** How long what is behind an avatar takes to go, and to come, in ms. */
@@ -876,13 +905,13 @@ type Veil = { svg: string; css: string; plays: (at: number) => string }
 
 /** What is behind the avatars that a flight goes between (see `Flight` in murmur.ts). `water`: light and shade drift over that of the first, but for these places, and have for so many ms at the takeoff. (They
  * stand still for the second that it takes to go.) */
-type Behind = { from?: Placed; into?: Placed; lifts: number; lands: number; water?: { own: Spot[]; since: number } }
+type Behind = { from?: Placed; into?: Placed; lifts: number; lands: number; water?: Water & { since: number } }
 
 /** What is behind the avatars that a flight goes between (see `flightDrawings`), if there is anything; written once in each drawing that has something of its time, from a frame to another. */
 function veilsOf({ from, into, lands, water }: Behind, ms: number, color: string): (Veil & { since: number; until: number })[] {
   const one = (id: string, p: Placed | undefined, begins: number, [a, b]: [number, number], since: number, until: number) => {
     if (!p?.lines.some(l => l.trim())) return []
-    const { s, ox, oy, c2 = 0 } = p, over = id === 'v' && water ? tide(color, water.since) : null
+    const { s, ox, oy, c2 = 0 } = p, over = id === 'v' && water ? tide(color, water, water.since) : null
     const drawn = (lines: string[]) => `<g class="H" transform="matrix(${fx(s, 6)} 0 0 ${fx(s, 6)} ${fx(ox + (c2 * CHAR_W * s) / 2, 2)} ${fx(oy, 2)})">${lines.map((l, y) => scattered(l, c2, (y + 1) * LINE_H - 3)).join('')}</g>`
     const [mine, rest] = over ? splitBy(p.lines, water!.own) : [[], p.lines]
     return [{
@@ -898,7 +927,7 @@ function veilsOf({ from, into, lands, water }: Behind, ms: number, color: string
 /** A shift as drawings, as `flightDrawings` has a flight: its frames all lie on the same cells, as a loop's do, so what stands still in them is drawn once. */
 export function shiftDrawings(frames: Placed[], ms: number, look: SvgLook, end: number, limit = SVG_LIMIT): Drawing[] {
   const last = frames.length - 1
-  return allOf(partsOf(film(onCells(frames, frames[0]!), look, undefined, frames[last]!.c2), { intro: frames.map((_, i) => i), loop: [last] }, ms, look, { begin: 0, on: 0, letters: LETTERS.takeoff, end }, limit))
+  return allOf(partsOf(film(onCells(frames, frames[0]!), look, undefined, frames[last]!.c2), { intro: frames.map((_, i) => i), loop: [last] }, ms, look, { begin: 0, on: 0, letters: LETTERS.takeoff, end, sheets: SHEETS }, limit))
 }
 
 /**
@@ -1150,7 +1179,7 @@ function piled(n: number, turns: { intro: Turn[]; loop: Turn[] }, lead: number, 
 }
 
 /** One of the `of` drawings of a loop: that with its frames `from` up to `to`, the `p`th from the bottom of the pile (and so is `part` in `turnsIn`). */
-function loopPart(f: Film, play: Play, turnsIn: { intro: Turn[]; loop: Turn[] }, ms: number, look: SvgLook, when: Plan, { from: first, to: end, of, nth: after }: { from: number; to: number; of: number; /** Which of those that go up together it is, where it has no turn to tell. */ nth?: number }, p: number, dense?: boolean): Drawing {
+function loopPart(f: Film, play: Play, turnsIn: { intro: Turn[]; loop: Turn[] }, ms: number, look: SvgLook, when: Plan, { from: first, to: end, of, nth: after, sheets: most = 1 }: { from: number; to: number; of: number; /** Which of those that go up together it is, where it has no turn to tell. */ nth?: number; /** See SHEETS. */ sheets?: number }, p: number, dense?: boolean): Drawing {
   const hand = handOf(dense), least = spareOf(ms, dense)
   /** What it draws: its own frames, and those it plays on with. */
   const has = Array.from({ length: end - first }, (_, i) => first + i)
@@ -1257,28 +1286,58 @@ function loopPart(f: Film, play: Play, turnsIn: { intro: Turn[]; loop: Turn[] },
   place = arrange(has.length, runs.map(run => run.map(frame => nth.get(frame)!)))
   const shared = of > 1
   const wait = lead
+  const goes = play.loop.length > 1 && loop.moves.length > 0
+  if (intro && !intro.moves.length) intro.moves.push([0, first])
+  const sheets = when.thrown?.length ? 1 : Math.min(most, has.length)
   let css = ''
   // what an element does: its keyframes, played for so long, from the start of the order or after the intro
-  const plays: { id: string; once?: number }[] = []
+  const plays: { id: string; once?: number; names?: string[] }[] = []
   const give = (id: string, once: number | undefined, h: { still?: string; keys?: string }) => {
     if (h.keys) {
       css += `@keyframes ${id}{${h.keys}}`
       plays.push({ id, once })
     } else if (h.still) css += `#${id}{${h.still}}`
   }
+  const strips = Array.from({ length: sheets }, () => '')
+  /** Where a sheet lies, and when it is to be seen, over one of the two orders: `then` is what is shown after that. */
+  const sheet = (id: string, k: number, marks: [number, number][], then: [number, number][], length: number, cyclic: boolean, once?: number) => {
+    const on = (frame: number) => place[nth.get(frame)!]! % sheets === k, spot = (frame: number) => Math.floor(place[nth.get(frame)!]! / sheets), all = [...marks, ...then]
+    const lies: [number, number][] = [], seen: [number, number][] = []
+    marks.forEach(([t, frame], i) => {
+      const next = on(frame) ? frame : (all.slice(i).find(([, f]) => on(f)) ?? marks.find(([, f]) => on(f)))?.[1]
+      lies.push([t, next === undefined ? 0 : spot(next)])
+      seen.push([t, on(frame) ? 1 : FAINT])
+    })
+    // (only where something changes)
+    const changes = (of: [number, number][]) => of.filter(([, v], i) => !i || v !== of[i - 1]![1])
+    const ways: [string, { still?: string; keys?: string }][] = [
+      [id, held(changes(lies), length, cyclic, n => `transform:translateY(calc(var(--y)*${-n}px))`, once && (goes ? 0 : lies[lies.length - 1]![1]))],
+      [`${id}o`, held(changes(seen), length, cyclic, o => `opacity:${o}`, once && (goes ? 1 : seen[seen.length - 1]![1]))],
+    ]
+    const still = ways.map(([, h]) => h.still ?? '').filter(Boolean).join(';')
+    if (still) css += `#${id}{${still}}`
+    const moves = ways.filter(([, h]) => h.keys)
+    for (const [name, h] of moves) css += `@keyframes ${name}{${h.keys}}`
+    if (moves.length) plays.push({ id, once, names: moves.map(([name]) => name) })
+  }
+  if (sheets > 1) {
+    const round = loop.moves.filter(([t]) => t < length - 0.1)
+    for (let k = 0; k < sheets; k++) {
+      if (intro) sheet(`i${k}`, k, intro.moves, round, lead, false, lead + TAIL)
+      if (goes) sheet(`r${k}`, k, round, round, length, true)
+    }
+  }
   if (intro) {
-    if (!intro.moves.length) intro.moves.push([0, first])
     if (!intro.shows.length || !intro.shows.some(([t]) => t <= 0)) intro.shows.push([0, 0])
-    give('i', lead + TAIL, held<[number, number]>(intro.moves.map(([t, frame]) => [t, [frame, t]]), lead, false, moved, [play.loop.length > 1 && loop.moves.length ? HOME : intro.moves[intro.moves.length - 1]![1], lead]))
+    if (sheets < 2) give('i', lead + TAIL, held<[number, number]>(intro.moves.map(([t, frame]) => [t, [frame, t]]), lead, false, moved, [goes ? HOME : intro.moves[intro.moves.length - 1]![1], lead]))
     // one that has no part in what comes after stays out of sight then
     if (shared) give('a', lead + TAIL, held(intro.shows, lead, false, show, loop.moves.length ? 1 : 0))
   }
-  if (play.loop.length > 1 && loop.moves.length) give('r', undefined, held(loop.moves, length, true, move))
+  if (sheets < 2 && goes) give('r', undefined, held(loop.moves, length, true, move))
   if (shared && (loop.moves.length || !intro?.runs.length)) give('b', undefined, loop.shows.length ? held(loop.shows, length, true, show) : { still: show(loop.moves.length ? 1 : 0) })
 
-  let strip = ''
   const drawn: Drawn = f.own?.write(has) ?? { still: f.still ?? '', strips: has.map(frame => f.strips[frame]!) }, veils = drawn.veils ?? []
-  has.forEach((_, i) => (strip += `<g style="transform:translateY(calc(var(--y)*${place[i]!}px))">${drawn.strips[i]}</g>`))
+  has.forEach((_, i) => (strips[place[i]! % sheets] += `<g style="transform:translateY(calc(var(--y)*${Math.floor(place[i]! / sheets)}px))">${drawn.strips[i]}</g>`))
   // The frames before and after the one that shows lie right above and under the box. Where there is room for a bit of them, this covers
   // them. (A clip would do, but what is in one is blurred at times: see `whole`.)
   const edges = [-FRAME.height, FRAME.height].map(y => `<rect x="${-FRAME.width}" y="${y}" width="${FRAME.width * 3}" height="${FRAME.height}" fill="${look.background}"/>`).join('')
@@ -1286,7 +1345,7 @@ function loopPart(f: Film, play: Play, turnsIn: { intro: Turn[]; loop: Turn[] },
   // little longer, and not an empty box. (Too faint to see, it is there from the start: what fades and moves has to have something in it.)
   const inside =
     `<g id="z"><g id="f"><g id="a"><g id="b">${f.bare ? '' : `<g fill-opacity="${FAINT}">${backdrop(look.background)}</g><g class="H">${backdrop(look.background)}</g>`}` +
-    `<g transform="${f.place}"><g${f.glow ? ' filter="url(#g)"' : ''}><g>${veils.map(v => v.svg).join('')}${drawn.still ? `<g class="H"${f.inner}>${drawn.still}</g>` : ''}<g id="i"><g id="r"><g class="H"${f.inner}>${strip}</g></g></g></g></g></g><g class="H">${edges}</g>` +
+    `<g transform="${f.place}"><g${f.glow ? ' filter="url(#g)"' : ''}><g>${veils.map(v => v.svg).join('')}${drawn.still ? `<g class="H"${f.inner}>${drawn.still}</g>` : ''}${strips.map((strip, k) => `<g id="i${sheets > 1 ? k : ''}"><g id="r${sheets > 1 ? k : ''}"><g class="H"${f.inner}>${strip}</g></g></g>`).join('')}</g></g></g><g class="H">${edges}</g>` +
     `</g></g></g></g>`
   const still = lettering(look.ink) + apart('z') + whole(f.step, f.fit, Math.max(0, ...(when.thrown ?? []).flat().map(d => Math.round(Math.abs(d) / NUDGE)))) + css + veils.map(v => v.css).join('')
   // Laid out one drawing after another; of many, each a while before its first turn, which may be long after the change.
@@ -1312,7 +1371,7 @@ function loopPart(f: Film, play: Play, turnsIn: { intro: Turn[]; loop: Turn[] },
     const times =
       (fresh ? `#f{animation:f ${TAIL}ms step-end ${fx(Math.max(0, at + loop.comes), 1)}ms both}@keyframes f{0%{opacity:0}0.1%,to{opacity:1}}` : when.on === undefined ? (look.fade ? `#f{animation:f ${look.fade}ms ease-out both}@keyframes f{from{opacity:0}to{opacity:1}}` : '') : when.on === 0 ? over('f', zero, when.end === undefined ? undefined : zero + when.end) : faint('f', zero + when.on)) +
       (letters(at) > 0 ? later(Math.round(letters(at)), when.end === undefined ? undefined : zero + when.end + 40) : '') +
-      plays.map(({ id, once }) => (once !== undefined ? `#${id}{animation:${id} ${fx(once, 1)}ms step-end ${fx(at, 1)}ms both}` : `#${id}{animation:${id} ${fx(length, 1)}ms step-end ${fx(at + wait, 1)}ms infinite${wait ? '' : ' both'}}`)).join('') + veils.map(v => v.plays(at)).join('')
+      plays.map(({ id, once, names = [id] }) => `#${id}{animation:${names.map(name => (once !== undefined ? `${name} ${fx(once, 1)}ms step-end ${fx(at, 1)}ms both` : `${name} ${fx(length, 1)}ms step-end ${fx(at + wait, 1)}ms infinite${wait ? '' : ' both'}`)).join()}}`).join('') + veils.map(v => v.plays(at)).join('')
     return root(`<style>${times}</style><style>${still}</style>`, f.glow, inside)
   }
   return Object.assign(drawing, { seen })

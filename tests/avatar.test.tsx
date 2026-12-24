@@ -403,7 +403,7 @@ test('a change of state goes up whole, takes off from the frame on screen, and t
   expect(flying.length).toBeGreaterThan(0)
   expect(fresh.slice(-flying.length)).toEqual(flying)
   const begins = Number(/#r\{animation:r [\d.]+ms step-end ([\d.]+)ms infinite/.exec(fresh[0]!.svg)![1])
-  const zero = Number(/#i\{animation:i [\d.]+ms step-end ([\d.]+)ms both/.exec(flying[0]!.svg)![1])
+  const zero = Number(/#i0\{animation:i0o? [\d.]+ms step-end ([\d.]+)ms both/.exec(flying[0]!.svg)![1])
   expect(zero).toBeGreaterThan(449) // the app has that long to load it
   expect(begins - zero).toBeGreaterThan(2000)
   // it takes off (that is the topmost of its drawings) from the idle loop's own frame, the one that is on just then, in its place and its size
@@ -419,7 +419,7 @@ test('a change of state goes up whole, takes off from the frame on screen, and t
   let next = before
   while (changes(next).every(c => changes(before).includes(c)) && t < wentUp + 9000) next = await until(t + 50)
   const second = next.filter(l => !before.some(b => b.id === l.id))
-  const off = t - wentUp + Math.min(...second.filter(l => l.svg.includes('style(--g:1)')).map(l => Number(/#i\{animation:i [\d.]+ms step-end ([\d.]+)ms both/.exec(l.svg)![1])))
+  const off = t - wentUp + Math.min(...second.filter(l => l.svg.includes('style(--g:1)')).map(l => Number(/#i0\{animation:i0o? [\d.]+ms step-end ([\d.]+)ms both/.exec(l.svg)![1])))
   expect(off - begins).toBeGreaterThan(1500)
   expect((await ui.find({ type: 'Text', text: /^Running/ }))?.text).toMatch(/^Running Read/)
   // the first loop is long covered: it goes as the new drawings come, and only the flight they set off from stays under them
@@ -1388,6 +1388,13 @@ test('a picture that fills the box and hardly moves: each drawing has what stand
   expect(frames.every(f => found.has(f))).toBe(true)
 })
 
+/** What an animation of a drawing does, by when, in percent. */
+const values = (svg: string, name: string) => {
+  const all = new Map<number, string>()
+  for (const [, times, css] of (svg.split(`@keyframes ${name}{`)[1]?.split('}}')[0] + '}').matchAll(/([^{}]+)\{([^{}]*)\}/g)) for (const t of times!.split(',')) all.set(t === 'to' ? 100 : parseFloat(t), css!)
+  return all
+}
+
 test('a loop most of which stands still: its moving pieces lie side by side, all on show all the time, and make up every frame', { timeoutMs: 20000 }, () => {
   const COLS = 100, ROWS = 40, look = { background: '#04110b', ink: '#bdf7c8', mid: '', faint: '', ramp: null, glow: 0.25 }
   // two strands that sway over water, each at its own pace
@@ -1402,11 +1409,27 @@ test('a loop most of which stands still: its moving pieces lie side by side, all
   // only the lowest has a background, and none has a turn to wait for or to end
   expect(svgs.map(s => s.includes(backdrop(look.background)))).toEqual([true, false, false, false])
   const signs = (svg: string) => [...svg.matchAll(/<text[^>]*>([^<]*)/g)].reduce((n, [, s]) => n + s!.replace(/\s/g, '').length, 0)
-  const strips = svgs.slice(1).map(s => s.split('<g id="i">')[1]!.split('<g style="transform:translateY(calc(var(--y)*').slice(1))
+  // (each has its pictures on three strips, which take turns: how often each comes on, and how often it moves on out of sight)
+  const strips = svgs.slice(1).map(s => {
+    const sheets = [0, 1, 2].map(k => s.split(`<g id="i${k}">`)[1]!.split('<g id="i')[0]!.split('<g style="transform:translateY(calc(var(--y)*').slice(1))
+    const [lies, seen] = ['', 'o'].map(o => [0, 1, 2].map(k => values(s, `r${k}${o}`)))
+    frames.forEach((_, i) => {
+      const at = (of: Map<number, string>) => of.get(Math.max(...[...of.keys()].filter(t => t <= (i / frames.length) * 100 + 0.01)))!
+      const on = [0, 1, 2].filter(k => at(seen![k]!) === 'opacity:1')
+      // one of them is on at a time, and the two others already lie where they are next to be seen
+      expect(on.length).toBe(1)
+      for (const k of [0, 1, 2]) {
+        const next = [0, 1, 2].map(j => (i + j) % frames.length).find(j => [...seen![k]!].filter(([t]) => t <= (j / frames.length) * 100 + 0.01).sort((a, b) => b[0] - a[0])[0]![1] === 'opacity:1')
+        const then = next === undefined ? undefined : [...lies![k]!].filter(([t]) => t <= (next / frames.length) * 100 + 0.01).sort((a, b) => b[0] - a[0])[0]![1]
+        if (then) expect(at(lies![k]!)).toBe(then)
+      }
+    })
+    return sheets.flat()
+  })
   // what is written in all of them together is all there is in each frame: the right strand is back after ten frames, and is written ten times
   expect(strips.map(s => s.length)).toEqual([20, 20, 10])
   const still = signs(svgs[0]!)
-  frames.forEach((f, i) => expect(still + strips.reduce((n, s) => n + signs(s[i % s.length]!), 0)).toBe(f.replace(/\s/g, '').length))
+  expect(still + strips.reduce((n, s) => n + s.reduce((m, x) => m + signs(x), 0) / s.length, 0)).toBe(frames.reduce((n, f) => n + f.replace(/\s/g, '').length, 0) / frames.length)
   // a piece too long for one drawing: then it goes as any other loop does
   const play = { intro: [], loop: frames.map((_, i) => i) }
   const sizes = (of: Drawing[]) => of.map(d => d(500).length), whole = sizes(asideDrawings(frames, [[0, ROWS, 0, COLS]], play, 1000 / 30, look, { begin: 0 }))
@@ -1433,9 +1456,10 @@ test('water that shifts lies under the avatar and over all else, and is made up 
   const look = { background: '#04110b', ink: '#bdf7c8', mid: '', faint: '', ramp: null, glow: 0.25 }, [COLS, ROWS] = [60, 25], ms = 1000 / 30
   const frames = Array.from({ length: 30 }, (_, i) => Array.from({ length: ROWS }, (_, r) => (r === 20 ? 'x'.repeat(20 + (i % 5)).padEnd(COLS, ':') : ':'.repeat(20) + '#'.repeat(20) + ':'.repeat(20))).join('\n'))
   const own: [number, number, number][] = Array.from({ length: 18 }, (_, r) => [r, 20, 20])
-  const go = (water?: typeof own) => asideDrawings(frames, [[20, 21, 0, COLS]], { intro: [], loop: frames.map((_, i) => i) }, ms, look, { begin: 0 }, undefined, undefined, water).map(d => d(500))
+  const water = { own, at: [280, 231] as [number, number], edge: Array.from({ length: 6 }, (_, i) => [250, i % 2 ? 250 : 180] as [number, number]) }
+  const go = (water?: { own: typeof own; at: [number, number]; edge: [number, number][] }) => asideDrawings(frames, [[20, 21, 0, COLS]], { intro: [], loop: frames.map((_, i) => i) }, ms, look, { begin: 0 }, undefined, undefined, water).map(d => d(500))
   const signs = (svg: string, ch: string) => [...svg.matchAll(/<text[^>]*>([^<]*)/g)].reduce((n, [, t]) => n + t!.split(ch).length - 1, 0)
-  const plain = go(), all = go(own)
+  const plain = go(), all = go(water)
   expect(plain.length).toBe(2)
   // what stands still but for the avatar, what moves, the water, the avatar
   expect(all.length).toBe(4)
@@ -1444,16 +1468,23 @@ test('water that shifts lies under the avatar and over all else, and is made up 
   expect([signs(all[0]!, '#') + signs(all[3]!, '#'), signs(all[3]!, '#'), signs(all[3]!, ':')]).toEqual([signs(plain[0]!, '#'), 18 * 20, 0])
   expect(signs(all[0]!, ':')).toBe(signs(plain[0]!, ':'))
   expect(all[2]).toMatch(/#j\{animation:j 3000ms ease-in-out 500ms backwards\}#k\{animation:k \d+s steps\(\d+\) 500ms infinite both\}/)
+  // all around it its edge comes in and goes out again, half of it here, from where it is at its widest
+  // (where it has no way to go, there is nothing to draw)
+  expect([...all[2]!.matchAll(/<g id="m(\d+)">/g)].map(m => m[1])).toEqual(['0', '1', '2'])
+  for (const i of [0, 1, 2]) {
+    const d = [...values(all[2]!, `m${i}`).values()].map(v => Math.hypot(...v.match(/-?[\d.]+(?=px)/g)!.map(Number)))
+    expect([d.length, Math.max(...d) > 45, Math.max(...d) <= 70, Math.min(...d) < 12]).toEqual([25, true, true, true])
+  }
   // as the flock takes off it is there just as it was, under what is the avatar's own; and not if there was none
   const at = (ch: string): Placed => ({ s: 1, ox: 0, oy: 0, c2: COLS, lines: Array.from({ length: ROWS }, () => ch.repeat(COLS)) }), flight = Array.from({ length: 94 }, () => at('o'))
-  const flown = (water?: { own: typeof own; since: number }) => flightDrawings(flight, ms, look, 0, 94 * ms, undefined, undefined, { from: at(':'), into: at(':'), lifts: 11, lands: 80 * ms, water }).map(d => d(500))
-  const first = flown({ own, since: 9000 }).find(d => d.includes('<circle'))!
+  const flown = (water?: { own: typeof own; at: [number, number]; edge: [number, number][]; since: number }) => flightDrawings(flight, ms, look, 0, 94 * ms, undefined, undefined, { from: at(':'), into: at(':'), lifts: 11, lands: 80 * ms, water }).map(d => d(500))
+  const first = flown({ ...water, since: 9000 }).find(d => d.includes('<circle'))!
   const [shade, veil] = [first.indexOf('<circle'), first.indexOf('<g id="v">')]
   expect(shade).toBeGreaterThan(veil)
   expect(first.indexOf('oooo')).toBeGreaterThan(first.lastIndexOf('<circle'))
   expect(first.slice(first.lastIndexOf('<circle')).split('oooo')[0]).toContain(':'.repeat(20))
   expect(flown().some(d => d.includes('<circle'))).toBe(false)
-  expect(flown({ own, since: 0 }).some(d => d.includes('<circle'))).toBe(false)
+  expect(flown({ ...water, since: 0 }).some(d => d.includes('<circle'))).toBe(false)
 })
 
 test('a whirl goes round once more, lands on the very picture it comes to, and swells and dies away without a jolt', { timeoutMs: 40000 }, () => {
@@ -1605,9 +1636,31 @@ test('out of the hole: the stars stay where they are, drawn once, and one that i
   const look = { background: '#04110b', ink: '#bdf7c8', glow: 0 } as Parameters<typeof flightDrawings>[2]
   // each of them once in a drawing, at a place of its own, and not in its frames
   for (const drawing of flightDrawings(f.frames, f.ms, look, 4, f.length, f.still)) {
-    const still = drawing(0).match(/<g class="H"[^>]*>((?:<text[^>]*>[^<]*<\/text>)+)<\/g><g id="i">/)![1]!
+    const still = drawing(0).match(/<g class="H"[^>]*>((?:<text[^>]*>[^<]*<\/text>)+)<\/g><g id="i0">/)![1]!
     expect([...still.matchAll(/<text x="[-\d.]+" y="[\d.]+">([^<]*)</g)].map(m => m[1])).toEqual(['.', ',', '.'])
   }
+})
+
+test('a flight has its pictures on three strips in turn, each in its place before it is seen, and stays on the last', () => {
+  const look = { background: '#04110b', ink: '#bdf7c8', glow: 0 } as Parameters<typeof flightDrawings>[2]
+  const n = 24, ms = 1000 / 30, frames = Array.from({ length: n }, (_, i): Placed => ({ s: 1, ox: 100, oy: 100, lines: ['#'.repeat(10 + i)] }))
+  const all = flightDrawings(frames, ms, look, 4, n * ms)
+  expect(all.length).toBe(1)
+  const svg = all[0]!(500), took = Number(/#i0\{animation:i0o? ([\d.]+)ms/.exec(svg)![1])
+  const strips = [0, 1, 2].map(k => [...svg.split(`<g id="i${k}">`)[1]!.split('<g id="i')[0]!.matchAll(/translateY\(calc\(var\(--y\)\*(\d+)px\)\)">.*?<text[^>]*>([^<]*)</g)].map(m => [Number(m[1]), m[2]!.length] as const))
+  expect(strips.map(s => s.length)).toEqual([8, 8, 8])
+  const [lies, seen] = ['', 'o'].map(o => [0, 1, 2].map(k => [...values(svg, `i${k}${o}`)].sort((a, b) => a[0] - b[0])))
+  const at = (of: [number, string][], t: number) => of.filter(([p]) => p <= (t / took) * 100 + 0.001).pop()![1]
+  // what a strip would show at a time: the signs of the frame that lies there
+  const shows = (k: number, t: number) => { const y = -Number(/\*(-?\d+)px/.exec(at(lies![k]!, t))![1]); return strips[k]!.find(([p]) => p === (y || 0))?.[1] }
+  for (let i = 0; i < n; i++) {
+    const t = (i + 0.5) * ms, on = [0, 1, 2].filter(k => at(seen![k]!, t) === 'opacity:1')
+    expect(on.length).toBe(1)
+    expect(shows(on[0]!, t)).toBe(10 + i)
+    // the two that come next are where they are to be seen already
+    for (const next of [i + 1, i + 2]) if (next < n) expect([0, 1, 2].some(k => k !== on[0] && shows(k, t) === 10 + next)).toBe(true)
+  }
+  expect([0, 1, 2].filter(k => at(seen![k]!, took) === 'opacity:1').map(k => shows(k, took))).toEqual([10 + n - 1])
 })
 
 test('a drawing covers what is under it only once its letters are in', () => {

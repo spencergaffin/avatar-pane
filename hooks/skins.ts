@@ -72,8 +72,8 @@ export type SkinMode = {
    * `when` in every `round` of so many ms: [from, how long it comes, how long it stays, how long it goes].
    */
   flares?: Flares
-  /** What is behind it shifts all the time, as smoke does, or water (with `areas`): light and shade drift over it. These places are its own, and stay out of that: each [row, column, how many]. */
-  water?: Spot[]
+  /** What is behind it shifts all the time, as smoke does, or water (with `areas`): light and shade drift over it, and it swells and shrinks. */
+  water?: Water
   /** On its way out of here into another state the flock goes round so many times more, all of it, as one whirl of smoke, and takes a little longer. */
   whirls?: number
   /**
@@ -91,7 +91,13 @@ export type SkinMode = {
 
 /** Places beside each other on the grid: [row, column, how many]. */
 export type Spot = [number, number, number]
-export type Flares = { at: Spot[]; round: number; when: [number, number, number, number][] }
+/**
+ * What is behind an avatar: the places that are its `own`, and stay out of all that; and how far that reaches from its middle `at`, all around it from the right on
+ * by the clock, in units of the box: when it is at its widest, and at its narrowest.
+ */
+export type Water = { own: Spot[]; at: [number, number]; edge: [number, number][] }
+
+export type Flares = { /** How much of it is to be seen in between, from 0 to 1. */ rest?: number; at: Spot[]; round: number; when: [number, number, number, number][] }
 
 export type Skin = {
   /** Background tint of the avatar's card. */

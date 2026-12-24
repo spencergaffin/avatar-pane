@@ -11,7 +11,7 @@ import type { Course, Leg, Part, Past } from './course'
 import { COMES, LONG, LONGER, murmuration, shadeOf, shift, SHIFTED, USUAL } from './murmur'
 import type { End, Flight } from './murmur'
 import { defaultSkin, skins as drawnSkins } from './skins'
-import type { Flares, Skin, SkinMode, Spot } from './skins'
+import type { Flares, Skin, SkinMode, Water } from './skins'
 
 const PANE = 'avatar'
 const TITLE = 'Avatar'
@@ -764,7 +764,7 @@ async function fly($: EngineInterface, want: { skin: string; mode: Mode }) {
   const plan = f ? { begin: f.lands, on: Math.max(60, f.lands - UNDER_MS), ...(to.push ? { thrown: Array.from({ length: GLIDE }, (_, k) => thrown(to.push!, k)) } : {}) } : { begin: 0, on: 0, letters: LETTERS.takeoff }
   const stays = await worked(to.film.areas ? asideSteps(to.film.frames, to.film.areas, to.play, to.film.ms, to.look, plan, undefined, to.film.flares, to.film.water) : loopSteps(to.film.frames, to.play, to.film.ms, to.look, plan))
   if (!stays) return
-  const flying = !f ? [] : f.shifts ? shiftDrawings(f.frames, f.ms, to.look, f.length) : flightDrawings(f.frames, f.ms, to.look, (was.to.film.bloom + to.film.bloom) / 2, f.length, f.still, undefined, f.behind && { ...f.behind, lands: f.lands, ...(was.to.film.water ? { water: { own: was.to.film.water, since: at - was.when.at - was.to.begin } } : {}) })
+  const flying = !f ? [] : f.shifts ? shiftDrawings(f.frames, f.ms, to.look, f.length) : flightDrawings(f.frames, f.ms, to.look, (was.to.film.bloom + to.film.bloom) / 2, f.length, f.still, undefined, f.behind && { ...f.behind, lands: f.lands, ...(was.to.film.water ? { water: { ...was.to.film.water, since: at - was.when.at - was.to.begin } } : {}) })
   if (!stays.length || (f && !flying.length)) throw new Error('too large to draw')
   const ready = await $.clock.now()
   // (a long swim is worked out at leisure, and tells nothing about the rest)
@@ -1114,7 +1114,7 @@ function svgFor($: EngineInterface, name: string, skin: Skin, mode: Mode): Promi
 }
 
 /** A loop as the desktop app plays it: each frame once, and the order they are shown in. */
-type Film = { frames: string[]; near: Mode[]; /** What is behind it is written in these (see skins.ts). */ behind?: string; /** Where it moves, if the rest stands still (see skins.ts). */ areas?: Area[]; flares?: Flares; water?: Spot[]; whirls?: number; /** Its course, and how many frames a round of that has. */ course?: Course; round?: number; /** How many frames of it are seen once (see `once` in skins.ts). */ once: number; order: number[]; ms: number; dance: Dance | null; storm?: SkinMode['storm']; /** The frames, in the order they come, by which all has gone and on which it begins, and for how many there is nothing. */ gone?: NonNullable<SkinMode['gone']> & { none: number }; place: (frame: string) => Placed; /** How wide its glow is, in pixels. */ bloom: number }
+type Film = { frames: string[]; near: Mode[]; /** What is behind it is written in these (see skins.ts). */ behind?: string; /** Where it moves, if the rest stands still (see skins.ts). */ areas?: Area[]; flares?: Flares; water?: Water; whirls?: number; /** Its course, and how many frames a round of that has. */ course?: Course; round?: number; /** How many frames of it are seen once (see `once` in skins.ts). */ once: number; order: number[]; ms: number; dance: Dance | null; storm?: SkinMode['storm']; /** The frames, in the order they come, by which all has gone and on which it begins, and for how many there is nothing. */ gone?: NonNullable<SkinMode['gone']> & { none: number }; place: (frame: string) => Placed; /** How wide its glow is, in pixels. */ bloom: number }
 
 const reels = new Map<string, Promise<Film | null>>()
 

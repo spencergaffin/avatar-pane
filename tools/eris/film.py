@@ -1,5 +1,5 @@
 """Her two pictures, in characters: `python film.py <folder for the films>`, where cut.npz and stand.npz lie (see cut.py and stand_cut.py). Idle is the first, thinking the second."""
-import sys, os, json, time, numpy as np; from multiprocessing import Pool; import move, stand; from letters import signs, written, cells
+import sys, os, json, time, cv2, numpy as np; from multiprocessing import Pool; import move, stand; from letters import signs, written, cells
 N, C, R, FPS, STICK = 330, 184, 76, 30, .014
 # Her hair swings out and back, each side of it through its own poses, `M` of them, as the whole round is N pictures; and one side turns where the other is on its
 # way, so that it never stands still, nor begins anew. So few poses are all in a handful of drawings, and none of those has to take over from another.
@@ -20,7 +20,7 @@ def run(S,c,r,laps=2,stick=STICK):
     return F
 def text(F,c):
     t=[written(k) for k in F]; l=t[0].split('\n'); t[0]='\n'.join([*l[:-1],l[-1].ljust(c)]); return '\f'.join(t)
-MOST=118000 # characters in one drawing, of the 131,072 it may have: what its animation takes comes on top
+MOST=106000 # characters in one drawing, of the 131,072 it may have: what its animation takes comes on top, some 16,000
 def areas(A,MID):
     '''Where she moves, in as few pieces as will do: each is one drawing that has all of its movement in it. Pieces beside each other, [from row, to row, from column, to column].'''
     mv=(A!=A[0]).any(0); sides=[(0,MID),(MID,C)]
@@ -47,11 +47,18 @@ FLARES = [[3600,450,500,1500],[12900,300,250,1100],[20300,600,900,1900]]
 def runs(m):
     '''Places of the grid as [row, column, how many].'''
     return [[r,int(a),int(b-a)] for r,l in enumerate(m) for a,b in zip(*(np.where(np.diff(np.r_[0,l.astype(int),0])==k)[0] for k in (1,-1)))]
+def around(m,LOBES=14):
+    '''How far the water reaches from its middle at its widest and at its narrowest (which is never within the reach of her hair), all around, in units of the box of 560 by 462.'''
+    a,hair,body=(cv2.resize(x,(560,462),interpolation=cv2.INTER_AREA) for x in m.cloud()); y,x=np.mgrid[0:462,0:560]; w=a>.45; cx,cy=x[w].mean(),y[w].mean(); r,t=np.hypot(x-cx,y-cy),np.arctan2(y-cy,x-cx); out=[]
+    hair=cv2.morphologyEx((hair>.5).astype(np.uint8),cv2.MORPH_OPEN,np.ones((25,25)))>0
+    for i in range(LOBES):
+        off=np.abs((t-2*np.pi*i/LOBES+np.pi)%(2*np.pi)-np.pi); s=off<np.pi/LOBES; far=np.percentile(r[s&w],97); near,her=(r[s&k].max(initial=0) for k in (hair,body>.5)); out.append([round(float(far)),round(float(min(far,max(near+22,far*.72,min(her+18,far-34)))))])
+    return {'at':[round(float(cx)),round(float(cy))],'edge':out}
 def film(p,n,out):
     MID=PICTURES[n][1]; m=poses(n); S=p.map(job,[(n,place(n,i,m),C,R) for i in range(m)],4); S2=p.map(job,[(n,M/(M-1)*(.5-.32*np.cos(np.pi*i/23)),96,40) for i in range(24)],4); s4=job((n,0,48,20))
     P=np.array(run(np.array(S),C,R,1,.004 if n in GENTLE else STICK)); A=np.array([np.hstack([P[turn(n,i,0)][:,:MID],P[turn(n,i,.25)][:,MID:]]) for i in range(N)]); F=list(A); mv=(A!=A[0]).any(0); d=(A!=np.roll(A,1,0)).sum((1,2)); print(n,'places that ever change',mv.sum(),'of',mv.size,'changed per picture',d[::12],'most',d.max(),flush=True)
     put=lambda k,t:open(f'{out}/{n}-{k}.txt','w').write(t); f2=run(np.array(S2),96,40,1); f2+=f2[-2:0:-1]; still=text(run([s4],48,20),48); put(C,text(F,C)); put(96,text(f2,96)); put(48,still)
-    return {'color':'#bdf7c8','ramp':".',:;!+*xo#%$@",'msPerFrame':1000/FPS,'behind':".',:;!",'areas':areas(A,MID),'water':runs(PICTURES[n][0].hers(C,R)),**({'whirls':1} if n=='idle' else {}),**({'flares':{'at':stand.eyes(C,R),'round':31000,'when':FLARES}} if n=='thinking' else {}),'frames':[still],'stream':{'dir':'ascii/eris','sizes':[['48',48],['96',96]],'count':len(f2)}}
+    return {'color':'#bdf7c8','ramp':".',:;!+*xo#%$@",'msPerFrame':1000/FPS,'behind':".',:;!",'areas':areas(A,MID),'water':{'own':runs(PICTURES[n][0].hers(C,R)),**around(PICTURES[n][0])},**({'whirls':1} if n=='idle' else {}),**({'flares':{'rest':.3,'at':stand.eyes(C,R),'round':31000,'when':FLARES}} if n=='thinking' else {}),'frames':[still],'stream':{'dir':'ascii/eris','sizes':[['48',48],['96',96]],'count':len(f2)}}
 if __name__=='__main__':
     out=sys.argv[1]; os.makedirs(out,exist_ok=True)
     with Pool(4) as p: look={n:film(p,n,out) for n in PICTURES}
