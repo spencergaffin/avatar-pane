@@ -8,7 +8,7 @@
 // apart from the page's main thread, so nothing the app is busy with can hold
 // them up (see `apart`).
 
-import type { Flares, Spot, Water } from './skins'
+import type { Flares, Glance, Spot, Water } from './skins'
 
 /** The most characters an Svg's source may have. */
 const CAP = 131_072
@@ -551,6 +551,43 @@ export function* asideSteps(frames: string[], areas: Area[], play: Play, ms: num
  */
 const SHEETS = 3
 
+/** The picture as it is in one pose of a glance. */
+export function glancing<T extends { lines: string[] }>(p: T, { at: [r0, c0], to: [, c1], poses }: Glance, pose: number): T {
+  if (pose < 0) return p
+  const its = poses[Math.min(pose, poses.length - 1)]!
+  return { ...p, lines: p.lines.map((l, r) => { const own = its[r - r0]; return own === undefined ? l : (l.padEnd(c1).slice(0, c0) + own + l.slice(c1)).trimEnd() }) }
+}
+/** How long a glance is, from its first pose to the takeoff, in ms. */
+export const glanceOf = (g: Glance) => UNSEEN + g.poses.length * g.each + g.stays
+/** So long all is as it was: a drawing's clock runs before its first picture is on the screen, and the first of its poses would be over by then. */
+const UNSEEN = 200
+/** Which of its poses is there `ms` after it began; -1 before the first. */
+export const poseAt = (g: Glance, ms: number) => Math.max(-1, Math.min(g.poses.length - 1, Math.floor((ms - UNSEEN) / g.each)))
+
+/**
+ * A glance, as a drawing that lies over a loop as it plays on: `frames` are its pictures. It covers the places it is on and no others, from its beginning until
+ * it is `gone` (by then what comes next has long covered it). The letters around those are in it only for the light that they throw.
+ */
+export function glanceDrawing(frames: string[], g: Glance, look: SvgLook, gone: number): Drawing {
+  const AROUND = [5, 10] as const, [r0, c0] = g.at, [r1, c1] = g.to, all = frames[0]!.split('\n'), n = g.poses.length + 1, cols = Math.max(...frames.flatMap(f => f.split('\n').map(l => l.length))), rows = Math.max(...frames.map(f => f.split('\n').length))
+  const area: Area = [r0, r1, c0, c1], around: Area = [Math.max(0, r0 - AROUND[0]), Math.min(rows, r1 + AROUND[0]), Math.max(0, c0 - AROUND[1]), Math.min(cols, c1 + AROUND[1])]
+  const lay = layOf(cols, rows), c2 = c0 + c1, by = lay.by(c2), { at, glow } = lay.patch(look.glow, area, around)
+  const line = (l: string, r: number) => scattered(l, c2, 6 + (r + 1) * LINE_H - 3)
+  // the first is the picture as it is
+  const poses = Array.from({ length: n }, (_, k) => {
+    const { lines } = glancing({ lines: all }, g, k - 1)
+    return `<g id="e${k}"><g class="H"${by.inner}>${lines.slice(around[0], around[1]).map((l, i) => line(' '.repeat(around[2]) + l.slice(around[2], around[3]), around[0] + i)).join('')}</g></g>`
+  }).join('')
+  const share = (t: number) => fx((t / gone) * 100, 4), from = (k: number) => share(UNSEEN + (k - 1) * g.each)
+  const css = Array.from({ length: n }, (_, k) => `@keyframes e${k}{0%{opacity:${k ? FAINT : 1}}${k ? `${from(k)}%{opacity:1}` : ''}${k < n - 1 ? `${from(k + 1)}%,to{opacity:${FAINT}}` : 'to{opacity:1}'}}`).join('')
+  const plays = (begin: number) => Array.from({ length: n }, (_, k) => `#e${k}{animation:e${k} ${fx(gone, 1)}ms step-end ${fx(begin, 1)}ms both}`).join('')
+  const veil: Veil = { svg: poses, css, plays }
+  // (always there, as one of the poses always is: if both came at a moment of their own, one of them would now and then be late, and her face light up)
+  const under = `<g class="H"><rect x="${fx(at.x, 2)}" y="${fx(at.y, 2)}" width="${at.w}" height="${at.h}" fill="${look.background}"/></g>`
+  const film: Film = { ...by, bare: true, under, strips: [''], own: { write: () => ({ still: '', strips: [''], veils: [veil] }), fill: () => [0] }, glow }
+  return loopPart(film, { intro: [], loop: [0] }, { intro: [], loop: [{ part: 0, from: 0, to: 1 }] }, 1000 / 30, look, { begin: 0, on: 1, letters: LETTERS.takeoff, end: gone }, { from: 0, to: 1, of: 1 }, 0)
+}
+
 /** What flares up now and then, as a drawing by itself on top of all the others: only how strongly it is to be seen changes, so it comes and goes as softly as can be. */
 function flareOf(frames: string[], { at, round, when: times, rest = 0 }: Flares, ms: number, look: SvgLook, when: Plan, nth: number): Drawing {
   const cols = frames.reduce((n, f) => f.split('\n').reduce((m, l) => Math.max(m, l.length), n), 0), rows = frames.reduce((n, f) => Math.max(n, f.split('\n').length), 0)
@@ -995,7 +1032,7 @@ export function arrange(n: number, shown: number[][], from?: number): number[] {
 /** A part of a loop's grid: from a row up to another, and from a column up to another. */
 export type Area = [number, number, number, number]
 
-type Film = { /** Whether it lies over others that are to be seen around it: then it has no background. */ bare?: boolean; strips: string[]; /** What is the same in every frame, drawn once. */ still?: string; /** How it is written where each drawing has a way of its own. */ own?: Own; step: number; /** The scale it is drawn at; `place` is that as a transform, and what is in it is moved to its place by `inner` (see `whole`). */ fit: number; place: string; inner: string; w: number; h: number; x0: number; glow: string }
+type Film = { /** Whether it lies over others that are to be seen around it: then it has no background. */ bare?: boolean; /** Then, what it has under its letters after all. */ under?: string; strips: string[]; /** What is the same in every frame, drawn once. */ still?: string; /** How it is written where each drawing has a way of its own. */ own?: Own; step: number; /** The scale it is drawn at; `place` is that as a transform, and what is in it is moved to its place by `inner` (see `whole`). */ fit: number; place: string; inner: string; w: number; h: number; x0: number; glow: string }
 /** What one drawing has that holds the frames `has`: what stands still in it, what of each frame does not, and what only fades. */
 type Drawn = { still: string; strips: string[]; veils?: Veil[] }
 /**
@@ -1133,7 +1170,13 @@ function layOf(cols: number, rows: number) {
     const x = Math.max(all.x, left + c0 * CHAR_W - far), y = Math.max(0, over + r0 * LINE_H - far)
     return glowOf(strength, w / 40, { x, y, w: Math.min(all.x + all.w, left + c1 * CHAR_W + far) - x, h: Math.min(all.h, over + r1 * LINE_H + far) - y })
   }
-  return { by, glow }
+  /** The same for what lies over others just like it, and is to be seen on the places of `area` alone: worked out with what is around those, but shown there, right to their edge. */
+  const patch = (strength: number, area: Area, around: Area) => {
+    const left = (FRAME.width / fit - w) / 2 + pad, over = (FRAME.height / fit - h) / 2 + pad, [r0, r1, c0, c1] = area
+    const at = { x: left + c0 * CHAR_W, y: over + r0 * LINE_H, w: (c1 - c0) * CHAR_W, h: (r1 - r0) * LINE_H }
+    return { at, glow: glow(strength, around).replace('<feMerge>', `<feMerge x="${fx(at.x, 2)}" y="${fx(at.y, 2)}" width="${at.w}" height="${at.h}">`) }
+  }
+  return { by, glow, patch }
 }
 
 /** How many frames a drawing plays on for after its turn, if the next one's turn is as long. */
@@ -1345,7 +1388,7 @@ function loopPart(f: Film, play: Play, turnsIn: { intro: Turn[]; loop: Turn[] },
   // little longer, and not an empty box. (Too faint to see, it is there from the start: what fades and moves has to have something in it.)
   const inside =
     `<g id="z"><g id="f"><g id="a"><g id="b">${f.bare ? '' : `<g fill-opacity="${FAINT}">${backdrop(look.background)}</g><g class="H">${backdrop(look.background)}</g>`}` +
-    `<g transform="${f.place}"><g${f.glow ? ' filter="url(#g)"' : ''}><g>${veils.map(v => v.svg).join('')}${drawn.still ? `<g class="H"${f.inner}>${drawn.still}</g>` : ''}${strips.map((strip, k) => `<g id="i${sheets > 1 ? k : ''}"><g id="r${sheets > 1 ? k : ''}"><g class="H"${f.inner}>${strip}</g></g></g>`).join('')}</g></g></g><g class="H">${edges}</g>` +
+    `<g transform="${f.place}">${f.under ?? ''}<g${f.glow ? ' filter="url(#g)"' : ''}><g>${veils.map(v => v.svg).join('')}${drawn.still ? `<g class="H"${f.inner}>${drawn.still}</g>` : ''}${strips.map((strip, k) => `<g id="i${sheets > 1 ? k : ''}"><g id="r${sheets > 1 ? k : ''}"><g class="H"${f.inner}>${strip}</g></g></g>`).join('')}</g></g></g><g class="H">${edges}</g>` +
     `</g></g></g></g>`
   const still = lettering(look.ink) + apart('z') + whole(f.step, f.fit, Math.max(0, ...(when.thrown ?? []).flat().map(d => Math.round(Math.abs(d) / NUDGE)))) + css + veils.map(v => v.css).join('')
   // Laid out one drawing after another; of many, each a while before its first turn, which may be long after the change.

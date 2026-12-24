@@ -107,6 +107,8 @@ export type FlightStyle = {
   /** So many times the whole flock goes round, the middle of it first, before it lands (negative: the other way), in as many arms as `arms`. */
   whirl?: number
   arms?: number
+  /** What it is drawn out into on its way: see WAYS. (`whirl` alone: it only winds up.) */
+  drawn?: 'ring' | 'ribbon' | 'plume'
   seed: number
 }
 
@@ -152,10 +154,16 @@ export function figure(id: number): FlightStyle {
   }
 }
 
-/** The same figure as one whirl of smoke: on its way the whole flock goes round so many times more, this way or that, in two arms or three, softer, and with longer trails. */
+/**
+ * The ways out for one that whirls, in turn. All are one body of smoke that goes round on its way: it winds up into arms; it opens into a ring, hollow in the
+ * middle; it is drawn out into a long ribbon, with waves running along it, that turns over; or into a plume that winds upwards, wider and wider.
+ */
+export const WAYS = ['whirl', 'ring', 'ribbon', 'plume'] as const
+
+/** The same figure as smoke that goes round so many times more on its way, this way or that, softer, and with longer trails: the `id`-th time, so that no two in a row are alike (see WAYS). */
 export function whirled(id: number, times: number): FlightStyle {
-  const f = figure(id)
-  return { ...f, whirl: times * (Math.floor(id / 2) % 2 ? 1 : -1), arms: 2 + (id % 2), turn: f.turn * 0.4, sway: f.sway * 0.5, swirl: f.swirl * 1.15, blot: 1.9, trail: 4, trailGap: 0.02 }
+  const f = figure(id), way = WAYS[id % WAYS.length]!
+  return { ...f, whirl: times * (Math.floor(id / WAYS.length + id) % 2 ? 1 : -1), arms: 2 + (Math.floor(id / WAYS.length) % 2), ...(way === 'whirl' ? {} : { drawn: way }), turn: f.turn * 0.4, sway: f.sway * 0.5, swirl: f.swirl * 1.15, blot: 1.9, trail: 4, trailGap: 0.02 }
 }
 
 /**
@@ -207,6 +215,8 @@ export function birth(n: number): Birth {
 
 /** A whirl is wider than it is high, by so much, as the box is; and its rim sets off so much later than its middle, as a share of the time in the air. */
 const ROUND = 1.2, WINDS = 0.12
+/** How much of what it is drawn out into it becomes. */
+const DRAWN = 0.92
 /** From 0 to 1 at one pace, but for the first and the last 0.34 of the way, over which it gets under way and comes to rest. */
 const evenly = (t: number, soft = 0.34) => {
   const way = (x: number) => (x < soft ? x ** 3 / soft ** 2 - x ** 4 / (2 * soft ** 3) : x - soft / 2)
@@ -755,6 +765,7 @@ export function* flight(a: Placed, b: Placed, count: number, style: FlightStyle,
     const cos = Math.cos(style.turn * body), sin = Math.sin(style.turn * body)
     // a whirl: how far round the middle of it is, and how much of one it is just now
     const whirl = (style.whirl ?? 0) * 2 * Math.PI, wound = whirl ? Math.sin(Math.PI * smoother(air)) ** 2 : 0
+    const shaped = style.drawn ? DRAWN * smoother(Math.min(1, air / 0.46)) * (1 - smoother(Math.max(0, (air - 0.46) / 0.54))) : 0, round = whirl * evenly(Math.max(0, Math.min(1, (air - 0.07) / 0.88)))
     const lift = style.lift * body
     const sway = style.sway * body
     const swirl = style.swirl * body * 0.35
@@ -793,13 +804,23 @@ export function* flight(a: Placed, b: Placed, count: number, style: FlightStyle,
         y = hole.y + hx * s + hy * c + Math.sin(born.aim) * off
       }
       let rx = (x - cx) * kx, ry = (y - cy) * ky
-      if (whirl) {
+      if (style.drawn === 'ribbon' || style.drawn === 'plume') {
+        // (drawn out first, and then all of it goes round)
+        const [wx, wy] = style.drawn === 'ribbon'
+          ? [rx * 0.86, 58 * Math.sin(rx / 88 - 1.4 * round) + ry * 0.26]
+          : [(52 - ry * 0.3) * Math.sin(rx / 125 + ry / 62 + 1.5 * round), ry * 0.98 - 6]
+        rx += (wx - rx) * shaped
+        ry += (wy - ry) * shaped
+        if (style.drawn === 'ribbon') [rx, ry] = [rx * Math.cos(round) - ry * Math.sin(round), rx * Math.sin(round) + ry * Math.cos(round)]
+      } else if (whirl) {
         // The nearer to the middle, the sooner it is under way: so it winds up into arms, and by the time it lands all of it has come round.
         const far = Math.hypot(rx, ry * ROUND), late = Math.min(1, far / 300) * WINDS, t = Math.max(0, Math.min(1, (air - 0.07 - late) / (0.92 - WINDS)))
         const on = Math.atan2(ry * ROUND, rx) + whirl * evenly(t)
         const a = on + wound * 0.34 * Math.sin(style.arms! * on - Math.sign(whirl) * (far / 42)), r = far * (1 - 0.4 * wound)
-        rx = r * Math.cos(a)
-        ry = (r * Math.sin(a)) / ROUND
+        // (a ring is the same with its middle pushed out, and three soft swells that run round it)
+        const at = style.drawn ? r + (118 + 0.3 * Math.min(260, far) + 13 * Math.sin(3 * on - 2 * round) - r) * shaped : r
+        rx = at * Math.cos(a)
+        ry = (at * Math.sin(a)) / ROUND
       }
       x = cx + rx * cos - ry * sin + sway
       y = cy + rx * sin + ry * cos + lift

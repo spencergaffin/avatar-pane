@@ -23,12 +23,13 @@ under=body&((Y<430)|((X<680)&(X>518+(Y-545)*.75)&(Y<720))); hh=np.where(Y<14,hai
 bb=cv2.GaussianBlur(body.astype(np.float32),(0,0),.9)
 X4,Y4=X[::8,::8],Y[::8,::8]; big=lambda a:cv2.warpAffine(a.astype(np.float32),np.float32([[.125,0,0],[0,.125,0]]),(W,H),flags=cv2.INTER_LINEAR|cv2.WARP_INVERSE_MAP,borderMode=cv2.BORDER_REPLICATE)
 R0=np.array((1040.,185.)); dx,dy=X4-R0[0],(Y4-R0[1])*1.25; far=np.hypot(dx,dy)/600; ang=np.arctan2(dy,dx); nx,ny=-np.sin(ang),np.cos(ang)
+FLOW=1.2
 def drift(w):
     """Where each place of her hair has floated to: slow waves run out along it, more and more toward the ends, no two parts of it together."""
     a=soft(far,.18,1.25); long_=soft(far,1.05,1.45)
-    side=np.sin(w-3.2*far+1.3*np.sin(ang))*1.+.5*np.sin(2*w-6.1*far+2.1*np.cos(ang)+1.1)+.22*np.sin(3*w-9*far+3*ang)
-    out=.6*np.sin(w-2.*far+2.2*np.cos(ang)+2.)+.3*np.sin(2*w-4.*far+2*ang)
-    m=a*(38+34*long_)*(1+1.5*soft(X4,1080,1230)); # (what is on the right lies nearer to her, and would hardly stir)
+    side=np.sin(w-3.2*far+1.3*np.sin(ang))*1.+.2*np.sin(2*w-6.1*far+2.1*np.cos(ang)+1.1)
+    out=.6*np.sin(w-2.*far+2.2*np.cos(ang)+2.)+.12*np.sin(2*w-4.*far+2*ang)
+    m=FLOW*a*(38+34*long_)*(1+1.5*soft(X4,1080,1230)); # (what is on the right lies nearer to her, and would hardly stir)
     return m*(side*nx+out*np.cos(ang)), m*(side*ny+out*np.sin(ang))/1.25
 SHIFT=46*soft(425-X,0,60)-46*soft(X-1395,0,40) # the two long strands, nearer to her, so that they are in the picture
 # the five fingers that hang before her: down the middle of each from its knuckle to its tip, and half its breadth there. They stand a little farther apart than
@@ -71,6 +72,17 @@ def picture(w):
     # between her and what is behind her, a dark edge
     v=v*(1-EDGE*(1-bb)); return (v*(1-bb)+me*bb)[Y0:Y0+H0,X0:X0+W0]
 EDGE=np.clip(cv2.GaussianBlur(cv2.dilate(body.astype(np.float32),np.ones((9,9))),(0,0),3),0,1)*.9
+def glance(q):
+    """She rolls her eyes: how she looks once they are so far up, `q` from 0 to 1. They go round by the side and up under half-shut lids, and leave the white of her eyes below. (`picture` has her hair; it is her alone that differs.)"""
+    global me
+    was=me; new=me.copy(); k=min(1,q*3)
+    for (ex,ey),tilt,side in (((857,243),32,1),((1001,312),8,1)):
+        t=np.radians(tilt); u=(X-ex)*np.cos(t)+(Y-ey)*np.sin(t); v=(X-ex)*np.sin(t)-(Y-ey)*np.cos(t); wide=np.clip(1-np.abs(u/WHITE[0])**2.2,0,1); flat=np.clip(1-np.abs(u/WHITE[0])**4,0,1) # along each eye, and up from its middle
+        lid=WHITE[2]-3*k; eye=soft_(((v>-WHITE[1]*wide)&(v<lid*flat)).astype(np.float32),1.); far=soft_(((np.abs(u)<WHITE[0]+10)&(v>-WHITE[1]*wide-7)&(v<lid*flat+9)).astype(np.float32),2.)
+        a=np.pi*.5*q; iu,iv=side*(12*np.sin(2*a)+5*q),-3+14*(1-np.cos(a)); iris=soft_((np.hypot(u-iu,v-iv)<9+9*k).astype(np.float32),1.)
+        new=new*(1-far)+.10*far; new=new*(1-eye)+1.1*eye; new=new*(1-iris*eye)
+    me=was*(1-k)+new*k; out=picture(FROM_); me=was; return out
+WHITE,FROM_=(50,21,14),0. # half the length of her eye, how far it goes down, and up to the lid
 def hers(C,R):
     """The places of the grid where she is, or is not, for the water behind her."""
     return cv2.resize(bb[Y0:Y0+H0,X0:X0+W0],(C,R),interpolation=cv2.INTER_AREA)>.5

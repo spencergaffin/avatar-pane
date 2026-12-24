@@ -1,17 +1,13 @@
 """Her two pictures, in characters: `python film.py <folder for the films>`, where cut.npz and stand.npz lie (see cut.py and stand_cut.py). Idle is the first, thinking the second."""
-import sys, os, json, time, cv2, numpy as np; from multiprocessing import Pool; import move, stand; from letters import signs, written, cells
-N, C, R, FPS, STICK = 330, 184, 76, 30, .014
-# Her hair swings out and back, each side of it through its own poses, `M` of them, as the whole round is N pictures; and one side turns where the other is on its
-# way, so that it never stands still, nor begins anew. So few poses are all in a handful of drawings, and none of those has to take over from another.
-M, FROM, FAR = 104, .4, np.pi*1.15
-PICTURES = {'idle':(move,107),'thinking':(stand,94)} # and the column where one side of her hair ends and the other begins
-# Standing, there is less of it, and so there may be a pose for each picture of the way out: it turns softly, and nothing stays as it was.
-GENTLE = {'thinking'}
-poses = lambda n: N//2+1 if n in GENTLE else M
-place = lambda n,i,m: .5-.5*np.cos(np.pi*i/(m-1)) if n in GENTLE else i/max(1,m-1)
-turn = lambda n,i,late: (lambda k: min(k,N-k))(round(i-late*N)%N) if n in GENTLE else swing(i,late)
-swing = lambda i,late: (lambda t: round((M-1)*(.5-.5*(np.cos(t)+.09*np.cos(3*t))/1.09)))(2*np.pi*(i/N-late))
-def job(j): n,at,c,r=j; return cells(PICTURES[n][0].picture(FROM+FAR*at),c,r)
+import sys, os, json, time, cv2, numpy as np; from multiprocessing import Pool; import move, stand; from letters import signs, written, cells, CH
+C, R, FPS, STICK = 184, 76, 30, .014
+# Waves run out along her hair, from her head to its ends, and never back: the round is a whole turn of them, and has a picture for each of its frames.
+# So long, and no longer: her hair is then in five or six pieces. In ten, for a round of 160, the browser showed half as many pictures of it a second.
+ROUND = {'idle':112,'thinking':126}
+SMALL = 42 # pictures of the version for phones, where all of her is in one drawing: its round takes as long
+PICTURES = {'idle':(move,107),'thinking':(stand,94)} # and the column where it is cut into the pieces of one side and of the other
+SOFT = {'thinking':.004} # standing, there is less of her hair, and so what is in between may show, too
+def job(j): n,at,c,r=j; return cells(PICTURES[n][0].picture(2*np.pi*at),c,r)
 def run(S,c,r,laps=2,stick=STICK):
     was=None
     for _ in range(laps):
@@ -54,11 +50,18 @@ def around(m,LOBES=14):
     for i in range(LOBES):
         off=np.abs((t-2*np.pi*i/LOBES+np.pi)%(2*np.pi)-np.pi); s=off<np.pi/LOBES; far=np.percentile(r[s&w],97); near,her=(r[s&k].max(initial=0) for k in (hair,body>.5)); out.append([round(float(far)),round(float(min(far,max(near+22,far*.72,min(her+18,far-34)))))])
     return {'at':[round(float(cx)),round(float(cy))],'edge':out}
+# Before she goes, she rolls her eyes: how far they are in each picture of it, how long one takes, and how long they then stay so until she takes off, in ms
+ROLLS, EACH, STAYS = (.2,.45,.68,.86,1.), 40, 180
+def glance(A):
+    """Her face from where they are on, once for each of those: [row, column] of its corner, and its lines."""
+    was=A[0]; P=[signs(cells(move.glance(q),C,R),C,R,was,stick=STICK) for q in ROLLS]; d=np.argwhere((np.array(P)!=was).any(0)&~(A!=was).any(0)&(np.indices(was.shape)[0]<27)); (r0,c0),(r1,c1)=d.min(0),d.max(0)+1
+    assert not (A!=was).any(0)[r0:r1,c0:c1].any(),'her hair passes over her eyes'
+    return {'at':[int(r0),int(c0)],'to':[int(r1),int(c1)],'poses':[[''.join(CH[l]) for l in k[r0:r1,c0:c1]] for k in P],'each':EACH,'stays':STAYS}
 def film(p,n,out):
-    MID=PICTURES[n][1]; m=poses(n); S=p.map(job,[(n,place(n,i,m),C,R) for i in range(m)],4); S2=p.map(job,[(n,M/(M-1)*(.5-.32*np.cos(np.pi*i/23)),96,40) for i in range(24)],4); s4=job((n,0,48,20))
-    P=np.array(run(np.array(S),C,R,1,.004 if n in GENTLE else STICK)); A=np.array([np.hstack([P[turn(n,i,0)][:,:MID],P[turn(n,i,.25)][:,MID:]]) for i in range(N)]); F=list(A); mv=(A!=A[0]).any(0); d=(A!=np.roll(A,1,0)).sum((1,2)); print(n,'places that ever change',mv.sum(),'of',mv.size,'changed per picture',d[::12],'most',d.max(),flush=True)
-    put=lambda k,t:open(f'{out}/{n}-{k}.txt','w').write(t); f2=run(np.array(S2),96,40,1); f2+=f2[-2:0:-1]; still=text(run([s4],48,20),48); put(C,text(F,C)); put(96,text(f2,96)); put(48,still)
-    return {'color':'#bdf7c8','ramp':".',:;!+*xo#%$@",'msPerFrame':1000/FPS,'behind':".',:;!",'areas':areas(A,MID),'water':{'own':runs(PICTURES[n][0].hers(C,R)),**around(PICTURES[n][0])},**({'whirls':1} if n=='idle' else {}),**({'flares':{'rest':.3,'at':stand.eyes(C,R),'round':31000,'when':FLARES}} if n=='thinking' else {}),'frames':[still],'stream':{'dir':'ascii/eris','sizes':[['48',48],['96',96]],'count':len(f2)}}
+    N=ROUND[n]; MID=PICTURES[n][1]; S=p.map(job,[(n,i/N,C,R) for i in range(N)],4); S2=p.map(job,[(n,i/SMALL,96,40) for i in range(SMALL)],4); s4=job((n,0,48,20))
+    A=np.array(run(np.array(S),C,R,2,SOFT.get(n,STICK))); F=list(A); mv=(A!=A[0]).any(0); d=(A!=np.roll(A,1,0)).sum((1,2)); print(n,'places that ever change',mv.sum(),'of',mv.size,'changed per picture',d[::12],'most',d.max(),flush=True)
+    put=lambda k,t:open(f'{out}/{n}-{k}.txt','w').write(t); f2=run(np.array(S2),96,40); f2=[f2[i*SMALL//N] for i in range(N)]; still=text(run([s4],48,20),48); put(C,text(F,C)); put(96,text(f2,96)); put(48,still)
+    return {'color':'#bdf7c8','ramp':".',:;!+*xo#%$@",'msPerFrame':1000/FPS,'behind':".',:;!",'areas':areas(A,MID),'water':{'own':runs(PICTURES[n][0].hers(C,R)),**around(PICTURES[n][0])},**({'whirls':1,'glance':glance(A)} if n=='idle' else {}),**({'flares':{'rest':.3,'at':stand.eyes(C,R),'round':31000,'when':FLARES}} if n=='thinking' else {}),'frames':[still],'stream':{'dir':'ascii/eris','sizes':[['48',48],['96',96]],'count':len(f2)}}
 if __name__=='__main__':
     out=sys.argv[1]; os.makedirs(out,exist_ok=True)
     with Pool(4) as p: look={n:film(p,n,out) for n in PICTURES}

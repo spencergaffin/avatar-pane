@@ -74,8 +74,10 @@ export type SkinMode = {
   flares?: Flares
   /** What is behind it shifts all the time, as smoke does, or water (with `areas`): light and shade drift over it, and it swells and shrinks. */
   water?: Water
-  /** On its way out of here into another state the flock goes round so many times more, all of it, as one whirl of smoke, and takes a little longer. */
+  /** On its way out of here into another state the flock goes round so many times more, all of it, as smoke, another way each time (see WAYS in murmur.ts), and takes a little longer. */
   whirls?: number
+  /** What it does with its face right before that (with `areas`). */
+  glance?: Glance
   /**
    * It swims about for as long as it likes, never the same twice over: its rounds in `<mode>-<draw>.txt`, `-2` and on, and after those
    * its clips (see course.ts). A state `near` it that has the same course goes on from the same moment of it, frame for frame.
@@ -96,6 +98,12 @@ export type Spot = [number, number, number]
  * by the clock, in units of the box: when it is at its widest, and at its narrowest.
  */
 export type Water = { own: Spot[]; at: [number, number]; edge: [number, number][] }
+
+/**
+ * A part of the picture that stands still but for this once: the rows and columns of the grid from `at` up to `to`, as they are in each of the `poses`, line by line.
+ * Each is there for `each` ms, and the last for `stays` ms more, and then it takes off so.
+ */
+export type Glance = { at: [number, number]; to: [number, number]; poses: string[][]; each: number; stays: number }
 
 export type Flares = { /** How much of it is to be seen in between, from 0 to 1. */ rest?: number; at: Spot[]; round: number; when: [number, number, number, number][] }
 

@@ -2,7 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, RenderChildren } from 'claude-code'
 
 import type { Layer, Mode, Mood, Plain, PlainLayer, Stage, Tune } from '../types'
-import { CHAR_W, FRAME, LINE_H, LETTERS, asideSteps, asideDrawings, bestSvg, carryOver, flightDrawings, shiftDrawings, loopDrawings, loopSteps, placeLoop, startedAt, OVER } from './svg'
+import { glanceDrawing, glanceOf, glancing, poseAt, CHAR_W, FRAME, LINE_H, LETTERS, asideSteps, asideDrawings, bestSvg, carryOver, flightDrawings, shiftDrawings, loopDrawings, loopSteps, placeLoop, startedAt, OVER } from './svg'
 import type { Area, Drawing, Placed, Play, SvgLook } from './svg'
 import { dance, storm } from './dance'
 import type { Dance } from './dance'
@@ -11,7 +11,7 @@ import type { Course, Leg, Part, Past } from './course'
 import { COMES, LONG, LONGER, murmuration, shadeOf, shift, SHIFTED, USUAL } from './murmur'
 import type { End, Flight } from './murmur'
 import { defaultSkin, skins as drawnSkins } from './skins'
-import type { Flares, Skin, SkinMode, Water } from './skins'
+import type { Flares, Glance, Skin, SkinMode, Water } from './skins'
 
 const PANE = 'avatar'
 const TITLE = 'Avatar'
@@ -285,6 +285,8 @@ let work = 1500
 let flies = false
 /** Which flight is next: each figure in turn (see `figure` in murmur.ts). */
 let flown = Math.floor(Math.random() * 12)
+/** And of those that whirl on their way out: these go by all their ways in turn (see WAYS in murmur.ts). */
+let outs = Math.floor(Math.random() * 4)
 /** Which birth out of a hole is next (see `birth` in murmur.ts). */
 let born = Math.floor(Math.random() * 1e6)
 /** Which take of a state was on last (see `takes` in skins.ts). */
@@ -747,7 +749,10 @@ async function fly($: EngineInterface, want: { skin: string; mode: Mode }) {
   const busy = goes && !join && want.mode !== 'idle' && !tour // (or it goes on with what it is at, and has all that comes next with it, too)
   const to = await restOf($, want.skin, want.mode, when, 0, was.to.mode, rests ? restsFrom(same!, goes, was.to.film.round!, was.to.film.ms) : busy ? busyFrom(same!, goes, was.to.film.round!, was.to.film.ms, at) : goes, !join && !near)
   if (!to) throw new Error('nothing to fly to')
-  const [from, into]: [End, End] = [endAt(was, at), ms => frameOf(to, ms)]
+  // (she may have something to say to that with her face first: all of the flight comes so much later, and sets off from that)
+  const glance = whirls && level && !births ? was.to.film.glance : undefined, waits = glance ? glanceOf(glance) : 0, played = endAt(was, at)
+  const seen: End = !glance ? played : ms => glancing(played(ms), glance, poseAt(glance, ms))
+  const [from, into]: [End, End] = [ms => seen(ms + waits), ms => frameOf(to, ms)]
   if (to.way?.glides && want.skin === was.to.skin && was.to.mode === 'talking') to.push = pushOf(from, into)
   const worked = async <T,>(steps: Generator<void, T, void>): Promise<T | undefined> => {
     for (;;) {
@@ -758,13 +763,19 @@ async function fly($: EngineInterface, want: { skin: string; mode: Mode }) {
     }
   }
   // (and a clip begins with the very picture that the round has come to: it just takes over, all in the same drawings, on one clock)
-  const f = join ? null : (near ? await worked(shift(from, into)) : null) ?? (wanted === want ? await worked(murmuration(from, into, flown++, FRAME, births ? born++ : 0, (births && home) || (whirls && !births) ? LONG : undefined, { from: level ? was.to.film.behind : undefined, into: to.film.behind }, births ? 0 : whirls)) : undefined)
-  if (f === undefined) return
+  const air = join ? null : (near ? await worked(shift(from, into)) : null) ?? (wanted === want ? await worked(murmuration(from, into, whirls && !births ? outs++ : flown++, FRAME, births ? born++ : 0, (births && home) || (whirls && !births) ? LONG : undefined, { from: level ? was.to.film.behind : undefined, into: to.film.behind }, births ? 0 : whirls)) : undefined)
+  if (air === undefined) return
+  const f = air && waits ? { ...air, lands: air.lands + waits, length: air.length + waits, at: (ms: number) => (ms < waits ? seen(ms) : air.at(ms - waits)) } : air
   if (f) to.begin = f.lands
   const plan = f ? { begin: f.lands, on: Math.max(60, f.lands - UNDER_MS), ...(to.push ? { thrown: Array.from({ length: GLIDE }, (_, k) => thrown(to.push!, k)) } : {}) } : { begin: 0, on: 0, letters: LETTERS.takeoff }
   const stays = await worked(to.film.areas ? asideSteps(to.film.frames, to.film.areas, to.play, to.film.ms, to.look, plan, undefined, to.film.flares, to.film.water) : loopSteps(to.film.frames, to.play, to.film.ms, to.look, plan))
   if (!stays) return
-  const flying = !f ? [] : f.shifts ? shiftDrawings(f.frames, f.ms, to.look, f.length) : flightDrawings(f.frames, f.ms, to.look, (was.to.film.bloom + to.film.bloom) / 2, f.length, f.still, undefined, f.behind && { ...f.behind, lands: f.lands, ...(was.to.film.water ? { water: { ...was.to.film.water, since: at - was.when.at - was.to.begin } } : {}) })
+  const flying = !air ? [] : air.shifts ? shiftDrawings(air.frames, air.ms, to.look, air.length) : flightDrawings(air.frames, air.ms, to.look, (was.to.film.bloom + to.film.bloom) / 2, air.length, air.still, undefined, air.behind && { ...air.behind, lands: air.lands, ...(was.to.film.water ? { water: { ...was.to.film.water, since: at + waits - was.when.at - was.to.begin } } : {}) })
+  if (glance) {
+    // (under the flight, which comes in over it, and over all that was there)
+    const later = flying.map((d): Drawing => Object.assign((zero: number) => d(zero + waits), { seen: d.seen && ((a: number, b: number) => d.seen!(a - waits, b - waits)) }))
+    flying.splice(0, flying.length, glanceDrawing(was.to.film.frames, glance, was.to.look, waits + 1500), ...later)
+  }
   if (!stays.length || (f && !flying.length)) throw new Error('too large to draw')
   const ready = await $.clock.now()
   // (a long swim is worked out at leisure, and tells nothing about the rest)
@@ -1114,7 +1125,7 @@ function svgFor($: EngineInterface, name: string, skin: Skin, mode: Mode): Promi
 }
 
 /** A loop as the desktop app plays it: each frame once, and the order they are shown in. */
-type Film = { frames: string[]; near: Mode[]; /** What is behind it is written in these (see skins.ts). */ behind?: string; /** Where it moves, if the rest stands still (see skins.ts). */ areas?: Area[]; flares?: Flares; water?: Water; whirls?: number; /** Its course, and how many frames a round of that has. */ course?: Course; round?: number; /** How many frames of it are seen once (see `once` in skins.ts). */ once: number; order: number[]; ms: number; dance: Dance | null; storm?: SkinMode['storm']; /** The frames, in the order they come, by which all has gone and on which it begins, and for how many there is nothing. */ gone?: NonNullable<SkinMode['gone']> & { none: number }; place: (frame: string) => Placed; /** How wide its glow is, in pixels. */ bloom: number }
+type Film = { frames: string[]; near: Mode[]; /** What is behind it is written in these (see skins.ts). */ behind?: string; /** Where it moves, if the rest stands still (see skins.ts). */ areas?: Area[]; flares?: Flares; water?: Water; glance?: Glance; whirls?: number; /** Its course, and how many frames a round of that has. */ course?: Course; round?: number; /** How many frames of it are seen once (see `once` in skins.ts). */ once: number; order: number[]; ms: number; dance: Dance | null; storm?: SkinMode['storm']; /** The frames, in the order they come, by which all has gone and on which it begins, and for how many there is nothing. */ gone?: NonNullable<SkinMode['gone']> & { none: number }; place: (frame: string) => Placed; /** How wide its glow is, in pixels. */ bloom: number }
 
 const reels = new Map<string, Promise<Film | null>>()
 
@@ -1145,7 +1156,7 @@ function filmOf($: EngineInterface, name: string, skin: Skin, mode: Mode, take =
       const { ox, oy } = lay('')
       const hole = gone && { x: ox + gone.at[0] * (FRAME.width - 2 * ox), y: oy + gone.at[1] * (FRAME.height - 2 * oy) }
       const place = (frame: string): Placed => (hole && frame === nothing ? { ...lay(frame), hole } : lay(frame))
-      return { frames, near: look.near ?? [], behind: look.behind, areas: long ? look.areas : undefined, flares: long ? look.flares : undefined, water: long ? look.water : undefined, whirls: look.whirls, once: long ? (look.once ?? 0) : 0, storm: long ? look.storm : undefined, gone: gone && { ...gone, none }, order: best.frames.map(f => at.get(f)!), ms: look.msPerFrame ?? speed, dance: look.dance ?? null, place, bloom: (FRAME.width - 2 * (place('').ox - 6 * place('').s)) / 40 }
+      return { frames, near: look.near ?? [], behind: look.behind, areas: long ? look.areas : undefined, flares: long ? look.flares : undefined, water: long ? look.water : undefined, glance: long ? look.glance : undefined, whirls: look.whirls, once: long ? (look.once ?? 0) : 0, storm: long ? look.storm : undefined, gone: gone && { ...gone, none }, order: best.frames.map(f => at.get(f)!), ms: look.msPerFrame ?? speed, dance: look.dance ?? null, place, bloom: (FRAME.width - 2 * (place('').ox - 6 * place('').s)) / 40 }
     })()
     reels.set(key, film)
   }

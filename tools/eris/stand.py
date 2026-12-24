@@ -33,12 +33,13 @@ under=body&(((Y<468)&(X>450))|((X>440)&(X<560)&(Y<735))|((X>640)&(X<700)&(Y<735)
 hh=soft_((hair|under),3.6); bb=soft_(body,.8)
 EDGE=np.clip(soft_(cv2.dilate(body.astype(np.float32),np.ones((7,7))),2.5),0,1)*.9
 sm=lambda a:a[::8,::8]; X4,Y4=sm(X),sm(Y); big=lambda a:cv2.warpAffine(a.astype(np.float32),np.float32([[.125,0,0],[0,.125,0]]),(W,H),flags=cv2.INTER_LINEAR|cv2.WARP_INVERSE_MAP,borderMode=cv2.BORDER_REPLICATE)
+FLOW=1.3
 def drift(w):
     """Where each place of her hair has floated to: slow waves run down it, more and more toward the ends, no two parts of it together; what stands up from her crown sways a little, too."""
     down=np.clip((Y4-300)/350,0,1.3); a=soft(down,-.05,.95)*(.8+.6*soft(down,.7,1.25)); crown=.55*soft(250-Y4,0,75)*soft(X4,560,610); out=soft(np.abs(X4-560),90,220)
     p=3.0*down+.006*(X4-560); side=np.sin(w-p)+.45*np.sin(2*w-1.9*p+1.1)+.2*np.sin(3*w-2.6*p+.4); lift=.5*np.sin(w-.8*p+2.)+.25*np.sin(2*w-1.4*p)
-    far=44*a*(1+.55*out); away=np.tanh((X4-575)/45); near=1-.6*soft(X4,600,640)*soft(Y4,440,560) # it stays spread to both sides, as in the still, and does not hide behind her
-    far=far*near; return far*(.6*side+.42*away)+34*crown*np.sin(w-(250-Y4)/70+.8),far*lift*.8+8*crown*np.sin(2*w+1.)
+    far=FLOW*44*a*(1+.55*out); away=np.tanh((X4-575)/45); near=1-.6*soft(X4,600,640)*soft(Y4,440,560) # it stays spread to both sides, as in the still, and does not hide behind her
+    far=far*near; return far*(.6*side+.42*away)+FLOW*34*crown*np.sin(w-(250-Y4)/70+.8),far*lift*.8+8*crown*np.sin(2*w+1.)
 warp=lambda a,x,y:cv2.remap(a,x.astype(np.float32),y.astype(np.float32),cv2.INTER_LINEAR,borderMode=cv2.BORDER_REPLICATE)
 # the water is there round about her alone, as far as her hair floats, and thins out in wisps
 reach=np.maximum.reduce([warp(soft_(hair,2),X-big(drift(w)[0]),Y-big(drift(w)[1])) for w in np.linspace(0,TAU,9)[:-1]]+[body.astype(np.float32)])>.3; reach|=((X-525)/215)**2+((Y-545)/300)**2<1 # (and with no notch at her shoulders)
