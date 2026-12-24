@@ -6,7 +6,7 @@ import { CHAR_W, FRAME, LINE_H, LETTERS, bestSvg, carryOver, flightDrawings, shi
 import type { Drawing, Placed, Play, SvgLook } from './svg'
 import { dance, storm } from './dance'
 import type { Dance } from './dance'
-import { anyRound, between, did, faces, leaves, lengthOf, mirror, shown, since, stretch, wander, ahead, GLIDE, glided, lively, thrown, FACES, HIDDEN_FROM, HIDDEN_TO } from './course'
+import { anyRound, between, did, faces, hunting, leaves, lengthOf, mirror, shown, since, stretch, wander, ahead, GLIDE, glided, lively, thrown, FACES, HIDDEN_FROM, HIDDEN_TO } from './course'
 import type { Course, Leg, Part, Past } from './course'
 import { COMES, LONG, LONGER, murmuration, shadeOf, shift, SHIFTED } from './murmur'
 import type { End, Flight } from './murmur'
@@ -109,6 +109,7 @@ const TOUR = ['black-hole', 'flock', 'donut', 'flock', 'black-hole']
 const STOP_MS = 8000 // a stop: the flight there takes about the first four seconds of it
 const NEXT_MS = 3000 // besides the time to work it out, how long before a flight takes off it has to be asked for
 const ENDS_MS = 5000 // and about so much longer for a state that comes to an end of its own
+const HUNT_MS = 11_000 // and for one that hunts
 /** Which tour is on, 0 for none; any other `/avatar` command ends it. */
 let tour = 0
 let tours = 0
@@ -132,11 +133,17 @@ async function runTour($: EngineInterface, route: string[]) {
       const over = c?.sent && c.to.skin === skin && c.to.mode === mode ? ends(c) : null
       if (tour === mine && c?.to.skin === skin && c.to.mode === mode && onceSeen(c)) await $.clock.sleep(Math.max(0, onceSeen(c) - (await $.clock.now()) - SETTLE_MS))
       if (tour === mine && over !== null) await $.clock.sleep(Math.max(0, over - (await $.clock.now()) - work * LONGER - NEXT_MS))
+      // and one that hunts as it lands, until it has had what it was after
+      const hunts = tour === mine && c?.to.skin === skin && c.to.mode === mode ? hunted(c) : null
+      if (hunts !== null) await $.clock.sleep(Math.max(0, hunts - (await $.clock.now()) - 1000))
       if (tour !== mine) return
     }
   }
   await endTour($)
 }
+
+/** When something that lands in the middle of its course, with a clip to come at once (see `hunting`), is through with that, in `$.clock.now()` ms; null for anything else. */
+const hunted = ({ when, to: { way, film, begin } }: Change) => (way?.glides && way.leg.parts.length ? when.at + begin + (lengthOf(way.leg) - way.from - ahead(film.course!)) * film.ms : null)
 
 /** Ends the tour that is on: back to the avatar that was on before, and to what Claude is doing. */
 async function endTour($: EngineInterface) {
@@ -371,7 +378,8 @@ async function goOn($: EngineInterface, c: Change) {
   const comesTo = (place: number) => c.when.at + c.to.begin + (place - way.from - (way.glides ? ahead(course) : 0)) * ms
   // ---- what it does next: one thing at rest; when it is busy, a while of it that ends where it began (see `stretch`) ----
   const last = c.marks[c.marks.length - 1]
-  const soonest = Math.max(now + AHEAD_MS + 3 * work + 100, c.when.at + c.to.begin + (way.glides ? GLIDE * ms : 0))
+  // (not while it hunts as it has landed; and a tour is about to go on by itself: nothing new is wanted before that)
+  const soonest = Math.max(now + AHEAD_MS + 3 * work + 100, c.when.at + c.to.begin + (way.glides ? GLIDE * ms : 0), tour ? (hunted(c) ?? c.when.at + STOP_MS) + 4000 : hunted(c) ?? 0)
   const ends = comesTo(lengthOf(way.leg))
   const what = stretch(course, way.leg, last?.past ?? past, now, ends, soonest, calm, now - (past.rests ?? now), round, ms, Math.random)
   if (!what) {
@@ -726,6 +734,10 @@ async function fly($: EngineInterface, want: { skin: string; mode: Mode }) {
   $.clock.after(Math.max(0, when.at + (f ? f.length : COVERED_MS) + AFTER_MS - (await $.clock.now())), () => tidy($, change))
   if (to.way) {
     change.marks = join ? join.marks : same && was.to.way!.leg.again === undefined ? was.marks.filter(m => m.at > at) : []
+    if (!same && to.way.leg.parts.length) {
+      const { course, ms } = to.film, clip = to.way.leg.parts.at(-1)!, t = hunted(change)! - clip.n * ms
+      change.marks = [{ at: t, past: did(course!, past, clip.file - course!.rounds, t, ms), flip: past.flip }]
+    }
     for (const m of change.marks) $.clock.after(Math.max(0, m.at - now), () => (current === change ? settle($, change, m.at) : undefined))
     await goOn($, change)
   }
@@ -1085,6 +1097,9 @@ async function courseOf($: EngineInterface, skin: Skin, mode: Mode, way: Going |
   }
   const cols = skin.draw!
   let round: string[] | null
+  // on a tour it hides and hunts as soon as it has landed, not when it happens to come to that: all in one, so on one clock
+  const hunt = !way && glides && tour ? hunting(course, past.flip, Math.random) : null
+  if (hunt) way = { leg: hunt, from: 0 }
   if (!way) {
     const k = anyRound(course, Math.random, back ? FACES.back : FACES.any)
     round = await file(k)
@@ -1322,7 +1337,7 @@ export const register: Register = (on, options) => {
       const stops = route.length ? route : TOUR.filter(name => all[name])
       await update($, view, () => 'avatar')
       $.clock.after(0, () => runTour($, stops))
-      return { text: `Tour: ${stops.join(' > ')}, every state of each, about ${Math.round(stops.reduce((ms, name) => ms + ownStates(all[name]).length * STOP_MS + (MODES.some(m => all[name]!.modes[m].gone || all[name]!.modes[m].once) ? ENDS_MS : 0), 0) / 1000)} seconds. Any other /avatar command ends it.` }
+      return { text: `Tour: ${stops.join(' > ')}, every state of each, about ${Math.round(stops.reduce((ms, name) => ms + ownStates(all[name]).length * STOP_MS + (MODES.some(m => all[name]!.modes[m].gone || all[name]!.modes[m].once) ? ENDS_MS : 0) + (MODES.some(m => all[name]!.modes[m].course && hunting(all[name]!.modes[m].course!, false, Math.random)) ? HUNT_MS : 0), 0) / 1000)} seconds. Any other /avatar command ends it.` }
     }
     // any other command ends a tour
     if (touring) await endTour($)

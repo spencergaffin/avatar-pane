@@ -1,5 +1,5 @@
 import { expect, mock, test } from 'claude-code/testing'
-import { after, ahead, anyRound, between, choose, faces, FACES, GLIDE, glided, leaves, lengthOf, lively, mirror, shown, since, thrown, wander, type Clip, type Course, type Leg, stretch, pictures } from '../hooks/course'
+import { after, ahead, anyRound, between, choose, faces, FACES, GLIDE, glided, hunting, leaves, lengthOf, lively, mirror, shown, since, thrown, wander, type Clip, type Course, type Leg, stretch, pictures } from '../hooks/course'
 import { chance, dance, storm, twist } from '../hooks/dance'
 import { COMES, DENSITY, finish, LONG as LONG_FLIGHT, murmuration, shadeOf, shift, type End } from '../hooks/murmur'
 import { apartStill, arrange, AWAY, flightDrawings, FRAME, loopDrawings, OVER, placeLoop, shiftDrawings, type Placed } from '../hooks/svg'
@@ -869,6 +869,53 @@ test('what comes next on a course: by chance, turns and touches only now and the
   }
   // after an hour at rest it does as much as ever
   expect(choose(course, leg, { turned: 0, touched: 0, worked: 0, lunged: 0, hid: 0, last: null }, 0, true, 3600_000, () => 0.5)!.wait).toBe(21_000)
+})
+
+test('on a tour it hides and hunts as soon as it has landed, all in one update, and is seen through to the end of that', { timeoutMs: 60000 }, async ($, on) => {
+  const hunts: Course = { rounds: 2, clips: [{ kind: 'link', n: 40, from: 0, at: 100, to: 1, into: 250 }, { kind: 'link', n: 60, from: 1, at: 200, to: 0, into: 10 }, { kind: 'stalk', n: 300, from: 1, at: 5, to: 1, into: 5 }] }
+  // where it sets out from, a little before the clip, whichever way it faces; with one arm twice as often as with two
+  for (const flip of [false, true]) {
+    const leg = hunting(hunts, flip, () => 0.9)!
+    expect(shown(hunts, leg, 0, 300)).toEqual({ file: 1, frame: 285, flip })
+    expect(shown(hunts, leg, 20, 300)).toEqual({ file: 4, frame: 0, flip })
+    expect(shown(hunts, leg, 320, 300)).toEqual({ file: 1, frame: 5, flip })
+  }
+  expect(hunting(COURSE, false, () => 0)).toBe(null)
+  const both: Course = { rounds: 1, clips: (['stalk', 'ambush', 'ambush', 'lunge'] as const).map(kind => ({ kind, n: 50, from: 0, at: 9, to: 0, into: 9 })) }
+  const random = chance(5), which = Array.from({ length: 2000 }, () => hunting(both, false, random)!.parts.at(-1)!.file)
+  expect(which.includes(4)).toBe(false)
+  expect(Math.abs(which.filter(f => f === 1).length / 2000 - 2 / 3)).toBeLessThan(0.05)
+
+  const clock = pane($, on, { ...SQUID, modes: Object.fromEntries(Object.entries(SQUID.modes).map(([k, m]) => [k, 'course' in m ? { ...m, near: [], course: hunts } : m])) })
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const avatar = (args: string) => $.command.run({ command: 'avatar', args, origin: { kind: 'composer' }, presentation: { isFullscreen: true, columns: 120 } })
+  let t = 0
+  /** Until something new comes up: that, and when. */
+  const comes = async (most: number) => {
+    const before = changes(await layersOf(ui))
+    for (const end = t + most; t < end; t += 50) {
+      await clock.advance(50)
+      await clock.settle()
+      const own = (await layersOf(ui)).filter(l => !before.includes(l.id.split('-')[0]!))
+      if (own.length) return { at: t, clip: new Set(own.flatMap(l => [...l.svg.matchAll(/>\s*(E\d{3}|\d{3}E)\s*</g)].map(m => m[1]!))).size }
+    }
+    return null
+  }
+  await comes(3000)
+  await avatar('show thinking')
+  await comes(9000)
+  // (held, it hunts when it comes to that: what it lands in has nothing of it)
+  expect((await comes(1))?.clip ?? 0).toBe(0)
+  await avatar('tour squid')
+  const seen = []
+  for (let i = 0; i < 3; i++) seen.push((await comes(30_000))!)
+  // each of the two is there with all of the clip, and the next comes only once that is over
+  const hunted = seen.filter(s => s.clip)
+  expect(hunted.map(s => s.clip)).toEqual([300, 300])
+  expect(seen[2]!.at - seen[1]!.at).toBeGreaterThan(9_000)
+  await avatar('show idle')
+  await ui.unmount()
 })
 
 test('while it is busy, what comes next is a while that ends right where it began, whatever it holds, and is not too much', () => {

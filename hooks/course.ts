@@ -325,6 +325,19 @@ export function lively(round: string[], random: () => number) {
 export const mirror = (frames: string[], cols: number) =>
   frames.map(f => f.split('\n').map(l => (l.trim() ? l.padEnd(cols).split('').reverse().join('').trimEnd() : l)).join('\n'))
 
+/** How many frames it is seen for before it begins to melt away, where it lands to hunt at once: half a second. (That takes another two until it is hidden.) */
+const SEEN = 20
+
+/** A leg that hides and hunts right from its beginning, with one arm or with two as often as ever, and then goes on as usual. Null where there is no such thing. */
+export function hunting(course: Course, flip: boolean, random: () => number): Leg | null {
+  const some = (kind: Clip['kind']) => course.clips.flatMap((c, i) => (c.kind === kind ? [i] : []))
+  const [one, two] = [some('stalk'), some('ambush')]
+  const any = one.length && (!two.length || random() * (WAYS.stalk + WAYS.ambush) < WAYS.stalk) ? one : two
+  if (!any.length) return null
+  const clip = any[Math.floor(random() * any.length)]!, { from, at } = course.clips[clip]!
+  return after(course, { parts: [], round: from, flip, into: at - SEEN }, clip, SEEN) // (`shown` takes care of a round that has come round by then)
+}
+
 /** What it does from its next clip on: `at`: when each of its clips begins, in ms, and what it has done by then (`past`), and how it faces after it. */
 export type Stretch = { leg: Leg; begins: number; marks: { at: number; past: Past; flip: boolean }[] }
 /** When it is busy, how long it does one thing after another for before it is on its way back to where that began, in ms; and at most so many different pictures in all. */
