@@ -68,6 +68,11 @@ export type SkinMode = {
    */
   areas?: [number, number, number, number][]
   /**
+   * What lights up now and then, brighter than any character is by itself, where all the rest of it stands still (with `areas`): `at` these places, each [row, column, how many],
+   * `when` in every `round` of so many ms: [from, how long it comes, how long it stays, how long it goes].
+   */
+  flares?: Flares
+  /**
    * It swims about for as long as it likes, never the same twice over: its rounds in `<mode>-<draw>.txt`, `-2` and on, and after those
    * its clips (see course.ts). A state `near` it that has the same course goes on from the same moment of it, frame for frame.
    */
@@ -79,6 +84,8 @@ export type SkinMode = {
   ink?: string
   ink2?: string
 }
+
+export type Flares = { at: [number, number, number][]; round: number; when: [number, number, number, number][] }
 
 export type Skin = {
   /** Background tint of the avatar's card. */

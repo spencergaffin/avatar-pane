@@ -11,7 +11,7 @@ import type { Course, Leg, Part, Past } from './course'
 import { COMES, LONG, LONGER, murmuration, shadeOf, shift, SHIFTED } from './murmur'
 import type { End, Flight } from './murmur'
 import { defaultSkin, skins as drawnSkins } from './skins'
-import type { Skin, SkinMode } from './skins'
+import type { Flares, Skin, SkinMode } from './skins'
 
 const PANE = 'avatar'
 const TITLE = 'Avatar'
@@ -314,7 +314,7 @@ async function opening($: EngineInterface, skin: string, mode: Mode): Promise<Ch
   const when = { at: 0 }
   const to = await restOf($, skin, mode, when, 0, null)
   if (!to) return null
-  const change = changeOf(when, to, to.film.areas ? asideDrawings(to.film.frames, to.film.areas, to.play, to.film.ms, to.look, { begin: 0 }) : loopDrawings(to.film.frames, to.play, to.film.ms, to.look, { begin: 0 }), null)
+  const change = changeOf(when, to, to.film.areas ? asideDrawings(to.film.frames, to.film.areas, to.play, to.film.ms, to.look, { begin: 0 }, undefined, to.film.flares) : loopDrawings(to.film.frames, to.play, to.film.ms, to.look, { begin: 0 }), null)
   if (to.way) void change.fetched.then(() => goOn($, change))
   return change
 }
@@ -760,7 +760,7 @@ async function fly($: EngineInterface, want: { skin: string; mode: Mode }) {
   if (f === undefined) return
   if (f) to.begin = f.lands
   const plan = f ? { begin: f.lands, on: Math.max(60, f.lands - UNDER_MS), ...(to.push ? { thrown: Array.from({ length: GLIDE }, (_, k) => thrown(to.push!, k)) } : {}) } : { begin: 0, on: 0, letters: LETTERS.takeoff }
-  const stays = await worked(to.film.areas ? asideSteps(to.film.frames, to.film.areas, to.play, to.film.ms, to.look, plan) : loopSteps(to.film.frames, to.play, to.film.ms, to.look, plan))
+  const stays = await worked(to.film.areas ? asideSteps(to.film.frames, to.film.areas, to.play, to.film.ms, to.look, plan, undefined, to.film.flares) : loopSteps(to.film.frames, to.play, to.film.ms, to.look, plan))
   if (!stays) return
   const flying = !f ? [] : f.shifts ? shiftDrawings(f.frames, f.ms, to.look, f.length) : flightDrawings(f.frames, f.ms, to.look, (was.to.film.bloom + to.film.bloom) / 2, f.length, f.still, undefined, f.behind && { ...f.behind, lands: f.lands })
   if (!stays.length || (f && !flying.length)) throw new Error('too large to draw')
@@ -1112,7 +1112,7 @@ function svgFor($: EngineInterface, name: string, skin: Skin, mode: Mode): Promi
 }
 
 /** A loop as the desktop app plays it: each frame once, and the order they are shown in. */
-type Film = { frames: string[]; near: Mode[]; /** What is behind it is written in these (see skins.ts). */ behind?: string; /** Where it moves, if the rest stands still (see skins.ts). */ areas?: Area[]; /** Its course, and how many frames a round of that has. */ course?: Course; round?: number; /** How many frames of it are seen once (see `once` in skins.ts). */ once: number; order: number[]; ms: number; dance: Dance | null; storm?: SkinMode['storm']; /** The frames, in the order they come, by which all has gone and on which it begins, and for how many there is nothing. */ gone?: NonNullable<SkinMode['gone']> & { none: number }; place: (frame: string) => Placed; /** How wide its glow is, in pixels. */ bloom: number }
+type Film = { frames: string[]; near: Mode[]; /** What is behind it is written in these (see skins.ts). */ behind?: string; /** Where it moves, if the rest stands still (see skins.ts). */ areas?: Area[]; flares?: Flares; /** Its course, and how many frames a round of that has. */ course?: Course; round?: number; /** How many frames of it are seen once (see `once` in skins.ts). */ once: number; order: number[]; ms: number; dance: Dance | null; storm?: SkinMode['storm']; /** The frames, in the order they come, by which all has gone and on which it begins, and for how many there is nothing. */ gone?: NonNullable<SkinMode['gone']> & { none: number }; place: (frame: string) => Placed; /** How wide its glow is, in pixels. */ bloom: number }
 
 const reels = new Map<string, Promise<Film | null>>()
 
@@ -1143,7 +1143,7 @@ function filmOf($: EngineInterface, name: string, skin: Skin, mode: Mode, take =
       const { ox, oy } = lay('')
       const hole = gone && { x: ox + gone.at[0] * (FRAME.width - 2 * ox), y: oy + gone.at[1] * (FRAME.height - 2 * oy) }
       const place = (frame: string): Placed => (hole && frame === nothing ? { ...lay(frame), hole } : lay(frame))
-      return { frames, near: look.near ?? [], behind: look.behind, areas: long ? look.areas : undefined, once: long ? (look.once ?? 0) : 0, storm: long ? look.storm : undefined, gone: gone && { ...gone, none }, order: best.frames.map(f => at.get(f)!), ms: look.msPerFrame ?? speed, dance: look.dance ?? null, place, bloom: (FRAME.width - 2 * (place('').ox - 6 * place('').s)) / 40 }
+      return { frames, near: look.near ?? [], behind: look.behind, areas: long ? look.areas : undefined, flares: long ? look.flares : undefined, once: long ? (look.once ?? 0) : 0, storm: long ? look.storm : undefined, gone: gone && { ...gone, none }, order: best.frames.map(f => at.get(f)!), ms: look.msPerFrame ?? speed, dance: look.dance ?? null, place, bloom: (FRAME.width - 2 * (place('').ox - 6 * place('').s)) / 40 }
     })()
     reels.set(key, film)
   }

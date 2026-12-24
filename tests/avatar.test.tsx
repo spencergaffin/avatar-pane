@@ -1415,6 +1415,20 @@ test('a loop most of which stands still: its moving pieces lie side by side, all
   expect(sizes(asideDrawings(frames, [[0, ROWS, 0, COLS]], play, 1000 / 30, look, { begin: 0 }, 70_000))).toEqual(turns)
 })
 
+test('what flares up now and then is one drawing more, on top, on the places it is given, and out of sight in between', () => {
+  const look = { background: '#04110b', ink: '#bdf7c8', mid: '', faint: '', ramp: null, glow: 0.25 }, [COLS, ROWS] = [60, 25]
+  const frames = Array.from({ length: 30 }, (_, i) => Array.from({ length: ROWS }, (_, r) => (r === 20 ? '#'.repeat(20 + (i % 5)).padEnd(COLS, ' ') : 'o'.repeat(COLS))).join('\n'))
+  const go = (flares?: Parameters<typeof asideDrawings>[7]) => asideDrawings(frames, [[20, 21, 0, COLS]], { intro: [], loop: frames.map((_, i) => i) }, 1000 / 30, look, { begin: 0 }, undefined, flares).map(d => d(500))
+  const plain = go(), lit = go({ at: [[7, 10, 3], [7, 20, 4]], round: 10000, when: [[1000, 500, 500, 1000]] })
+  expect(lit.slice(0, -1)).toEqual(plain)
+  const top = lit[lit.length - 1]!
+  expect([...top.matchAll(/>(@+)</g)].map(m => m[1])).toEqual(['@@@', '@@@@'])
+  expect(top).toContain('@keyframes e{0%,to{opacity:0}10%{opacity:0}15%{opacity:1}20%{opacity:1}30%{opacity:0}}')
+  expect(top).toContain('#e{animation:e 10000ms ease-in-out 500ms infinite both}')
+  // (it lies over the others: it has no background)
+  expect(top.includes('fill-opacity')).toBe(false)
+})
+
 test('a flight between two very full pictures goes up, too, and no drawing of it is over the limit', { timeoutMs: 20000 }, () => {
   const ms = 1000 / 30, look = { background: '#04110b', ink: '#bdf7c8', mid: '', faint: '', ramp: null, glow: 0.25 }
   const full = (i: number) => Array.from({ length: 40 }, (_, y) => Array.from({ length: 110 }, (_, x) => 'xo#%$@'[(x * 7 + y * 13 + i * 5 + x * y) % 6]!).join(''))

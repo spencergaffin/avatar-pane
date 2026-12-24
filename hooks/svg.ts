@@ -8,6 +8,8 @@
 // apart from the page's main thread, so nothing the app is busy with can hold
 // them up (see `apart`).
 
+import type { Flares } from './skins'
+
 /** The most characters an Svg's source may have. */
 const CAP = 131_072
 export const SVG_LIMIT = 130_000 // with room to spare for what is changed in a finished drawing
@@ -517,7 +519,7 @@ export function loopDrawings(frames: string[], play: Play, ms: number, look: Svg
  * started six seconds after the others, and from then on there was nothing at all to be seen for two seconds of every round, and the rest came in the wrong order.
  * Here nothing waits for anything: at the worst one piece is a little behind the one next to it (and those load one right after the other).
  */
-export function* asideSteps(frames: string[], areas: Area[], play: Play, ms: number, look: SvgLook, when: Plan, limit = SVG_LIMIT): Generator<void, Drawing[], void> {
+export function* asideSteps(frames: string[], areas: Area[], play: Play, ms: number, look: SvgLook, when: Plan, limit = SVG_LIMIT, flares?: Flares): Generator<void, Drawing[], void> {
   const parts: Drawing[] = []
   let made = pieces.get(frames)
   if (!made || made.glow !== look.glow || made.areas !== areas) {
@@ -535,8 +537,24 @@ export function* asideSteps(frames: string[], areas: Area[], play: Play, ms: num
     yield
   }
   // (a piece too long for one drawing: then in turns after all)
-  return parts.every(d => d(1000).length <= limit) ? parts : yield* loopSteps(frames, play, ms, look, when, limit)
+  const all = parts.every(d => d(1000).length <= limit) ? parts : yield* loopSteps(frames, play, ms, look, when, limit)
+  return flares ? [...all, flareOf(frames, flares, ms, look, when, all.length)] : all
 }
+
+/** What flares up now and then, as a drawing by itself on top of all the others: only how strongly it is to be seen changes, so it comes and goes as softly as can be. */
+function flareOf(frames: string[], { at, round, when: times }: Flares, ms: number, look: SvgLook, when: Plan, nth: number): Drawing {
+  const cols = frames.reduce((n, f) => f.split('\n').reduce((m, l) => Math.max(m, l.length), n), 0), rows = frames.reduce((n, f) => Math.max(n, f.split('\n').length), 0)
+  const rs = at.map(a => a[0]), from = Math.min(...at.map(a => a[1])), to = Math.max(...at.map(a => a[1] + a[2])), c2 = from + to
+  const lay = layOf(cols, rows), by = lay.by(c2), line = (r: number) => at.reduce((l, [row, c, n]) => (row === r ? l.slice(0, c) + '@'.repeat(n) + l.slice(c + n) : l), ' '.repeat(cols)).trimEnd()
+  const lines = [...new Set(rs)].map(r => scattered(line(r), c2, 6 + (r + 1) * LINE_H - 3)).join('')
+  const share = (t: number) => fx((t / round) * 100, 3), keys = times.flatMap(([on, comes, stays, goes]) => [[on, 0], [on + comes, 1], [on + comes + stays, 1], [on + comes + stays + goes, 0]].map(([t, o]) => `${share(t!)}%{opacity:${o}}`))
+  const svg = `<g id="e"><g class="H"${by.inner}>${lines}</g></g>`, css = `@keyframes e{0%,to{opacity:0}${keys.join('')}}`
+  const veil: Veil = { svg, css, plays: begin => `#e{animation:e ${round}ms ease-in-out ${fx(begin, 1)}ms infinite both}` }
+  const film: Film = { ...by, bare: true, strips: [''], own: { write: () => ({ still: '', strips: [''], veils: [veil] }), fill: () => [0] }, glow: lay.glow(look.glow * FLARE, [Math.min(...rs), Math.max(...rs) + 1, from, to]) }
+  return loopPart(film, { intro: [], loop: [0] }, { intro: [], loop: [{ part: 0, from: 0, to: 1 }] }, ms, look, when, { from: 0, to: 1, of: 1, nth }, 0)
+}
+/** How much stronger the glow of what flares up is. */
+const FLARE = 3
 
 /** The same at once. */
 export const asideDrawings = (...of: Parameters<typeof asideSteps>): Drawing[] => allOf(asideSteps(...of))
