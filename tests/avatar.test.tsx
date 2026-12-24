@@ -2,7 +2,7 @@ import { expect, mock, test } from 'claude-code/testing'
 import { after, ahead, anyRound, between, choose, did, faces, FACES, GLIDE, glided, hunting, huntsOf, joined, leaves, whole, lengthOf, lively, mirror, shown, since, thrown, wander, resting, LANDS, type Clip, type Course, type Leg, stretch, pictures } from '../hooks/course'
 import { chance, dance, storm, twist } from '../hooks/dance'
 import { COMES, DENSITY, finish, LONG as LONG_FLIGHT, murmuration, shadeOf, shift, type End } from '../hooks/murmur'
-import { apartStill, arrange, AWAY, flightDrawings, FRAME, loopDrawings, OVER, placeLoop, shiftDrawings, type Placed } from '../hooks/svg'
+import { apartStill, arrange, AWAY, flightDrawings, FRAME, loopDrawings, OVER, placeLoop, shiftDrawings, type Drawing, type Placed } from '../hooks/svg'
 
 const PANE = {
   plugin: 'avatar-pane',
@@ -44,8 +44,10 @@ const HOLE = { ...FLOCK, modes: { ...FLOCK.modes, done: { ...FLOCK.modes.done, a
 // The octopus, half made: only idle and writing have a picture of their own
 const OCTO = { ...FLOCK, modes: Object.fromEntries(Object.entries(FLOCK.modes).map(([m, look]) => [m, m === 'idle' || m === 'talking' ? look : { ...look, as: 'idle' }])) }
 
-// Eris, just begun: only idle has a picture of its own, and that begins at its beginning
-const GODDESS = { ...FLOCK, modes: Object.fromEntries(Object.entries(FLOCK.modes).map(([m, look]) => [m, m === 'idle' ? { ...look, anywhere: false } : { ...look, as: 'idle' }])) }
+// Eris, just begun: only idle has a picture of its own, and that begins at its beginning. Her film is longer than one read, and has each picture
+// once: what is shown is its first 200, then those again and the next 100, and never its last.
+const FILM = [...LONG, '#'.repeat(4 * 1024 * 1024)]
+const GODDESS = { ...FLOCK, modes: Object.fromEntries(Object.entries(FLOCK.modes).map(([m, look]) => [m, ({ ...look, stream: { dir: 'ascii/eris', sizes: [['48', 48]], count: 20 }, ...(m === 'idle' ? { anywhere: false, plays: [[0, 200], [0, 300]] } : { as: 'idle' }) })])) }
 
 // One that swims a course: two rounds of 300 frames, a turn out of the first one into the other, and one back. It thinks just as it idles, frame for frame.
 const COURSE: Course = { rounds: 2, clips: [{ kind: 'turn', n: 40, from: 0, at: 100, to: 1, into: 250 }, { kind: 'turn', n: 60, from: 1, at: 200, to: 0, into: 10 }] }
@@ -56,17 +58,27 @@ const SWIM = (file: number, { clips }: Course = COURSE) => Array.from({ length: 
 /** Which files were read, in order. */
 const reads: string[] = []
 
+/** What a read answers with, as the real one does: a part of the text where one is asked for, and never more than 4 MiB of it at once. */
+function answer(text: string, { offset = 0, length }: { offset?: number; length?: number }) {
+  const got = text.slice(offset, length === undefined ? undefined : offset + length)
+  if (got.length > 4 * 1024 * 1024) throw new Error('refused: the file is over the 4194304-byte limit')
+  return { value: got }
+}
+
 function disk(on: Parameters<Parameters<typeof test>[1]>[1], files: Record<string, string>, squid: object = SQUID) {
   on('fs.list', () => ({ value: ['monkey', 'flock', 'black-hole', 'octopus', 'squid', 'eris'].map(name => ({ name, kind: 'dir' as const, size: 0, mtimeMs: 0, isLink: false })) }))
+  const file = (path: string) => {
+    if (path.endsWith('/ascii/monkey/skin.json')) return JSON.stringify(SKIN)
+    if (/\/ascii\/(flock|black-hole|octopus|squid|eris)\//.test(path)) return path.endsWith('skin.json') ? JSON.stringify(path.includes('black-hole') ? HOLE : path.includes('octopus') ? OCTO : path.includes('/eris/') ? GODDESS : path.includes('squid') ? squid : FLOCK) : (/squid\/(idle|thinking)-64/.test(path) ? SWIM(Number(/-64-(\d)/.exec(path)?.[1] ?? 1) - 1, (squid as typeof SQUID).modes.idle.course) : /-64(-\d)?\.txt$/.test(path) ? (path.includes('/eris/') ? FILM : LONG) : CLOUD(40, 20)).join('\f')
+    if (path.endsWith('.txt')) return FRAMES.join('\f')
+    const name = Object.keys(files).find(f => path.endsWith(f))
+    if (name) return files[name]!
+    throw new Error(`no file ${path}`)
+  }
   on('fs.read', (_, e) => {
     const path = String(e.path)
     reads.push(path)
-    if (path.endsWith('/ascii/monkey/skin.json')) return { value: JSON.stringify(SKIN) }
-    if (/\/ascii\/(flock|black-hole|octopus|squid|eris)\//.test(path)) return { value: path.endsWith('skin.json') ? JSON.stringify(path.includes('black-hole') ? HOLE : path.includes('octopus') ? OCTO : path.includes('/eris/') ? GODDESS : path.includes('squid') ? squid : FLOCK) : (/squid\/(idle|thinking)-64/.test(path) ? SWIM(Number(/-64-(\d)/.exec(path)?.[1] ?? 1) - 1, (squid as typeof SQUID).modes.idle.course) : /-64(-\d)?\.txt$/.test(path) ? LONG : CLOUD(40, 20)).join('\f') }
-    if (path.endsWith('.txt')) return { value: FRAMES.join('\f') }
-    const name = Object.keys(files).find(f => path.endsWith(f))
-    if (name) return { value: files[name]! }
-    throw new Error(`no file ${path}`)
+    return answer(file(path), e)
   })
   on('fs.write', (_, e) => {
     const name = String(e.path).split('/ascii/').pop()!
@@ -394,8 +406,8 @@ test('a change of state goes up whole, takes off from the frame on screen, and t
   const zero = Number(/#i\{animation:i [\d.]+ms step-end ([\d.]+)ms both/.exec(flying[0]!.svg)![1])
   expect(zero).toBeGreaterThan(449) // the app has that long to load it
   expect(begins - zero).toBeGreaterThan(2000)
-  // it takes off from the idle loop's own frame, the one that is on just then, in its place and its size
-  const first = /<g style="transform:translateY\(calc\(var\(--y\)\*0px\)\)"><g transform="matrix\(([\d.]+)[^"]*"><text[^>]*>\s*([^<\s])/.exec(flying[0]!.svg)!
+  // it takes off (that is the topmost of its drawings) from the idle loop's own frame, the one that is on just then, in its place and its size
+  const first = /<g style="transform:translateY\(calc\(var\(--y\)\*0px\)\)"><g transform="matrix\(([\d.]+)[^"]*"><text[^>]*>\s*([^<\s])/.exec(flying[flying.length - 1]!.svg)!
   expect(Math.abs(Number(first[1]) - 462 / 252)).toBeLessThan(0.001) // 40 x 20 characters and their margin, fitted into the box
   const shown = Math.floor((wentUp + zero + 9) / (1000 / 30)) % COUNT
   expect('$#*!=;:~-,.'[shown % 11]).toBe(first[2])
@@ -592,6 +604,9 @@ test('an avatar with a picture for idle alone: that plays on through everything 
     expect(changes(await layersOf(ui))).toEqual(idle)
   }
   expect(reads.filter(path => /eris\/(thinking|talking|tool|done)-/.test(path))).toEqual([])
+  // her film, read in parts, and not the small one that stands in for it where only one drawing can play
+  const all = (await layersOf(ui)).map(l => l.svg).join('')
+  expect([all.includes('!~.299'), all.includes('####')]).toEqual([true, false])
   expect((await avatar('tour eris')).text).toContain('about 8 seconds')
   await ui.unmount()
 })
@@ -1208,6 +1223,26 @@ test('the dance: twists with one, two or three turns, the other way round first,
   expect([r(), r(), r()]).not.toEqual([chance(8)(), chance(8)(), chance(8)()])
 })
 
+/** An element's animation in a drawing: how long, from when, and what it says when. */
+function timing(svg: string, id: string) {
+  const m = new RegExp(`#${id}\\{animation:${id} ([\\d.]+)ms step-end ([\\d.]+)ms( infinite)?( both)?`).exec(svg)
+  return m ? { whole: Number(m[1]), from: Number(m[2]), again: !!m[3], keys: keys(svg, id) } : null
+}
+
+/** What it says at `t`; `base` is what the element says without it, also `before` it begins if it doesn't say so itself then. */
+function at(a: ReturnType<typeof timing>, t: number, base: string, before: boolean): { css: string; to?: string; part?: number } {
+  if (!a) return { css: base }
+  let u = t - a.from
+  if (u < 0) return { css: before ? a.keys[0]![1] : base }
+  // (without a last keyframe of its own it goes back to what it is without the animation)
+  if (!a.again && u >= a.whole) return { css: a.keys[a.keys.length - 1]![0] === 100 ? a.keys[a.keys.length - 1]![1] : base }
+  u = ((u % a.whole) / a.whole) * 100
+  const n = a.keys.filter(([k]) => k <= u + 1e-5).length - 1
+  return { css: a.keys[n]![1], to: a.keys[n + 1]?.[1], part: a.keys[n + 1] ? (u - a.keys[n]![0]) / (a.keys[n + 1]![0] - a.keys[n]![0]) : 0 }
+}
+
+const opacity = (css: string) => (/translateX\(0px\)/.test(css) ? Number(/opacity:([\d.]+)/.exec(css)![1]) : 0)
+
 test('a loop in several drawings goes on without a hop or a gap, though the clock of each may be a few tenths of a second off', { timeoutMs: 20000 }, () => {
   const frames = Array.from({ length: 90 }, (_, i) => `${String.fromCharCode(97 + (i % 26))}${i}`.padEnd(400, i % 2 ? 'x' : 'y'))
   const all = Array.from({ length: 64 }, (_, i) => i)
@@ -1226,22 +1261,6 @@ test('a loop in several drawings goes on without a hop or a gap, though the cloc
     const thrown = Array.from({ length: Math.min(40, play.intro.length) }, (_, k) => [0.75 * Math.round((40 - k) / 3), -3] as [number, number])
     const parts = loopDrawings(some, play, ms, look, { begin: 200, on: 100, thrown }, which ? 20000 : 33000).map(d => d(500))
     expect(parts.length).toBeGreaterThan(2)
-    // each element's animation: how long, from when, and what it says when
-    const timing = (svg: string, id: string) => {
-      const m = new RegExp(`#${id}\\{animation:${id} ([\\d.]+)ms step-end ([\\d.]+)ms( infinite)?( both)?`).exec(svg)
-      return m ? { whole: Number(m[1]), from: Number(m[2]), again: !!m[3], keys: keys(svg, id) } : null
-    }
-    const at = (a: ReturnType<typeof timing>, t: number, base: string, before: boolean) => {
-      if (!a) return { css: base }
-      let u = t - a.from
-      if (u < 0) return { css: before ? a.keys[0]![1] : base }
-      // (without a last keyframe of its own it goes back to what it is without the animation)
-      if (!a.again && u >= a.whole) return { css: a.keys[a.keys.length - 1]![0] === 100 ? a.keys[a.keys.length - 1]![1] : base }
-      u = ((u % a.whole) / a.whole) * 100
-      const n = a.keys.filter(([k]) => k <= u + 1e-5).length - 1
-      return { css: a.keys[n]![1], to: a.keys[n + 1]?.[1], part: a.keys[n + 1] ? (u - a.keys[n]![0]) / (a.keys[n + 1]![0] - a.keys[n]![0]) : 0 }
-    }
-    const opacity = (css: string) => (/translateX\(0px\)/.test(css) ? Number(/opacity:([\d.]+)/.exec(css)![1]) : 0)
     const drawn = parts.map(svg => ({
       own: new Map([...svg.matchAll(/<g style="transform:translateY\(calc\(var\(--y\)\*(\d+)px\)\)"><text[^>]*>(\w+)/g)].map(m => [Number(m[1]), m[2]!])),
       still: (id: string) => new RegExp(`#${id}\\{(opacity:[^}]*)\\}`).exec(svg)?.[1],
@@ -1268,8 +1287,8 @@ test('a loop in several drawings goes on without a hop or a gap, though the cloc
     const aside = (clock: number) => (thrown[Math.floor((clock - 700) / ms + 1e-6)]?.[0] ?? 0) / 0.75
     const right = (clock: number) => frames[order[Math.min(order.length - 1, Math.max(0, Math.floor((clock - 700) / ms + 1e-6)))]!]!
     const until = play.intro.length + (play.loop.length > 1 ? 2 * play.loop.length : 10)
-    const r = chance(5 + which)
     for (const most of [0, 125, 200]) {
+      const r = chance(32 + which)
       for (let round = 0; round < (most ? 2 : 1); round++) {
         // the ones above are mostly the later ones; and once any may be
         const behind = drawn.map(() => r() * most)
@@ -1295,6 +1314,50 @@ test('a film so dense that a drawing holds but few pictures still fits, each pic
   expect(all.length).toBeLessThan(9)
   for (const svg of all) expect(svg.length).toBeLessThan(130_001)
   for (const i of frames.keys()) expect(all.some(svg => svg.includes(`>${i}/0x`) || svg.includes(`>${i}/0o`) || svg.includes(`>${i}/0#`))).toBe(true)
+})
+
+test('the pane opens on a loop that has not been round yet: nothing shows before its own turn', { timeoutMs: 20000 }, () => {
+  const frames = Array.from({ length: 240 }, (_, i) => `${i}`.padEnd(3000, i % 2 ? 'x' : 'y')), ms = 1000 / 30
+  const look = { background: '#04110b', ink: '#bdf7c8', mid: '', faint: '', ramp: null, glow: 0.25, fade: 300 }
+  const loop = [...frames.keys(), ...frames.keys()].slice(120), all = loopDrawings(frames, { intro: [], loop }, ms, look, { begin: 0 })
+  expect(all.length).toBeGreaterThan(8)
+  let left = 0
+  for (const d of all) {
+    const due = loop.findIndex((_, k) => d.seen!(k * ms + 1, (k + 1) * ms - 1)) * ms, svg = d(0), b = timing(svg, 'b')
+    // what is seen first fades in
+    if (!due) {
+      expect(svg).toContain('#f{animation:f 300ms ease-out both}')
+      continue
+    }
+    const comes = Number(/#f\{animation:f \d+ms step-end ([\d.]+)ms both\}@keyframes f\{0%\{opacity:0\}0\.1%,to\{opacity:1\}\}/.exec(svg)![1])
+    // the others are there by their first turn, mostly a little before it, to be painted, and by then what they had of the end of a round is over
+    expect(comes).toBeLessThan(due + 0.1)
+    expect(due - comes).toBeLessThan(651)
+    const on = (t: number) => opacity(at(b, t, '', true).css) > 0
+    expect(on(comes - 1)).toBe(false)
+    expect(on(due + 150)).toBe(true)
+    if (on(0)) left++
+  }
+  expect(left).toBeGreaterThan(0)
+})
+
+test('of many drawings, those that hand over to each other load right after one another, and next to the flight what it lands in', { timeoutMs: 20000 }, () => {
+  // (the app starts the clock of each as it loads it, from the bottom of the pile up: the last of forty most of a second after the first)
+  const frames = Array.from({ length: 90 }, (_, i) => `${i}`.padEnd(400, i % 2 ? 'x' : 'y')), ms = 40, look = { background: '#04110b', ink: '#bdf7c8', mid: '', faint: '', ramp: null, glow: 0.25 }
+  /** Which of the drawings is on, one after another, over the first `n` pictures. */
+  const on = (all: Drawing[], n: number) => Array.from({ length: n }, (_, k) => all.findIndex(d => d.seen!(k * ms + 1, (k + 1) * ms - 1))).filter((p, k, list) => p !== list[k - 1])
+  const most = (list: number[]) => Math.max(...list.slice(1).map((p, k) => Math.abs(p - list[k]!)))
+  for (const [from, at] of [[0, 0], [83, 0], [40, 1200]] as const) {
+    // round and round, from anywhere in it
+    const all = loopDrawings(frames, { intro: [], loop: frames.map((_, i) => (i + from) % 90) }, ms, look, { begin: 0, on: at }, 14000), order = on(all, 200)
+    expect(all.length).toBeGreaterThan(7)
+    expect([...new Set(order)].sort((a, b) => a - b)).toEqual(all.map((_, p) => p))
+    expect(most(order)).toBeLessThanOrEqual(2)
+    expect(all.findIndex(d => d.seen!(at + 1, at + ms - 1))).toBe(all.length - 1)
+  }
+  const placed: Placed[] = frames.map(f => ({ s: 1, ox: 0, oy: 0, lines: [f.slice(0, 80)], c2: 80 }) as Placed), flight = flightDrawings(placed, ms, look, 0, 90 * ms, undefined, 9000), order = on(flight, 90)
+  expect(flight.length).toBeGreaterThan(2)
+  expect(order).toEqual(flight.map((_, p) => flight.length - 1 - p))
 })
 
 test('the glow works on all of the box, wherever a loop\'s grid lies in it: what is outside of its area is not drawn', () => {
@@ -1432,6 +1495,32 @@ test('what takes over from something else comes in over it, and at its end goes 
   // under a flight it is there all at once: what covers it hides that
   const [under] = loopDrawings(['ab', 'cd', 'ef'], { intro: [], loop: [0, 1, 2] }, 100, look, { begin: 700, on: 300 })
   expect(under!(1000)).not.toContain('timing-function')
+})
+
+test('nothing that plays once leaves what it comes to for its very end: the browser may stop a hair short of that', () => {
+  const look = { background: '#04110b', ink: '#bdf7c8', mid: '', faint: '', ramp: null, glow: 0.25, fade: 300 }, ms = 1000 / 30
+  const frames = Array.from({ length: 64 }, (_, i) => `${i}`.padEnd(400, i % 2 ? 'x' : 'y')), all = [...frames.keys()], flown = Array.from({ length: 40 }, (_, f) => ring(f))
+  const drawings = [
+    // what the pane opens on, what a flight lands in, slow and quick at first, and what is shown but once
+    loopDrawings(frames, { intro: [], loop: all }, ms, look, { begin: 0 }, 20000),
+    ...[9, 18, 30].map(n => loopDrawings(frames, { intro: all.slice(0, n), loop: all.slice(n) }, ms, look, { begin: 200, on: 100 }, 20000)),
+    loopDrawings(frames, { intro: all, loop: [63] }, ms, look, { begin: 200, on: 100, thrown: all.slice(0, 30).map(k => [(30 - k) * 0.75, 0]) }, 20000),
+    flightDrawings(flown, ms, look, 4, 1300, undefined, 20000),
+    shiftDrawings(flown, ms, look, 1300),
+  ].flat()
+  expect(drawings.length).toBeGreaterThan(12)
+  let once = 0
+  for (const svg of drawings.map(d => d(500))) {
+    const css = svg.slice(0, svg.indexOf('<defs>'))
+    for (const [, id, times] of css.matchAll(/(?:animation:|,)(\w+) ([\d.]+ms [^;,}]*)/g)) {
+      if (/infinite|ease-out/.test(times!)) continue
+      const says = keys(css, id!).map(([k, css]) => [k, css.replace(/;?animation-timing-function:[^;]*/, '')] as const), [last, before] = [says[says.length - 1]!, says[says.length - 2]!]
+      expect(last[0]).toBe(100)
+      expect([id, before[1]]).toEqual([id, last[1]])
+      once++
+    }
+  }
+  expect(once).toBeGreaterThan(30)
 })
 
 test('on a film strip the next frame is always near', () => {

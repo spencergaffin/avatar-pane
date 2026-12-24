@@ -309,7 +309,7 @@ export function placeLoop(frames: string[], box: Box) {
 
 /**
  * One of the drawings of a change, all of which go up together. The app starts the clocks of
- * drawings it loads together at the same moment; `zero` is how long after that, in ms, the
+ * drawings it loads together at nearly the same moment (see `piled`); `zero` is how long after that, in ms, the
  * change begins. It is known only as the app fetches them (see register.tsx), so a drawing is
  * finished then: all its times are counted from that one moment.
  */
@@ -412,12 +412,19 @@ const LONG_TURN = 1500
 const HAND = 170
 const SPARE = 130
 /** The same where a drawing holds but few frames (`dense`, see `partsOf`): each of those it plays on with is one less of its own there, and one drawing more is worse than a hand-over a little shorter. */
-const BRIEF = { hand: 130, spare: 100 }
+const BRIEF = { hand: 100, spare: 66 }
 const handOf = (dense?: boolean) => (dense ? BRIEF.hand : HAND)
 /** How long before its first turn one of many drawings is laid out. */
 const SOON = 1100
-/** How long before its turn a drawing is there to be painted, at the most: out of sight, under another or off to the side. */
-const AHEAD = 400
+/** How long before its turn a drawing is there to be painted, at the most: out of sight, under another or off to the side, where it costs nothing. The second is for one that is `dense` (see `partsOf`): of those there are so many. */
+const AHEAD = 400, AHEAD_DENSE = 650
+
+/**
+ * How much longer than what it tells an animation is that plays once, in ms. The browser works out how much of one has passed by taking away and dividing, and
+ * now and then one that is over comes to 0.9999999999999994 of itself. What it says at its very end is then never said: a drawing that had landed stayed where
+ * its landing had left it, or out of sight.
+ */
+const TAIL = 100
 
 type Turn = { part: number; from: number; to: number } // places in the order, `to` not included
 /**
@@ -460,15 +467,16 @@ const turnsOf = (order: number[], partOf: (frame: number) => number, least: numb
  * left to the page, and the page then has to draw everything, all the time.
  */
 function held<T>(marks: [number, T][], length: number, cyclic: boolean, write: (v: T) => string, last?: T): { still?: string; keys?: string } {
+  const whole = last === undefined ? length : length + TAIL
   const list = marks.map(([t, v]) => [cyclic ? ((t % length) + length) % length : Math.min(length, Math.max(0, t)), v] as [number, T])
   list.sort((a, b) => a[0] - b[0])
-  const digits = length > 100_000 ? 3 : 4 // (in a long one, some thousands of marks)
+  const digits = whole > 100_000 ? 3 : 4 // (in a long one, some thousands of marks)
   // two at the same moment: the later one given counts
   const at = new Map<string, T>()
   const first = cyclic ? list[list.length - 1] : list[0]
   if (first) at.set('0', first[1])
-  for (const [t, v] of list) at.set(fx((t / length) * 100, digits), v)
-  if (last !== undefined) at.set('100', last)
+  for (const [t, v] of list) at.set(fx((t / whole) * 100, digits), v)
+  if (last !== undefined) at.set(fx((length / whole) * 100, digits), last).set('100', last)
   const byValue = new Map<string, string[]>()
   for (const [t, v] of at) {
     const css = write(v)
@@ -613,11 +621,14 @@ function* partsOf(f: Film, play: Play, ms: number, look: SvgLook, when: Plan, li
     }
     const than = tries < CUTS ? Math.max(0, tries - 1) : tries - CUTS + 1, cuts = dense ? packed(sizes, [play.intro, play.loop], spare, limit - DENSE, bulky) : apart ? [...cut(0, own, than), ...cut(own, f.strips.length, than)] : cut(0, f.strips.length, than)
     const partOf = partIn(cuts, f.strips.length), plays = joined(play, partOf, ms, spare, dense)
-    const turns = { intro: turnsOf(plays.intro, partOf, dense ? spare : 0), loop: turnsOf(plays.loop, partOf, dense ? spare : 0) }
-    const parts: Drawing[] = [], long: number[] = []
+    const inOrder = { intro: turnsOf(plays.intro, partOf, dense ? spare : 0), loop: turnsOf(plays.loop, partOf, dense ? spare : 0) }
+    const pile = piled(cuts.length, inOrder, plays.intro.length, when, ms), lies = (t: Turn): Turn => ({ ...t, part: pile[t.part]! })
+    const turns = { intro: inOrder.intro.map(lies), loop: inOrder.loop.map(lies) }
+    const parts = new Array<Drawing>(cuts.length), long: number[] = []
     for (let p = 0; p < cuts.length; p++) {
-      parts.push(loopPart(f, plays, turns, ms, look, when, cuts, p, dense))
-      long.push(parts[p]!(1000).length)
+      const drawing = loopPart(f, plays, turns, ms, look, when, { from: cuts[p]!, to: cuts[p + 1] ?? f.strips.length, of: cuts.length }, pile[p]!, dense)
+      parts[pile[p]!] = drawing
+      long.push(drawing(1000).length)
       yield
     }
     if (long.every(n => n <= limit)) return parts
@@ -683,9 +694,9 @@ export function shiftDrawings(frames: Placed[], ms: number, look: SvgLook, end: 
  *
  * `shown` is every frame shown, in order (one that goes round ends as it begins). Frames shown one
  * after the other are neighbours; laid out by how many neighbours apart they are from one of them (Cuthill
- * and McKee's way with matrices), neighbours end up close. The best start of them all is taken.
+ * and McKee's way with matrices), neighbours end up close. The best start of them all is taken, if it isn't given (`from`).
  */
-export function arrange(n: number, shown: number[][]): number[] {
+export function arrange(n: number, shown: number[][], from?: number): number[] {
   const next = Array.from({ length: n }, () => new Set<number>())
   for (const order of shown) {
     for (let i = 1; i < order.length; i++) {
@@ -709,8 +720,8 @@ export function arrange(n: number, shown: number[][]): number[] {
     }
     return far * 1e6 + sum
   }
-  let least = reach(best)
-  for (let start = 0; start < n && least >= 2e6; start++) {
+  let least = from === undefined ? reach(best) : Infinity
+  for (let start = from ?? 0; start < (from === undefined ? n : from + 1) && least >= 2e6; start++) {
     const at = new Array<number>(n).fill(-1)
     const list = [start]
     at[start] = 0
@@ -820,10 +831,25 @@ function partIn(cuts: number[], n: number) {
   return (frame: number) => of[frame]!
 }
 
-function loopPart(f: Film, play: Play, turnsIn: { intro: Turn[]; loop: Turn[] }, ms: number, look: SvgLook, when: Plan, cuts: number[], p: number, dense?: boolean): Drawing {
+/**
+ * Where in the pile each of `n` drawings lies, from the bottom up. The app loads them in that order, and starts the clock of each as it does: with some forty
+ * of them, that of the last up to three quarters of a second after that of the first. Piled up in the order of their frames, a loop hopped by all of that
+ * each time it came round, and that was often just after a landing. So those that hand over to each other lie close together (see `arrange`), and next to the
+ * flight what it lands in: that is the topmost of a loop, and the last one of a flight is its lowest. (So it is, too, when the pane opens on a loop: with what is
+ * seen first loaded first, the next ones came on up to a second late, as the page was still busy with all the others.)
+ */
+function piled(n: number, turns: { intro: Turn[]; loop: Turn[] }, lead: number, when: Plan, ms: number): number[] {
+  if (n < 2) return [0]
+  const { intro, loop } = turns, flies = when.end !== undefined, on = Math.max(0, Math.floor(((when.on ?? 0) - when.begin) / ms))
+  const next = loop[0]!, last = intro[intro.length - 1] ?? next
+  const seen = (on < lead ? intro.find(t => t.to > on) : loop.find(t => t.to > (on - lead) % loop[loop.length - 1]!.to)) ?? next
+  const at = arrange(n, [[...intro, next].map(t => t.part), [...loop, next].map(t => t.part)], (flies ? last : seen).part)
+  return flies ? at : at.map(k => n - 1 - k)
+}
+
+/** One of the `of` drawings of a loop: that with its frames `from` up to `to`, the `p`th from the bottom of the pile (and so is `part` in `turnsIn`). */
+function loopPart(f: Film, play: Play, turnsIn: { intro: Turn[]; loop: Turn[] }, ms: number, look: SvgLook, when: Plan, { from: first, to: end, of }: { from: number; to: number; of: number }, p: number, dense?: boolean): Drawing {
   const hand = handOf(dense), least = spareOf(ms, dense)
-  const first = cuts[p]!
-  const end = cuts[p + 1] ?? f.strips.length
   /** What it draws: its own frames, and those it plays on with. */
   const has = Array.from({ length: end - first }, (_, i) => first + i)
   const nth = new Map(has.map((frame, i) => [frame, i]))
@@ -852,6 +878,7 @@ function loopPart(f: Film, play: Play, turnsIn: { intro: Turn[]; loop: Turn[] },
     const moves: [number, number][] = []
     const shows: [number, number][] = []
     const runs: number[][] = []
+    let comes = 0 // when it is there for the first time, not counting what it plays on with from the end of a round
     const round = cyclic && turns.length > 1
     const whole = order.length * ms
     const lasts = (t: Turn) => (t.to - t.from) * ms
@@ -894,8 +921,10 @@ function loopPart(f: Film, play: Play, turnsIn: { intro: Turn[]; loop: Turn[] },
       const was = mine[k - 1] ?? (round ? mine[mine.length - 1] : undefined)
       const left = was ? (was.to + spare(was.i)) * ms - (k ? 0 : whole) : -Infinity
       // It is there for a while before it is seen, to be painted: under the one whose turn it is until then, if that covers
-      // it (as it does once it has come in itself), or off to the side. On top it then comes just in time; from under another it goes a little late.
-      const ahead = last ? Math.max(0, Math.min(AHEAD, last.part > p ? lasts(last) - (dense ? BRIEF.hand + BRIEF.spare : HAND + SPARE) : lasts(last), (from - left) / 2)) : 0
+      // it (as it does once it has come in itself: at once, if from under another, too), or off to the side. On top it then comes just in time; from under another it goes a little late.
+      const before = turns[t.i - 2] ?? (round ? turns[t.i - 2 + turns.length] : undefined), softly = !!last && !!before && before.part < last.part
+      const ahead = last ? Math.max(0, Math.min(dense ? AHEAD_DENSE : AHEAD, last.part > p && softly ? lasts(last) - (dense ? BRIEF.hand + BRIEF.spare : HAND + SPARE) : lasts(last), (from - left) / 2)) : 0
+      if (!k) comes = from - ahead
       moves.push([!last ? from : was ? Math.min(left + (from - left > LONG_TURN ? LATER : LATE) + 10, from - ahead) : 0, order[t.from]!])
       const run = [...order.slice(t.from, t.to), ...Array.from({ length: cyclic ? more : Math.min(more, order.length - t.to) }, (_, j) => order[(t.to + j) % order.length]!)]
       run.forEach((frame, j) => { if (j || (when.thrown && !cyclic)) moves.push([from + j * ms, frame]) })
@@ -909,13 +938,14 @@ function loopPart(f: Film, play: Play, turnsIn: { intro: Turn[]; loop: Turn[] },
       }
       const then = until(t.i), over = more * ms
       if (!then.length || stays(t.i)) return
-      // what is on when it has played on: if that covers it, it stays a while longer, but no longer than it is covered
-      const on = then.findIndex(n => n.to > over + 0.1), below = then.findIndex((n, j) => j >= on && n.part <= p)
+      // what is on until it has played on: if that covers it, it stays a while longer, but no longer than it is covered
+      const on = then.findIndex(n => n.to > over - 0.1), below = then.findIndex((n, j) => j >= on && n.part <= p)
       if (on >= 0 && then[on]!.part < p) fade(to + Math.max(0, over - hand), to + over, 0)
-      else shows.push([to + Math.min(over + (dense || then[Math.max(0, on)]!.to - over > LONG_TURN ? LATER : LATE), below < 0 ? Infinity : then[below]!.from), 0])
+      // (and it is gone before it is there again for its next turn: see `ahead`)
+      else shows.push([to + Math.min(over + (dense || then[Math.max(0, on)]!.to - over > LONG_TURN ? LATER : LATE), below < 0 ? Infinity : then[below]!.part === p ? (over + then[below]!.from) / 2 : then[below]!.from), 0])
     })
     if (cyclic && turns.length === 1 && runs[0]) runs[0].push(order[0]!)
-    return { turns, moves, shows, runs }
+    return { turns, moves, shows, runs, comes }
   }
 
   const loop = marks(play.loop, true)
@@ -923,7 +953,7 @@ function loopPart(f: Film, play: Play, turnsIn: { intro: Turn[]; loop: Turn[] },
   const runs = [...(intro?.runs ?? []), ...loop.runs]
   for (const frame of runs.flat()) if (!nth.has(frame)) nth.set(frame, has.push(frame) - 1)
   place = arrange(has.length, runs.map(run => run.map(frame => nth.get(frame)!)))
-  const shared = cuts.length > 1
+  const shared = of > 1
   const wait = lead
   let css = ''
   // what an element does: its keyframes, played for so long, from the start of the order or after the intro
@@ -937,9 +967,9 @@ function loopPart(f: Film, play: Play, turnsIn: { intro: Turn[]; loop: Turn[] },
   if (intro) {
     if (!intro.moves.length) intro.moves.push([0, first])
     if (!intro.shows.length || !intro.shows.some(([t]) => t <= 0)) intro.shows.push([0, 0])
-    give('i', lead, held<[number, number]>(intro.moves.map(([t, frame]) => [t, [frame, t]]), lead, false, moved, [play.loop.length > 1 && loop.moves.length ? HOME : intro.moves[intro.moves.length - 1]![1], lead]))
+    give('i', lead + TAIL, held<[number, number]>(intro.moves.map(([t, frame]) => [t, [frame, t]]), lead, false, moved, [play.loop.length > 1 && loop.moves.length ? HOME : intro.moves[intro.moves.length - 1]![1], lead]))
     // one that has no part in what comes after stays out of sight then
-    if (shared) give('a', lead, held(intro.shows, lead, false, show, loop.moves.length ? 1 : 0))
+    if (shared) give('a', lead + TAIL, held(intro.shows, lead, false, show, loop.moves.length ? 1 : 0))
   }
   if (play.loop.length > 1 && loop.moves.length) give('r', undefined, held(loop.moves, length, true, move))
   if (shared && (loop.moves.length || !intro?.runs.length)) give('b', undefined, loop.shows.length ? held(loop.shows, length, true, show) : { still: show(loop.moves.length ? 1 : 0) })
@@ -958,9 +988,10 @@ function loopPart(f: Film, play: Play, turnsIn: { intro: Turn[]; loop: Turn[] },
   const still = lettering(look.ink) + apart('z') + whole(f.step, f.fit, Math.max(0, ...(when.thrown ?? []).flat().map(d => Math.round(Math.abs(d) / NUDGE)))) + css
   // Laid out one drawing after another; of many, each a while before its first turn, which may be long after the change.
   const turn = intro?.turns.find(t => t.part === p)?.from ?? play.intro.length + (loop.turns.find(t => t.part === p)?.from ?? 0)
+  const onWhen = [...new Set([...turnsIn.intro, ...turnsIn.loop].map(t => t.part))].indexOf(p)
   const letters = (at: number) => {
-    const soon = when.on === undefined ? 0 : (when.letters ?? LETTERS.loop) + 90 * p
-    return Math.max(soon, cuts.length > 3 || when.end !== undefined ? at + turn * ms - SOON : 0)
+    const soon = when.on === undefined ? 0 : (when.letters ?? LETTERS.loop) + 90 * onWhen
+    return Math.max(soon, of > 3 || when.end !== undefined ? at + turn * ms - SOON : 0)
   }
   const shown = [
     ...(intro?.turns ?? []).map(t => ({ ...t, round: false })),
@@ -971,10 +1002,12 @@ function loopPart(f: Film, play: Play, turnsIn: { intro: Turn[]; loop: Turn[] },
       const n = t.round ? Math.max(0, Math.ceil((from - t.to * ms) / length)) * length : 0
       return t.from * ms + n <= to && t.to * ms + n >= from
     })
+  // The pane opens on a loop that has not been round yet: what would play on from the end of a round waits for its own turn.
+  const fresh = when.on === undefined && shared && !intro && turn > 0
   const drawing = (zero: number) => {
     const at = zero + when.begin
     const times =
-      (when.on === undefined ? (look.fade ? `#f{animation:f ${look.fade}ms ease-out both}@keyframes f{from{opacity:0}to{opacity:1}}` : '') : when.on === 0 ? over('f', zero, when.end === undefined ? undefined : zero + when.end) : faint('f', zero + when.on)) +
+      (fresh ? `#f{animation:f ${TAIL}ms step-end ${fx(Math.max(0, at + loop.comes), 1)}ms both}@keyframes f{0%{opacity:0}0.1%,to{opacity:1}}` : when.on === undefined ? (look.fade ? `#f{animation:f ${look.fade}ms ease-out both}@keyframes f{from{opacity:0}to{opacity:1}}` : '') : when.on === 0 ? over('f', zero, when.end === undefined ? undefined : zero + when.end) : faint('f', zero + when.on)) +
       (letters(at) > 0 ? later(Math.round(letters(at)), when.end === undefined ? undefined : zero + when.end + 40) : '') +
       plays.map(({ id, once }) => (once !== undefined ? `#${id}{animation:${id} ${fx(once, 1)}ms step-end ${fx(at, 1)}ms both}` : `#${id}{animation:${id} ${fx(length, 1)}ms step-end ${fx(at + wait, 1)}ms infinite${wait ? '' : ' both'}}`)).join('')
     return root(`<style>${times}</style><style>${still}</style>`, f.glow, inside)

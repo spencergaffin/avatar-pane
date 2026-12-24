@@ -1016,10 +1016,25 @@ function forget() {
 
 const loaded = new Map<string, Promise<string[] | null>>()
 
+/** One read answers with no more than this many bytes; asked for more, it answers with nothing but an error. */
+const ONE_READ = 4 * 1024 * 1024
+
+/** All the text of a file, however long: what is too long for one read comes in parts. (Those are counted in bytes; baked frames have no character of more than one, so none is cut in two.) */
+async function readAll($: EngineInterface, path: string): Promise<string> {
+  try {
+    return await $.fs.read(path)
+  } catch {
+    // It isn't there, or it is too long: then its beginning can be read all the same.
+    const parts: string[] = []
+    for (let part = await $.fs.read(path, { offset: 0, length: ONE_READ }); part; part = await $.fs.read(path, { offset: parts.length * ONE_READ, length: ONE_READ })) parts.push(part)
+    return parts.join('')
+  }
+}
+
 function readFrames($: EngineInterface, path: string): Promise<string[] | null> {
   let reading = loaded.get(path)
   if (!reading) {
-    reading = $.fs.read(path).then(
+    reading = readAll($, path).then(
       text => text.split('\f'),
       () => {
         loaded.delete(path)
@@ -1065,7 +1080,8 @@ function skinWidth($: EngineInterface, name: string, skin: Skin): Promise<number
   let w = widths.get(name)
   if (!w) {
     w = Promise.all(
-      MODES.map(async mode => {
+      // (a state without a picture of its own has none to measure)
+      ownStates(skin).map(async mode => {
         const best = bestSvg(await allSizes($, mode, skin.modes[mode]), skin.modes[mode].msPerFrame ?? speed, lookOf(skin, mode))
         return best ? best.width : Infinity
       }),
@@ -1110,7 +1126,8 @@ function filmOf($: EngineInterface, name: string, skin: Skin, mode: Mode, take =
       // `draw` may be a size that is only for here, too long for one drawing
       const path = skin.draw && look.stream ? `${$.plugin.root}/${look.stream.dir}/${mode}-${skin.draw}` : null
       const long = path && ((take ? await readFrames($, `${path}-${take + 1}.txt`) : null) ?? (await readFrames($, `${path}.txt`)))
-      if (long) sizes.push({ width: -1, frames: flip ? mirror(long, skin.draw!) : long })
+      const seen = long && (look.plays?.flatMap(([from, to]) => long.slice(from, to)) ?? long)
+      if (seen) sizes.push({ width: -1, frames: flip ? mirror(seen, skin.draw!) : seen })
       const drawn = long ? -1 : await skinWidth($, name, skin)
       const best = sizes.find(s => s.width === drawn) ?? sizes.filter(s => s.width <= drawn).sort((a, b) => b.width - a.width)[0] ?? sizes[0]
       if (!best?.frames.length) return null
@@ -1621,7 +1638,7 @@ export const register: Register = (on, options) => {
     const { Button, Select, Input } = elements
     const t: Tune = await read($, tune)
     const theme = await readTheme($)
-    // (these are not baked by Charlight from a model: see tools/bake-flock.mjs, bake-black-hole.mjs, bake-octopus.mjs and bake-eris.mjs)
+    // (these are not baked by Charlight from a model: see tools/bake-flock.mjs, bake-black-hole.mjs, bake-octopus.mjs and eris)
     const tunable = Object.keys(await bakedSkins($)).filter(name => !['flock', 'black-hole', 'octopus', 'eris'].includes(name)).sort()
     const tSkin = tunable.includes(t.skin) ? t.skin : tunable.includes(name) ? name : tunable[0] ?? ''
     const tMode = t.mode

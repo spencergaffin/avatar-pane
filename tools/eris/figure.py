@@ -45,7 +45,7 @@ def draped(V, wide=.34):
     if _cloth is None:
         q = np.array([q for q, g in zip(F, G) if g == 'body']); body = np.unique(q); p = V[body]
         s = lambda x, a, b: (lambda t: t * t * (3 - 2 * t))(np.clip((x - a) / (b - a), 0, 1))
-        k = np.zeros(len(V)); k[body] = s(p[:, 1], .2, 1.4) * (1 - s(p[:, 1], 4.7, 5.1)) * (1 - s(np.abs(p[:, 0]), .95, 1.3)) * s(p[:, 2], -.1, .4)
+        k = np.zeros(len(V)); k[body] = s(p[:, 1], .2, 1.4) * (1 - s(p[:, 1], 4.7, 5.1)) * (1 - s(np.abs(p[:, 0]), .8, 1.45)) * s(p[:, 2], -.1, .4)
         area = np.zeros(len(V)); c = np.linalg.norm(np.cross(V[q[:, 2]] - V[q[:, 0]], V[q[:, 3]] - V[q[:, 1]]), axis=1)
         for i in range(4): np.add.at(area, q[:, i], c)
         near = body[(p[:, 2] > -.3) & (p[:, 1] > -.6) & (p[:, 1] < 5.6) & (np.abs(p[:, 0]) < 1.5)]; to = np.flatnonzero(k > 0)
@@ -75,9 +75,14 @@ MOODS = {
   'annoyed': {U+'eyebrows-%-down': 1.15, U+'eyebrows-%-extern-up': .75, U+'mouth-depression': .65, U+'mouth-compression': .45, U+'nose-compression': .35, U+'eye-%-slit': .4},
   'bored': {U+'eye-%-closure': .38, U+'mouth-depression': .35, U+'mouth-pursing': .25, U+'eyebrows-right-up': .5},
 }
+_w = {}
+def weights():
+    if not _w:
+        for b, l in WT.items(): l = np.array(l); _w[b] = l[:, 0].astype(int), l[:, 1]
+    return _w
 def joints(V): return {k: V[v].mean(0) for k, v in SK['joints'].items()}
 
-def pose(V, P):
+def pose(V, P, skin=True):
     """V bent into pose P. Every turn is given as seen in the room: chest, head; for each arm the place of the wrist from the base of the neck, which way the elbow points, and the hand."""
     J = joints(V); H = {b: J[BONES[b]['head']] for b in ORDER}; T = {b: J[BONES[b]['tail']] for b in ORDER}
     R, at = {}, {}
@@ -121,9 +126,9 @@ def pose(V, P):
         put(b)
         if b in lay: R[b] = R[BONES[b]['parent']] @ lay[b]
         if b.startswith('eye.') and 'gaze' in P: R[b] = R[BONES[b]['parent']] @ rot([0, 1, 0], P['gaze'][0]) @ rot([1, 0, 0], -P['gaze'][1])
-    out = np.zeros_like(V); W = np.zeros(len(V))
-    for b, l in WT.items():
-        l = np.array(l); i = l[:, 0].astype(int); w = l[:, 1][:, None]; out[i] += w * ((V[i] - H[b]) @ R[b].T + at[b]); W[i] += l[:, 1]
-    miss = W < 1e-6; out[~miss] /= W[~miss][:, None]; out[miss] = V[miss]
+    if skin:
+        out = np.zeros_like(V); W = np.zeros(len(V))
+        for b, (i, w) in weights().items(): out[i] += w[:, None] * ((V[i] - H[b]) @ R[b].T + at[b]); W[i] += w
+        miss = W < 1e-6; out[~miss] /= W[~miss][:, None]; out[miss] = V[miss]
     # stands on the base of the neck
-    o = at['neck01']; return out - o, {'head': (R['head'], at['head'] - o, H['head']), 'chest': (R['spine01'], at['spine01'] - o, H['spine01'])}, base
+    o = at['neck01']; return out - o if skin else None, {k: (R[b], at[b] - o, H[b]) for k, b in (('head', 'head'), ('chest', 'spine01'), ('waist', 'spine03'), ('hips', 'root'))}, base

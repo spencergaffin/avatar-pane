@@ -65,6 +65,8 @@ export type SkinMode = {
    * its clips (see course.ts). A state `near` it that has the same course goes on from the same moment of it, frame for frame.
    */
   course?: Course
+  /** `<mode>-<draw>.txt` holds each of its pictures once, and this is the order they are shown in: from one frame to another, that one not included. What is seen twice stands here twice. */
+  plays?: [number, number][]
   /** So many frames of it are seen once, and only what comes after them goes round. The avatar doesn't go back to "idle" before they have been. */
   once?: number
   ink?: string
