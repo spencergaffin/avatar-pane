@@ -1,5 +1,5 @@
 import { expect, mock, test } from 'claude-code/testing'
-import { after, ahead, anyRound, between, choose, faces, FACES, GLIDE, glided, leaves, lengthOf, lively, mirror, shown, since, thrown, wander, type Clip, type Course, type Leg } from '../hooks/course'
+import { after, ahead, anyRound, between, choose, faces, FACES, GLIDE, glided, leaves, lengthOf, lively, mirror, shown, since, thrown, wander, type Clip, type Course, type Leg, stretch, pictures } from '../hooks/course'
 import { chance, dance, storm, twist } from '../hooks/dance'
 import { COMES, DENSITY, finish, LONG as LONG_FLIGHT, murmuration, shadeOf, shift, type End } from '../hooks/murmur'
 import { apartStill, arrange, AWAY, flightDrawings, FRAME, loopDrawings, OVER, placeLoop, shiftDrawings, type Placed } from '../hooks/svg'
@@ -599,7 +599,7 @@ test('a course: it goes on from round to clip to round without a break, now one 
   expect(changes(up).length).toBe(1)
   let on1 = names(up[0]!.svg)[0]!
   let turns = 0
-  let held = 'idle'
+  let held = 'idle', cut = false
   for (const state of ['idle', 'idle', 'thinking', 'thinking', 'idle']) {
     const before = changes(up)
     const same = state === held
@@ -611,7 +611,17 @@ test('a course: it goes on from round to clip to round without a break, now one 
     expect(flight.length === 0).toBe(same)
     const file = right(on1)[0]!
     const flipped = right(on1) !== on1
-    if (same) {
+    if (same && state === 'thinking') {
+      // while it is busy all that comes next is there in one: the clip, the round after that, the clip back, and the round until it begins again
+      const own = loop.filter(f => right(f)[0] === 'CD'['AB'.indexOf(file)])
+      expect('CD'.split('').map(c => loop.filter(f => right(f)[0] === c).length)).toEqual([40, 60])
+      expect(own.every(f => (right(f) !== f) === flipped)).toBe(true)
+      for (const f of 'AB') expect(new Set(loop.filter(x => right(x)[0] === f).map(x => right(x) !== x))).toEqual(new Set([(f === file) === flipped]))
+      // (of the rounds only what is seen)
+      expect(loop.filter(f => 'AB'.includes(right(f)[0]!)).length).toBeLessThan(500)
+      turns++
+      cut = true
+    } else if (same) {
       const clip = COURSE.clips.findIndex(c => 'AB'[c.from] === file)
       const { n, to } = COURSE.clips[clip]!
       turns++
@@ -619,10 +629,14 @@ test('a course: it goes on from round to clip to round without a break, now one 
       expect(loop.filter(f => right(f)[0] === 'CD'[clip]).every(f => (right(f) !== f) === flipped)).toBe(true)
       expect(loop.filter(f => right(f)[0] === 'CD'[clip]).length).toBe(n)
       const round = loop.filter(f => right(f)[0] === 'AB'[to])
-      // (while it is busy more is sure to come: of that round, then, only every other picture is there after a while)
-      expect(round.length).toBe(state === 'idle' ? 300 : 240)
+      expect(round.length).toBe(300)
       expect(round.every(f => (right(f) !== f) !== flipped)).toBe(true)
       on1 = round[0]!
+    } else if (cut) {
+      // out of all that it goes on from where it is: at most what it is just doing, and the round that this ends in
+      cut = false
+      expect(new Set(loop.map(f => right(f)[0])).size).toBeLessThan(3)
+      expect(loop.filter(f => 'AB'.includes(right(f)[0]!)).length).toBeGreaterThan(299)
     } else {
       expect(flight.concat(loop).every(f => (right(f) !== f) === flipped && right(f)[0] === file)).toBe(true)
     }
@@ -855,6 +869,48 @@ test('what comes next on a course: by chance, turns and touches only now and the
   }
   // after an hour at rest it does as much as ever
   expect(choose(course, leg, { turned: 0, touched: 0, worked: 0, lunged: 0, hid: 0, last: null }, 0, true, 3600_000, () => 0.5)!.wait).toBe(21_000)
+})
+
+test('while it is busy, what comes next is a while that ends right where it began, whatever it holds, and is not too much', () => {
+  const link = (from: number, at: number, to: number, into: number, kind: Clip['kind'] = 'link', n = 100): Clip => ({ kind, n, from, at, to, into })
+  const course: Course = { rounds: 3, clips: [link(0, 100, 1, 250), link(1, 400, 2, 30), link(2, 200, 0, 10), link(0, 300, 0, 420, 'turn'), link(1, 90, 1, 200, 'push'), link(2, 500, 2, 40, 'tread')] }
+  const random = chance(23), L = 600, ms = 1000 / 30
+  let leg: Leg = { parts: [], round: 0, flip: false, into: 40 }, past = { turned: -Infinity, touched: -Infinity, worked: -Infinity, lunged: -Infinity, hid: -Infinity, last: null as number | null }
+  let now = 0, ends = 0
+  for (let i = 0; i < 200; i++) {
+    const s = stretch(course, leg, past, now, ends, now + 3000, false, 0, L, ms, random)!
+    expect(s.begins).toBeGreaterThan(now + 2999)
+    // it sets out from the round that is on, just as that comes to it
+    const first = shown(course, s.leg, 0, L), clip = course.clips[first.file - course.rounds]!
+    expect([clip.from, first.frame, first.flip]).toEqual([leg.round, 0, leg.flip])
+    expect(Math.round((s.begins - ends) / ms + leg.into - clip.at + 100 * L) % L).toBe(0)
+    // each part goes on where the last one came out, and after the last of them comes the first again
+    const n = lengthOf(s.leg)
+    expect(s.leg.again).toBe(0)
+    expect(n * ms).toBeGreaterThan(14_900)
+    const out = (p: (typeof s.leg.parts)[number]) => {
+      const c = course.clips[p.file - course.rounds]
+      return c ? [c.to, c.into, c.kind === 'turn' ? !p.flip : p.flip] : [p.file, (p.at + p.n) % L, p.flip]
+    }
+    const into = (p: (typeof s.leg.parts)[number]) => {
+      const c = course.clips[p.file - course.rounds]
+      return c ? [c.from, c.at, p.flip] : [p.file, p.at % L, p.flip]
+    }
+    s.leg.parts.forEach((p, k) => expect(into(s.leg.parts[(k + 1) % s.leg.parts.length]!)).toEqual(out(p)))
+    expect(shown(course, s.leg, n + 7, L)).toEqual(shown(course, s.leg, 7, L))
+    // no more than fits into some thirty drawings
+    expect(pictures(s.leg, course, L)).toBeLessThan(1700)
+    // each clip is told of when it comes, also those on the way back
+    expect(s.marks.length).toBe(s.leg.parts.filter(p => p.file >= course.rounds).length)
+    expect(s.marks.at(-1)!.flip).toBe(leg.flip)
+    past = s.marks.at(-1)!.past
+    leg = { ...s.leg, parts: [], again: undefined }
+    ends = s.begins + n * ms
+    now = ends - 9000
+  }
+  // at rest it is but one thing, and then a round
+  const calm = stretch(course, leg, past, now, ends, now + 3000, true, 0, L, ms, random)!
+  expect([calm.marks.length, calm.leg.parts.length, calm.leg.again]).toEqual([1, 1, undefined])
 })
 
 test('what comes next on a course: it hides only once it has been at rest for three and a half minutes, and lunges only now and then', () => {
