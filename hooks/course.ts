@@ -168,6 +168,8 @@ export function anyRound(course: Course, random: () => number, often: number = F
 /** Not before so long since the last turn, touch, or work with its arms (at rest, and while it thinks). */
 const TURNS = 16 * S
 const TOUCHES = 70 * S
+/** How keen it is to, at rest, against all else that it may do. */
+const TOUCHY = 5.5
 const WORKS = { rest: 30 * S, busy: 11 * S } as const
 /** Nor so soon after the last thing it hunted, as it forages. */
 const HUNTS = 8 * S
@@ -181,16 +183,18 @@ const isHunt = (kind: Clip['kind']): kind is keyof typeof WAYS => kind in WAYS
 const HUNGRY = 24
 /** It hides once it has been at rest for so long, and then again so long after the last time, for as long as it rests. */
 export const HIDES = { first: 210 * S, again: 200 * S } as const
+/** In how long it is to hide, when it has been at rest for `long`. */
+const hidesIn = (past: Past, now: number, long: number) => (past.hid >= now - long ? past.hid + HIDES.again - now : HIDES.first - long)
 
 /**
  * What comes next, and how long to wait for it at the least: by chance, but seldom the same as the last time, and nothing that it has only
- * just done. `calm`: at rest; only then does it feel the side, and it seldom works its arms. `long`: for how long it has been so. `late`: how long after that wait the round comes to where a clip sets out: while it thinks, one that is soon is likelier.
+ * just done. `calm`: at rest; only then does it feel the side, and it seldom works its arms. `long`: for how long it has been so. `first`: it comes right after something new takes over, which may show as a skip, and it sets out to touch where it is quick: so not then. `late`: how long after that wait the round comes to where a clip sets out: while it thinks, one that is soon is likelier.
  */
-export function choose(course: Course, leg: Leg, past: Past, now: number, calm: boolean, long: number, random: () => number, late: (clip: Clip, wait: number) => number = () => 0): { clip: number; wait: number } | null {
+export function choose(course: Course, leg: Leg, past: Past, now: number, calm: boolean, long: number, random: () => number, late: (clip: Clip, wait: number) => number = () => 0, first = false): { clip: number; wait: number } | null {
   const [least, most] = faces(course, leg.round) ? STAYS.facing : calm ? STAYS.rest : STAYS.busy
   const wait = least + (most - least) * random()
   // at rest for long enough, or about to be: then it hides, as soon as the round comes to where it can
-  const until = past.hid >= now - long ? past.hid + HIDES.again - now : HIDES.first - long
+  const until = hidesIn(past, now, long)
   if (calm && until < wait + 5 * S) {
     const soon = course.clips.map((c, i) => ({ c, i })).filter(({ c }) => c.kind === 'hide' && c.from === leg.round).map(x => ({ ...x, late: late(x.c, Math.max(0, until)) })).sort((a, b) => a.late - b.late)
     // (there may be some that differ only in how long it stays hidden: any of them)
@@ -207,9 +211,9 @@ export function choose(course: Course, leg: Leg, past: Past, now: number, calm: 
     if (c.from !== leg.round) return 0
     if (c.kind === 'hide') return 0 // (in its own time: see above)
     const again = eager(c, i)
-    if (c.kind === 'touch') return calm && now - past.touched > TOUCHES ? 3 * again : 0
+    if (c.kind === 'touch') return calm && !first && now - past.touched > TOUCHES ? TOUCHY * again : 0
     if (c.kind === 'face') return (calm ? 3.6 : 5) * again
-    if (c.kind === 'turn') return now - past.turned > TURNS ? (calm ? 3.8 : 2.6) * again : 0
+    if (c.kind === 'turn') return now - past.turned > TURNS ? (calm ? 5.5 : 2.6) * again : 0
     if (c.kind === 'push' || c.kind === 'tread') return now - past.worked > (calm ? WORKS.rest : WORKS.busy) ? (calm ? 1.7 : 1.6) * again : 0
     if (isHunt(c.kind)) return now - past.lunged > HUNTS ? HUNGRY * share(c, i, c.kind) : 0
     return again
@@ -340,14 +344,16 @@ export function hunting(course: Course, flip: boolean, random: () => number): Le
 
 /** What it does from its next clip on: `at`: when each of its clips begins, in ms, and what it has done by then (`past`), and how it faces after it. */
 export type Stretch = { leg: Leg; begins: number; marks: { at: number; past: Past; flip: boolean }[] }
-/** When it is busy, how long it does one thing after another for before it is on its way back to where that began, in ms; and at most so many different pictures in all. */
-const RUNS = 15 * S
-const PICTURES = { hunts: 1100, thinks: 1000 } as const
+/** How long it does one thing after another for before it is on its way back to where that began, in ms, when it is busy and at rest; and at most so many different pictures in all. */
+const RUNS = { busy: 15 * S, rest: 30 * S } as const
+const PICTURES = { hunts: 1100, thinks: 1000, rests: 1150 } as const
 const TRIES = 40
+/** At rest it hides when that is due, or so much later at the most: a while that would go on for longer is not begun. */
+const LATE = 10 * S
 
 /**
- * What comes next, once `leg` has come to its round (at `ends`), not before `soonest`. At rest one thing, and then the round that it comes out in. When it is
- * busy, as many as there is room for, back to where the first of them set out, and so on again: each time that something new takes over from what is up it may be half a
+ * What comes next, once `leg` has come to its round (at `ends`), not before `soonest`. As many things as there is room for,
+ * back to where the first of them set out, and so on again (at rest, when it is to hide soon, just one, and then the round that it comes out in): each time that something new takes over from what is up it may be half a
  * second early or late, as the app has it, and that is a skip; so the fewer times, the better, and all that is sent is there to be seen.
  */
 export function stretch(course: Course, leg: Leg, done: Past, now: number, ends: number, soonest: number, calm: boolean, long: number, length: number, ms: number, random: () => number): Stretch | null {
@@ -361,7 +367,7 @@ export function stretch(course: Course, leg: Leg, done: Past, now: number, ends:
         const t = from + wrapped(clip.at - on.into, length) * ms, late = Math.max(at + wait, soonest) - t
         return late > 0 ? t + Math.ceil(late / (length * ms)) * length * ms : t
       }
-      const what = choose(course, on, past, at, calm, long, random, (clip, wait) => begin(clip, wait) - at - wait)
+      const what = choose(course, on, past, at, calm, long + at - now, random, (clip, wait) => begin(clip, wait) - at - wait, !made)
       if (!what) break
       const t = begin(course.clips[what.clip]!, what.wait)
       // (from its first clip on: what comes before that is told once it is known when it takes over)
@@ -373,17 +379,17 @@ export function stretch(course: Course, leg: Leg, done: Past, now: number, ends:
     } while (lengthOf(on) * ms < lasts)
     return made
   }
-  if (calm) return some(0)
-  const most = course.clips.some(c => isHunt(c.kind)) ? PICTURES.hunts : PICTURES.thinks
+  const until = calm && course.clips.some(c => c.kind === 'hide') ? now + hidesIn(done, now, long) + LATE : Infinity
+  const most = calm ? PICTURES.rests : course.clips.some(c => isHunt(c.kind)) ? PICTURES.hunts : PICTURES.thinks
   // Of some that hold the same things the first that is short enough, or the shortest. (Of any at all, what is short would come more often than it is meant to.)
   const holds = (way: Stretch) => way.marks.map(m => course.clips[m.past.last!]!.kind).filter(kind => kind !== 'link').sort().join()
   let least: { way: Stretch; n: number } | null = null, like: string | null = null
   for (let k = 0; k < TRIES; k++) {
-    const way = some(RUNS)
+    const way = some(calm ? RUNS.rest : RUNS.busy)
     // (unless there is no short one of that)
     if (way && holds(way) !== (like ??= holds(way)) && (k < TRIES / 2 || (least && least.n < most * 1.25))) continue
     const round = way && closed(course, way.leg, length)
-    if (!way || !round) continue
+    if (!way || !round || way.begins + lengthOf(round.leg) * ms > until) continue
     const n = pictures(round.leg, course, length)
     if (least && n >= least.n) continue
     const marks = [...way.marks], parts = round.leg.parts
@@ -396,5 +402,5 @@ export function stretch(course: Course, leg: Leg, done: Past, now: number, ends:
     least = { way: { ...way, leg: round.leg, marks }, n }
     if (n <= most) break
   }
-  return least?.way ?? some(8 * S)
+  return calm ? (least && least.n < most * 1.25 ? least.way : some(0)) : least?.way ?? some(8 * S)
 }

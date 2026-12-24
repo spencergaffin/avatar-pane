@@ -611,32 +611,22 @@ test('a course: it goes on from round to clip to round without a break, now one 
     expect(flight.length === 0).toBe(same)
     const file = right(on1)[0]!
     const flipped = right(on1) !== on1
-    if (same && state === 'thinking') {
-      // while it is busy all that comes next is there in one: the clip, the round after that, the clip back, and the round until it begins again
+    if (same) {
+      // all that comes next is there in one: the clip, the round after that, the clip back, and the round until it begins again
       const own = loop.filter(f => right(f)[0] === 'CD'['AB'.indexOf(file)])
       expect('CD'.split('').map(c => loop.filter(f => right(f)[0] === c).length)).toEqual([40, 60])
       expect(own.every(f => (right(f) !== f) === flipped)).toBe(true)
       for (const f of 'AB') expect(new Set(loop.filter(x => right(x)[0] === f).map(x => right(x) !== x))).toEqual(new Set([(f === file) === flipped]))
-      // (of the rounds only what is seen)
-      expect(loop.filter(f => 'AB'.includes(right(f)[0]!)).length).toBeLessThan(500)
+      // (of the rounds only what is seen, and that is never all of both)
+      expect(loop.filter(f => 'AB'.includes(right(f)[0]!)).length).toBeLessThan(600)
       turns++
       cut = true
-    } else if (same) {
-      const clip = COURSE.clips.findIndex(c => 'AB'[c.from] === file)
-      const { n, to } = COURSE.clips[clip]!
-      turns++
-      // the clip and the round after that; and it comes out the other way round
-      expect(loop.filter(f => right(f)[0] === 'CD'[clip]).every(f => (right(f) !== f) === flipped)).toBe(true)
-      expect(loop.filter(f => right(f)[0] === 'CD'[clip]).length).toBe(n)
-      const round = loop.filter(f => right(f)[0] === 'AB'[to])
-      expect(round.length).toBe(300)
-      expect(round.every(f => (right(f) !== f) !== flipped)).toBe(true)
-      on1 = round[0]!
     } else if (cut) {
       // out of all that it goes on from where it is: at most what it is just doing, and the round that this ends in
       cut = false
       expect(new Set(loop.map(f => right(f)[0])).size).toBeLessThan(3)
       expect(loop.filter(f => 'AB'.includes(right(f)[0]!)).length).toBeGreaterThan(299)
+      on1 = loop.filter(f => 'AB'.includes(right(f)[0]!)).at(-1)!
     } else {
       expect(flight.concat(loop).every(f => (right(f) !== f) === flipped && right(f)[0] === file)).toBe(true)
     }
@@ -753,7 +743,7 @@ test('at rest for long, it is sent a swim that goes on by itself: hiding, turnin
   await ui.unmount()
 })
 
-test('while it is busy, a stretch of its course comes in one update, one clip after another; at rest one clip', { timeoutMs: 60000 }, async ($, on) => {
+test('a stretch of its course comes in one update, one clip after another, at rest as well as while it is busy', { timeoutMs: 60000 }, async ($, on) => {
   const links: Course = { rounds: 2, clips: [{ kind: 'link', n: 40, from: 0, at: 100, to: 1, into: 250 }, { kind: 'link', n: 60, from: 1, at: 200, to: 0, into: 10 }] }
   const clock = pane($, on, { ...SQUID, modes: Object.fromEntries(Object.entries(SQUID.modes).map(([k, m]) => [k, 'course' in m ? { ...m, course: links } : m])) })
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
@@ -779,7 +769,7 @@ test('while it is busy, a stretch of its course comes in one update, one clip af
       up = await layersOf(ui)
     }
     const now = up.filter(l => !before.includes(l.id.split('-')[0]!))
-    expect(new Set(now.flatMap(l => clips(l.svg))).size).toBe(state === 'idle' ? 1 : 2)
+    expect(new Set(now.flatMap(l => clips(l.svg))).size).toBe(2)
   }
   await ui.unmount()
 })
@@ -955,9 +945,26 @@ test('while it is busy, what comes next is a while that ends right where it bega
     ends = s.begins + n * ms
     now = ends - 9000
   }
-  // at rest it is but one thing, and then a round
-  const calm = stretch(course, leg, past, now, ends, now + 3000, true, 0, L, ms, random)!
-  expect([calm.marks.length, calm.leg.parts.length, calm.leg.again]).toEqual([1, 1, undefined])
+  // at rest, too; and it never feels the side right after something new has come up, where that might show as a skip
+  const rests: Course = { rounds: 3, clips: [...course.clips, link(0, 10, 0, 110, 'touch'), link(1, 10, 1, 110, 'touch'), link(2, 10, 2, 110, 'touch'), link(0, 180, 0, 300, 'hide')] }
+  let touches = 0
+  for (let i = 0; i < 200; i++) {
+    // (at rest for just a while: it is not to hide for long)
+    const s = stretch(rests, leg, { ...past, touched: -Infinity, hid: -Infinity }, 0, 0, 3000, true, 0, L, ms, random)!
+    const kinds = s.marks.map(m => rests.clips[m.past.last!]!.kind)
+    expect(kinds[0]).not.toBe('touch')
+    expect(kinds).not.toContain('hide')
+    expect(s.begins + lengthOf(s.leg) * ms).toBeLessThan(220_001)
+    touches += kinds.filter(k => k === 'touch').length
+    expect(s.leg.again === 0 || s.marks.length === 1).toBe(true)
+  }
+  expect(touches).toBeGreaterThan(40)
+  // when it is to hide soon, one thing at a time; and then just that, with its round after it
+  for (const [long, kind] of [[185_000, null], [212_000, 'hide']] as const) {
+    const s = stretch(rests, { parts: [], round: 0, flip: false, into: 0 }, { ...past, hid: -Infinity }, 0, 0, 3000, true, long, L, ms, random)!
+    expect([s.marks.length, s.leg.parts.length, s.leg.again]).toEqual([1, 1, undefined])
+    if (kind) expect(rests.clips[s.marks[0]!.past.last!]!.kind).toBe(kind)
+  }
 })
 
 test('what comes next on a course: it hides only once it has been at rest for three and a half minutes, and lunges only now and then', () => {
@@ -967,7 +974,7 @@ test('what comes next on a course: it hides only once it has been at rest for th
   for (const calm of [true, false]) {
     const random = chance(11), past = { turned: -Infinity, touched: -Infinity, worked: -Infinity, lunged: -Infinity, hid: -Infinity, last: null as number | null }
     const hides: number[] = [], hunts: number[] = [], ways: Record<string, number> = {}
-    for (let t = 0; t < 3600_000; ) {
+    for (let t = 0; t < 4 * 3600_000; ) {
       const { clip: k, wait } = choose(course, leg, past, t, calm, t, random, c => c.at * 1000)!
       t += wait
       past.last = k
