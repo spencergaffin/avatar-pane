@@ -756,12 +756,12 @@ async function fly($: EngineInterface, want: { skin: string; mode: Mode }) {
     }
   }
   // (and a clip begins with the very picture that the round has come to: it just takes over, all in the same drawings, on one clock)
-  const f = join ? null : (near ? await worked(shift(from, into)) : null) ?? (wanted === want ? await worked(murmuration(from, into, flown++, FRAME, births ? born++ : 0, births && home ? LONG : undefined)) : undefined)
+  const f = join ? null : (near ? await worked(shift(from, into)) : null) ?? (wanted === want ? await worked(murmuration(from, into, flown++, FRAME, births ? born++ : 0, births && home ? LONG : undefined, { from: level ? was.to.film.behind : undefined, into: to.film.behind })) : undefined)
   if (f === undefined) return
   if (f) to.begin = f.lands
   const stays = await worked(loopSteps(to.film.frames, to.play, to.film.ms, to.look, f ? { begin: f.lands, on: Math.max(60, f.lands - UNDER_MS), ...(to.push ? { thrown: Array.from({ length: GLIDE }, (_, k) => thrown(to.push!, k)) } : {}) } : { begin: 0, on: 0, letters: LETTERS.takeoff }))
   if (!stays) return
-  const flying = !f ? [] : f.shifts ? shiftDrawings(f.frames, f.ms, to.look, f.length) : flightDrawings(f.frames, f.ms, to.look, (was.to.film.bloom + to.film.bloom) / 2, f.length, f.still)
+  const flying = !f ? [] : f.shifts ? shiftDrawings(f.frames, f.ms, to.look, f.length) : flightDrawings(f.frames, f.ms, to.look, (was.to.film.bloom + to.film.bloom) / 2, f.length, f.still, undefined, f.behind && { ...f.behind, lands: f.lands })
   if (!stays.length || (f && !flying.length)) throw new Error('too large to draw')
   const ready = await $.clock.now()
   // (a long swim is worked out at leisure, and tells nothing about the rest)
@@ -1111,7 +1111,7 @@ function svgFor($: EngineInterface, name: string, skin: Skin, mode: Mode): Promi
 }
 
 /** A loop as the desktop app plays it: each frame once, and the order they are shown in. */
-type Film = { frames: string[]; near: Mode[]; /** Its course, and how many frames a round of that has. */ course?: Course; round?: number; /** How many frames of it are seen once (see `once` in skins.ts). */ once: number; order: number[]; ms: number; dance: Dance | null; storm?: SkinMode['storm']; /** The frames, in the order they come, by which all has gone and on which it begins, and for how many there is nothing. */ gone?: NonNullable<SkinMode['gone']> & { none: number }; place: (frame: string) => Placed; /** How wide its glow is, in pixels. */ bloom: number }
+type Film = { frames: string[]; near: Mode[]; /** What is behind it is written in these (see skins.ts). */ behind?: string; /** Its course, and how many frames a round of that has. */ course?: Course; round?: number; /** How many frames of it are seen once (see `once` in skins.ts). */ once: number; order: number[]; ms: number; dance: Dance | null; storm?: SkinMode['storm']; /** The frames, in the order they come, by which all has gone and on which it begins, and for how many there is nothing. */ gone?: NonNullable<SkinMode['gone']> & { none: number }; place: (frame: string) => Placed; /** How wide its glow is, in pixels. */ bloom: number }
 
 const reels = new Map<string, Promise<Film | null>>()
 
@@ -1142,7 +1142,7 @@ function filmOf($: EngineInterface, name: string, skin: Skin, mode: Mode, take =
       const { ox, oy } = lay('')
       const hole = gone && { x: ox + gone.at[0] * (FRAME.width - 2 * ox), y: oy + gone.at[1] * (FRAME.height - 2 * oy) }
       const place = (frame: string): Placed => (hole && frame === nothing ? { ...lay(frame), hole } : lay(frame))
-      return { frames, near: look.near ?? [], once: long ? (look.once ?? 0) : 0, storm: long ? look.storm : undefined, gone: gone && { ...gone, none }, order: best.frames.map(f => at.get(f)!), ms: look.msPerFrame ?? speed, dance: look.dance ?? null, place, bloom: (FRAME.width - 2 * (place('').ox - 6 * place('').s)) / 40 }
+      return { frames, near: look.near ?? [], behind: look.behind, once: long ? (look.once ?? 0) : 0, storm: long ? look.storm : undefined, gone: gone && { ...gone, none }, order: best.frames.map(f => at.get(f)!), ms: look.msPerFrame ?? speed, dance: look.dance ?? null, place, bloom: (FRAME.width - 2 * (place('').ox - 6 * place('').s)) / 40 }
     })()
     reels.set(key, film)
   }

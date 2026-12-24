@@ -1360,6 +1360,55 @@ test('of many drawings, those that hand over to each other load right after one 
   expect(order).toEqual(flight.map((_, p) => flight.length - 1 - p))
 })
 
+test('a picture that fills the box and hardly moves: each drawing has what stands still in its own frames once, and nothing is lost', { timeoutMs: 20000 }, () => {
+  const COLS = 100, ROWS = 40, look = { background: '#04110b', ink: '#bdf7c8', mid: '', faint: '', ramp: null, glow: 0.25 }
+  const grid = (f: (r: number, c: number) => string) => Array.from({ length: ROWS }, (_, r) => Array.from({ length: COLS }, (_, c) => f(r, c)).join('')).join('\n')
+  // a strand that sways over water
+  const frames = Array.from({ length: 120 }, (_, i) => grid((r, c) => (c === 30 + ((r + i) % 40) ? 'x' : c === 31 + ((r + i) % 40) ? ' ' : '.:;'[(r * 7 + c * 3) % 3]!)))
+  const c2 = Math.round(frames.reduce((n, f) => n + f.split('\n').reduce((m, l) => m + l.search(/\S/) + l.trimEnd().length, 0), 0) / (120 * ROWS))
+  const put = (cells: string[][], svg: string) => {
+    for (const [, x, y, text] of svg.matchAll(/<text(?: x="([-\d.]+)")? y="([\d.]+)">([^<]*)/g)) {
+      const from = (Number(x ?? 0) / 3 + c2 - text!.length) / 2, r = (Number(y) - 6 + 3) / 12 - 1
+      ;[...text!].forEach((ch, k) => { if (ch !== ' ') cells[r]![Math.round(from + k)] = ch })
+    }
+    return cells
+  }
+  const all = loopDrawings(frames, { intro: [], loop: frames.map((_, i) => i) }, 1000 / 30, look, {}, 90_000)
+  expect(all.length).toBeGreaterThan(1)
+  const found = new Set<string>()
+  for (const draw of all) {
+    const svg = draw(500), [before, after] = svg.split('<g id="i">') as [string, string]
+    expect(svg.length).toBeLessThanOrEqual(90_000)
+    for (const strip of after.split('<g style="transform:translateY(calc(var(--y)*').slice(1)) {
+      const cells = put(put(Array.from({ length: ROWS }, () => new Array<string>(COLS).fill(' ')), before), strip)
+      found.add(cells.map(l => l.join('')).join('\n'))
+    }
+  }
+  expect(found.size).toBe(new Set(frames).size)
+  expect(frames.every(f => found.has(f))).toBe(true)
+})
+
+test('what is behind an avatar does not fly: it fades as the flock takes off, and is all there as it lands', { timeoutMs: 20000 }, () => {
+  const look = { background: '#04110b', ink: '#bdf7c8', mid: '', faint: '', ramp: null, glow: 0.25 }
+  const her = Array.from({ length: 50 }, (_, r) => Array.from({ length: 120 }, (_, c) => (Math.hypot(c - 60, 2 * (r - 25)) < 30 ? '#' : ';')).join('')).join('\n')
+  const ball = Array.from({ length: 30 }, (_, r) => Array.from({ length: 70 }, (_, c) => (Math.hypot(c - 35, 2 * (r - 15)) < 20 ? '@' : ' ')).join('')).join('\n')
+  const a = placeLoop([her], FRAME)(her), b = placeLoop([ball], FRAME)(ball)
+  for (const [from, into, signs] of [[a, b, { from: ';' }], [b, a, { into: ';' }]] as const) {
+    const f = finish(murmuration(() => from, () => into, 1, FRAME, 1, undefined, signs))
+    const [first, last] = [f.frames[0]!, f.frames[f.frames.length - 1]!].map(p => p.lines.join(''))
+    expect(first).not.toContain(';')
+    expect(last).not.toContain(';')
+    expect(first!.replace(/ /g, '')).toBe(from.lines.join('').replace(/[; ]/g, ''))
+    const all = flightDrawings(f.frames, f.ms, look, 0, f.length, undefined, undefined, { ...f.behind!, lands: f.lands }).map(d => d(500))
+    expect(all.length).toBeGreaterThan(1)
+    for (const svg of all) expect(svg.length).toBeLessThanOrEqual(131072)
+    // (the first is the topmost)
+    const [lifts, lands] = [all[all.length - 1]!, all[0]!]
+    expect([lifts, lands].map(svg => [svg.includes('<g id="v">'), svg.includes('<g id="w">')])).toEqual(from === a ? [[true, false], [false, false]] : [[false, false], [false, true]])
+    if (into === a) expect(lands).toContain(`#w{animation:w 1000ms ease-in-out ${(500 + f.lands - 1000).toFixed(1).replace(/\.0$/, '')}ms both}`)
+  }
+})
+
 test('the glow works on all of the box, wherever a loop\'s grid lies in it: what is outside of its area is not drawn', () => {
   const look = { background: '#04110b', ink: '#bdf7c8', mid: '', faint: '', ramp: null, glow: 0.25 }
   for (const [cols, rows] of [[88, 36], [72, 30], [48, 20], [30, 40], [120, 12]] as const)

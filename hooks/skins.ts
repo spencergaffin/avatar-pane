@@ -60,6 +60,8 @@ export type SkinMode = {
   as?: Mode
   /** States whose picture is much the same as this one's: from here to there it only shifts (see `shift` in murmur.ts), and nothing flies. */
   near?: Mode[]
+  /** The characters that what is behind it is written in, where its picture has a background that fills the box: that doesn't fly, it goes and comes softly. */
+  behind?: string
   /**
    * It swims about for as long as it likes, never the same twice over: its rounds in `<mode>-<draw>.txt`, `-2` and on, and after those
    * its clips (see course.ts). A state `near` it that has the same course goes on from the same moment of it, frame for frame.

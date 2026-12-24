@@ -705,9 +705,11 @@ export function* flight(a: Placed, b: Placed, count: number, style: FlightStyle,
     // (without a lurch at either end: it lifts off softly, and glides into the new shape, it doesn't fall into it. Out of a hole it bursts, and that has its own way.)
     const body = hole ? Math.sin(Math.PI * air) ** 1.5 : smoother(Math.min(1, air / 0.65)) * (1 - smoother(Math.max(0, (air - 0.4) / 0.6)))
     // this frame's grid: the character size goes from the old loop's to the new one's
-    const s = from.s + (into.s - from.s) * g
-    const gx0 = from.ox + (into.ox - from.ox) * g
-    const gy0 = from.oy + (into.oy - from.oy) * g
+    // (where one of them is written much finer, that is only near the ground: in the air it would be but a great many more characters)
+    const fine = into.s * FINER < from.s ? smoother(Math.max(0, (air - 0.65) / 0.35)) : from.s * FINER < into.s ? smoother(Math.min(1, air / 0.35)) : g
+    const s = from.s + (into.s - from.s) * fine
+    const gx0 = from.ox + (into.ox - from.ox) * fine
+    const gy0 = from.oy + (into.oy - from.oy) * fine
     const cellW = CW * s, cellH = CH * s
     const c0 = -Math.ceil(gx0 / cellW) - 1
     const r0 = -Math.ceil(gy0 / cellH) - 1
@@ -864,9 +866,20 @@ export type Flight = {
   shifts?: boolean
   /** What stands still behind it from beginning to end: so it can be drawn once, as the loops have it. */
   still?: Placed
+  /** What is behind the one it leaves, and the one it comes to, and has no part in the flock: that fades out as it takes off, and in until it lands. */
+  behind?: { from?: Placed; into?: Placed; /** The first frame in the air. */ lifts: number }
+}
+
+/** A frame parted in two: what is written in `signs`, which is what is behind, and all else. */
+function parted(p: Placed, signs: string | undefined): { behind?: Placed; before: Placed } {
+  if (!signs) return { before: p }
+  const its = signs.replace(/[\]\\^-]/g, '\\$&'), all = new RegExp(`[${its}]`, 'g'), other = new RegExp(`[^${its}]`, 'g')
+  return { behind: { ...p, lines: p.lines.map(l => l.replace(other, ' ').trimEnd()) }, before: { ...p, lines: p.lines.map(l => l.replace(all, ' ').trimEnd()) } }
 }
 
 const COUNT = 91 // 3 s
+/** So many times smaller are the characters of a loop that is written much finer than another. */
+const FINER = 1.5
 /** A longer one: out of the hole that "done" went into, back to "idle". Nothing waits for that. */
 export const LONG = 121 // 4 s
 /** How much more there is to work out for a longer one. */
@@ -884,19 +897,25 @@ export const COMES = OUT * MS
 /** The frames on the ground at each end of a flight that is `T` frames long: a longer one has no more of them, it is longer in the air. */
 const grounded = (T: number) => Math.round(GROUND * Math.min(T, COUNT - 1))
 
-/** Works out the `id`-th flight from whatever `from` shows to a loop; out of a hole, it is the `births`-th birth. A generator, as `flight` is. */
-export function* murmuration(from: End, to: End, id: number, box: Box, births = id, count = COUNT): Generator<void, Flight, void> {
+/**
+ * Works out the `id`-th flight from whatever `from` shows to a loop; out of a hole, it is the `births`-th birth. A generator, as `flight` is.
+ * `signs`: what is behind the one and the other is written in (see `behind` in skins.ts).
+ */
+export function* murmuration(from: End, to: End, id: number, box: Box, births = id, count = COUNT, signs: { from?: string; into?: string } = {}): Generator<void, Flight, void> {
   const T = count - 1
   const down = grounded(T)
   // the middle of a frame's time, so that a frame that ends or begins just then is no question
-  const leaving = (k: number) => from(k * MS + MS / 4)
-  const playing = (k: number) => to((down - k) * MS + MS / 4)
+  const kept = new Map<string, Placed>() // (each is asked for many times over)
+  const once = (key: string, make: () => Placed) => kept.get(key) ?? (kept.set(key, make()), kept.get(key)!)
+  const leaves = (k: number) => from(k * MS + MS / 4), comes = (k: number) => to((down - k) * MS + MS / 4)
+  const leaving = signs.from ? (k: number) => once(`a${k}`, () => parted(leaves(k), signs.from).before) : leaves
+  const playing = signs.into ? (k: number) => once(`b${k}`, () => parted(comes(k), signs.into).before) : comes
   const still = standing(leaving(OUT), playing(down))
   const frames = yield* flight(leaving(0), playing(0), count, figure(id), box, playing, leaving, birth(births))
   for (let k = 1; k <= MORE; k++) frames.push(playing(-k))
   const lands = (T - down) * MS
   const length = (T + MORE - 1) * MS
-  return { frames, ms: MS, length, lands, at: ms => (ms < length ? frames[Math.max(0, Math.floor(ms / MS + 1e-6))]! : to(ms - lands)), ...(still ? { still } : {}) }
+  return { frames, ms: MS, length, lands, at: ms => (ms < length ? frames[Math.max(0, Math.floor(ms / MS + 1e-6))]! : to(ms - lands)), ...(still ? { still } : {}), ...(signs.from || signs.into ? { behind: { from: parted(leaves(0), signs.from).behind, into: parted(comes(0), signs.into).behind, lifts: (leaving(0).hole ? OUT : grounded(T)) + 1 } } : {}) }
 }
 
 /** Of a frame in which all has gone into a hole, what is left (the stars) and has something in its place in the frame landed on, too: a star again, or what hides it. */
