@@ -1,6 +1,7 @@
 """She stays as she is in the still (see cut.py); only her hair floats. `picture(w)` is one moment of the round, `w` from 0 to a whole turn."""
 import numpy as np, cv2
 from letters import soft, rim
+from scipy.interpolate import PchipInterpolator
 cv2.setNumThreads(1)
 Z=np.load('cut.npz'); BG,ME=(Z[k].astype(np.float32) for k in ('bg','me')); hair,body=Z['hair'],Z['body']; H,W=hair.shape; TAU=2*np.pi; EYE=.38
 Y,X=np.mgrid[0:H,0:W].astype(np.float32)
@@ -29,21 +30,25 @@ def drift(w):
     out=.6*np.sin(w-2.*far+2.2*np.cos(ang)+2.)+.3*np.sin(2*w-4.*far+2*ang)
     m=a*(50+46*long_); return m*(side*nx+out*np.cos(ang)), m*(side*ny+out*np.sin(ang))/1.25
 SHIFT=46*soft(425-X,0,60)-46*soft(X-1395,0,40) # the two long strands, nearer to her, so that they are in the picture
-# the five fingers that hang before her: each its own shape, from its knuckle to its tip
-TIPS=[((800,498),(747,622),[(812,503),(790,520),(775,545),(762,585),(748,622),(742,590),(743,550),(750,525),(765,507),(790,495)]),
- ((906,500),(911,640),[(894,503),(902,524),(915,545),(922,575),(918,610),(909,640),(928,604),(938,568),(933,545),(920,518),(908,500)]),
- ((864,508),(865,688),[(857,508),(852,548),(836,590),(835,612),(848,650),(865,688),(865,655),(861,612),(860,580),(868,545),(872,508)]),
- ((889,508),(895,662),[(881,508),(877,540),(864,590),(865,612),(880,642),(895,662),(891,630),(886,590),(887,560),(892,535),(898,512)]),
- ((830,508),(851,702),[(822,508),(812,540),(799,555),(800,590),(814,640),(834,680),(851,702),(852,680),(844,645),(834,608),(828,575),(831,545),(840,508)])]
+# the five fingers that hang before her: down the middle of each from its knuckle to its tip, and half its breadth there. They stand a little farther apart than
+# in the still, where only thin lines part them, and none is less than three characters wide
+TIPS=[[(806,498,8),(778,522,13),(764,552,14),(754,586,10),(748,610,6),(743,634,1)],
+ [(832,500,7),(822,528,8),(808,556,12),(812,592,15),(824,636,12),(838,676,7),(850,708,1)],
+ [(866,512,4),(860,540,7),(849,574,11),(852,612,12),(860,648,9),(867,676,4),(871,694,1)],
+ [(894,500,8),(886,534,9),(880,570,12),(887,608,11),(897,640,6),(904,664,1)],
+ [(908,500,9),(920,530,13),(926,562,14),(926,594,12),(922,622,7),(916,648,1)]]
 # without them: her breast in the shade of her hand, so that they stand before it, and the edge of her gown
+DEEP,SKIN,LINE=.30,.69,6 # how light her skin is in their shade, and they themselves; how broad the dark line round each is
 BREAST=np.array([(762,470),(800,498),(850,506),(895,506),(930,500),(950,545),(975,590),(990,640),(996,678),(970,680),(920,662),(893,645),(868,622),(850,614),(830,614),(808,625),(775,657),(740,675),(700,683),(682,681)],np.int32)
-bare=me.copy(); zone=np.zeros((H,W),np.uint8); cv2.fillPoly(zone,[np.array([(800,498),(935,498),(935,720),(740,720),(735,560)],np.int32)],1); bare=np.where((zone>0)&(Y>512),.075,bare); c_=np.zeros((H,W),np.uint8); cv2.fillPoly(c_,[BREAST],1); c_=soft_(c_.astype(np.float32),1.2); bare=bare*(1-c_)+(.17+.12*soft(Y,520,670)+.10*soft(np.abs(X-868),50,120))*c_
+dark=soft_((cv2.dilate(((me<.36)&(Y>470)&(Y<650)&(X<960)).astype(np.uint8),np.ones((5,5)))>0).astype(np.float32),1.5) # the shadows between them, as they are in the still
+bare=me.copy(); zone=np.zeros((H,W),np.uint8); cv2.fillPoly(zone,[np.array([(800,498),(935,498),(935,720),(740,720),(735,560)],np.int32)],1); bare=np.where((zone>0)&(Y>512),.075,bare); c_=np.zeros((H,W),np.uint8); cv2.fillPoly(c_,[BREAST],1); c_=soft_(c_.astype(np.float32),1.2); bare=bare*(1-c_)+(DEEP*(1-dark)+.03*dark)*c_
 hand=np.zeros((H,W),np.uint8); cv2.fillPoly(hand,[np.array([(745,425),(765,430),(800,465),(840,487),(870,498),(905,492),(918,505),(912,516),(890,511),(840,511),(812,505),(790,494),(765,466)],np.int32)],1); hand=soft_(hand.astype(np.float32),1.); bare=bare*(1-hand)+np.maximum(me,.6)*hand; me=bare.copy()
-def smooth(P,n=9):
-    P=np.array(P,float); a,b,c,d=(np.roll(P,k,0)[:,None] for k in (1,0,-1,-2)); t=np.linspace(0,1,n,endpoint=False)[None,:,None]; return (.5*(2*b+(c-a)*t+(2*a-5*b+4*c-d)*t*t+(3*b-a-3*c+d)*t**3)).reshape(-1,2)
-for _,_,P in TIPS:
-    I=[np.round(smooth(P)*16).astype(np.int32)]
-    cv2.polylines(me,I,True,.03,9,cv2.LINE_AA,4); cv2.fillPoly(me,I,.80,cv2.LINE_AA,4)
+for P in TIPS:
+    P=np.array(P,float); s=np.r_[0,np.cumsum(np.hypot(*np.diff(P[:,:2],axis=0).T))]; q=PchipInterpolator(s,P)(np.linspace(0,s[-1],60))
+    for more,tone in ((LINE,.05),(0,SKIN)):
+        one=np.zeros((H,W),np.uint8)
+        for x,y,r in q: cv2.circle(one,(round(x*16),round(y*16)),round((r+more)*16),255,-1,cv2.LINE_AA,4)
+        k=one.astype(np.float32)/255; me=me*(1-k)+tone*k
 me=np.maximum(me*(1-hand),bare*hand)
 warp=lambda a,x,y:cv2.remap(a,x.astype(np.float32),y.astype(np.float32),cv2.INTER_LINEAR,borderMode=cv2.BORDER_REPLICATE)
 X0,W0,Y0,H0=222,1217,11,1002
