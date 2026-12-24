@@ -8,7 +8,7 @@
 // apart from the page's main thread, so nothing the app is busy with can hold
 // them up (see `apart`).
 
-import type { Flares, Spot, Water } from './skins'
+import type { Area, Flares, Spot, Water } from './skins'
 
 /** The most characters an Svg's source may have. */
 const CAP = 131_072
@@ -584,6 +584,8 @@ const wayOf = (leg: number): [number, number] => [TIDE.sway * (0.7 * Math.sin((2
  * seconds and has two breaths in it, one deeper than the other; no two parts of the edge go together.
  */
 const RIM = { size: 90, lasts: 24 }
+/** How long one breath of it takes, in ms: it begins and ends about as wide as it gets. */
+export const BREATH = (RIM.lasts / 2) * 1000
 /** How far in the `i`th of them has pushed, from 0 to 1, so many seconds into the round. */
 const pull = (s: number, i: number) => {
   const a = (2 * Math.PI * s) / RIM.lasts, breath = 0.5 - 0.5 * Math.cos(2 * a - 0.75 * Math.sin(2.4 * i))
@@ -691,7 +693,7 @@ function allOf<T>(steps: Generator<void, T, void>): T {
 }
 
 /** When a set of drawings plays, in ms of the change (see `loopDrawings`); `end`: when it is over, and out of sight. `thrown`: how far to the side, and down, each of the first frames of its intro is. */
-type Plan = { begin: number; on?: number; letters?: number; end?: number; thrown?: [number, number][]; /** See SHEETS. */ sheets?: number }
+type Plan = { begin: number; on?: number; letters?: number; end?: number; thrown?: [number, number][]; /** See SHEETS. */ sheets?: number; /** Its frames are so full that a drawing has only so many of the next one's to play on with, and stays on the last of those until that one has come in. */ holds?: number }
 
 /** How often it is tried to cut a film by how long its drawings came out; and one that is dense. */
 const CUTS = 4, PACKS = 8
@@ -782,12 +784,12 @@ function* partsOf(f: Film, play: Play, ms: number, look: SvgLook, when: Plan, li
   // Where a drawing holds so few that what it plays on with (see `spareOf`) is much of it, that is reckoned with as it is cut.
   const dense = !!f.own || (tight && !apart && sizes.reduce((x, y) => x + y, 0) > (limit * sizes.length) / (4 * spareOf(ms)))
   let spare = spareOf(ms, dense), longest = Infinity, stuck = 0
-  let most = limit - DENSE // (for one that is cut its own way)
+  let most = (limit - DENSE) * (when.holds ? 1.25 : 1) // (for one that is cut its own way; what full frames come to is reckoned on the high side)
   /** As few as that takes, none fuller than need be. */
   const evenly = () => {
-    let best = f.own!.fill(most, spare)
+    let best = f.own!.fill(most, when.holds ?? spare)
     for (let low = most / 2, high = most, k = 0; k < 6; k++) {
-      const mid = (low + high) / 2, cuts = f.own!.fill(mid, spare)
+      const mid = (low + high) / 2, cuts = f.own!.fill(mid, when.holds ?? spare)
       if (cuts.length > best.length) low = mid
       else [best, high, most] = [cuts, mid, mid] // (what is too long after all is cut down from here: from further up, the next ones came out just the same)
     }
@@ -901,7 +903,7 @@ export function flightDrawings(frames: Placed[], ms: number, look: SvgLook, bloo
 /** How long what is behind an avatar takes to go, and to come, in ms. */
 const VEIL = 1000
 /** Something that stands still in a flight, and only fades. `plays`: when, for a drawing that begins `at`. */
-type Veil = { svg: string; css: string; plays: (at: number) => string }
+type Veil = { svg: string; css: string; plays: (at: number) => string; /** It lies over the frames, not under them. */ over?: boolean }
 
 /** What is behind the avatars that a flight goes between (see `Flight` in murmur.ts). `water`: light and shade drift over that of the first, but for these places, and have for so many ms at the takeoff. (They
  * stand still for the second that it takes to go.) */
@@ -928,6 +930,29 @@ function veilsOf({ from, into, lands, water }: Behind, ms: number, color: string
 export function shiftDrawings(frames: Placed[], ms: number, look: SvgLook, end: number, limit = SVG_LIMIT): Drawing[] {
   const last = frames.length - 1
   return allOf(partsOf(film(onCells(frames, frames[0]!), look, undefined, frames[last]!.c2), { intro: frames.map((_, i) => i), loop: [last] }, ms, look, { begin: 0, on: 0, letters: LETTERS.takeoff, end, sheets: SHEETS }, limit))
+}
+
+/**
+ * The way from one picture of an avatar to another, drawn beforehand: a film that is seen once, all of whose frames are full ones. In each of its drawings what stands
+ * still while that has its turn is written once. The first `goes` frames are those of the loop that it leaves (`of`): over them the light and shade that drifted over what is behind
+ * that one stand still, as they have come to be by then (`since` ms after they began), and fade.
+ */
+export function wayDrawings(frames: string[], ms: number, look: SvgLook, end: number, goes = 0, left?: { of: string[]; water: Water; since: number }, limit = SVG_LIMIT): Drawing[] {
+  const last = frames.length - 1, c2 = centerOf(frames), rows = frames[0]!.split('\n').length, cols = frames.reduce((n, f) => Math.max(n, ...f.split('\n').map(l => l.length)), 1), lay = layOf(cols, rows)
+  const f: Film = { ...lay.by(c2), strips: frames.map(() => ''), glow: lay.glow(look.glow) }
+  const mine = left && pieces.get(left.of)?.all.at(-1)?.film, shade = mine && left && tide(look.background, left.water, left.since).svg
+  const veil: Veil | null = !shade ? null : {
+    over: true,
+    // (over what is behind it, and under what stands still of the avatar itself, as in the loop's own pile)
+    svg: `<g id="v" class="H">${shade}</g><g transform="${mine.place}"><g${mine.glow ? ' filter="url(#g)"' : ''}><g class="H"${mine.inner}>${mine.still ?? ''}</g></g></g>`,
+    css: '@keyframes v{from{opacity:1}to{opacity:0}}',
+    plays: at => `#v{animation:v ${goes * ms}ms ease-in-out ${fx(at, 1)}ms both}`,
+  }
+  // Until then it is the loop that it leaves, and has drawings of its own. (As the last of those goes, over the next, it stays as it was: by then next to nothing has moved.)
+  const own = ownOf(frames, c2, 6, true, from => (veil && from < goes ? veil.svg.length : 0), veil ? [goes] : [])
+  const bare = veil && new Map(frames.slice(0, goes).map((f, i) => [i, splitBy(f.split('\n'), left!.water.own)[1]]))
+  f.own = { ...own, write: has => (veil && has[0]! < goes ? { ...once(has.map(i => bare!.get(Math.min(i, goes - 1))!), c2, y => 6 + (y + 1) * LINE_H - 3), veils: [veil] } : own.write(has)) }
+  return allOf(partsOf(f, { intro: frames.map((_, i) => i), loop: [last] }, ms, look, { begin: 0, on: 0, letters: LETTERS.takeoff, end, sheets: SHEETS, holds: 3 }, limit))
 }
 
 /**
@@ -992,8 +1017,6 @@ export function arrange(n: number, shown: number[][], from?: number): number[] {
   return best
 }
 
-/** A part of a loop's grid: from a row up to another, and from a column up to another. */
-export type Area = [number, number, number, number]
 
 type Film = { /** Whether it lies over others that are to be seen around it: then it has no background. */ bare?: boolean; strips: string[]; /** What is the same in every frame, drawn once. */ still?: string; /** How it is written where each drawing has a way of its own. */ own?: Own; step: number; /** The scale it is drawn at; `place` is that as a transform, and what is in it is moved to its place by `inner` (see `whole`). */ fit: number; place: string; inner: string; w: number; h: number; x0: number; glow: string }
 /** What one drawing has that holds the frames `has`: what stands still in it, what of each frame does not, and what only fades. */
@@ -1042,7 +1065,8 @@ function once(its: string[][], c2: number, at: (y: number) => number): { still: 
 }
 
 /** A loop written so. Its frames follow each other in the order they are numbered. */
-function ownOf(frames: string[], c2: number, top: number): Own {
+// (`last`: it goes but once, from the first to the last. `more`: what else a drawing has that begins with a frame.)
+function ownOf(frames: string[], c2: number, top: number, last = false, more: (from: number) => number = () => 0, must: number[] = []): Own {
   const lines = frames.map(f => f.split('\n')), n = frames.length, rows = lines.reduce((m, ls) => Math.max(m, ls.length), 0)
   /** What is not as it was in the frame before: each place as a number, by rows of 1000. */
   const turned = lines.map((ls, i) => {
@@ -1055,15 +1079,15 @@ function ownOf(frames: string[], c2: number, top: number): Own {
   })
   const at = (y: number) => top + (y + 1) * LINE_H - 3
   const all = lines[0]!.reduce((m, l, y) => m + scattered(l, c2, at(y)).length, 0)
-  const open = () => {
-    const places = new Set<number>(), touched = new Set<number>()
+  const open = (from: number) => {
+    const besides = all + more(from), places = new Set<number>(), touched = new Set<number>()
     let held = 0
     return (frame: number) => {
       if (held++) for (const place of turned[frame]!) { places.add(place); touched.add(Math.floor(place / 1000)) }
-      return all + held * (places.size * PLACE + touched.size * ROW + 45)
+      return besides + held * (places.size * PLACE + touched.size * ROW + 45)
     }
   }
-  return { write: has => once(has.map(i => lines[i]!), c2, at), fill: filled(n, open, true) }
+  return { write: has => once(has.map(i => lines[i]!), c2, at), fill: filled(n, open, !last, must) }
 }
 /** What a place that changes costs in each frame of a drawing, and a row that has any: about so many characters, spaces and all. */
 const PLACE = 1.6, ROW = 60
@@ -1257,8 +1281,8 @@ function loopPart(f: Film, play: Play, turnsIn: { intro: Turn[]; loop: Turn[] },
       const ahead = last ? Math.max(0, Math.min(dense ? AHEAD_DENSE : AHEAD, last.part > p && softly ? lasts(last) - (dense ? BRIEF.hand + BRIEF.spare : HAND + SPARE) : lasts(last), (from - left) / 2)) : 0
       if (!k) comes = from - ahead
       moves.push([!last ? from : was ? Math.min(left + (from - left > LONG_TURN ? LATER : LATE) + 10, from - ahead) : 0, order[t.from]!])
-      const run = [...order.slice(t.from, t.to), ...Array.from({ length: cyclic ? more : Math.min(more, order.length - t.to) }, (_, j) => order[(t.to + j) % order.length]!)]
-      run.forEach((frame, j) => { if (j || (when.thrown && !cyclic)) moves.push([from + j * ms, frame]) })
+      const run = [...order.slice(t.from, t.to), ...Array.from({ length: cyclic ? more : Math.min(more, order.length - t.to) }, (_, j) => order[(t.to + Math.min(j, (when.holds ?? Infinity) - 1)) % order.length]!)]
+      run.forEach((frame, j) => { if ((j && frame !== run[j - 1]) || (when.thrown && !cyclic)) moves.push([from + j * ms, frame]) })
       runs.push(run)
       if (!last) shows.push([0, 1])
       else if (!was || !stays(was.i)) {
@@ -1345,7 +1369,7 @@ function loopPart(f: Film, play: Play, turnsIn: { intro: Turn[]; loop: Turn[] },
   // little longer, and not an empty box. (Too faint to see, it is there from the start: what fades and moves has to have something in it.)
   const inside =
     `<g id="z"><g id="f"><g id="a"><g id="b">${f.bare ? '' : `<g fill-opacity="${FAINT}">${backdrop(look.background)}</g><g class="H">${backdrop(look.background)}</g>`}` +
-    `<g transform="${f.place}"><g${f.glow ? ' filter="url(#g)"' : ''}><g>${veils.map(v => v.svg).join('')}${drawn.still ? `<g class="H"${f.inner}>${drawn.still}</g>` : ''}${strips.map((strip, k) => `<g id="i${sheets > 1 ? k : ''}"><g id="r${sheets > 1 ? k : ''}"><g class="H"${f.inner}>${strip}</g></g></g>`).join('')}</g></g></g><g class="H">${edges}</g>` +
+    `<g transform="${f.place}"><g${f.glow ? ' filter="url(#g)"' : ''}><g>${veils.map(v => (v.over ? '' : v.svg)).join('')}${drawn.still ? `<g class="H"${f.inner}>${drawn.still}</g>` : ''}${strips.map((strip, k) => `<g id="i${sheets > 1 ? k : ''}"><g id="r${sheets > 1 ? k : ''}"><g class="H"${f.inner}>${strip}</g></g></g>`).join('')}</g></g></g>${veils.map(v => (v.over ? v.svg : '')).join('')}<g class="H">${edges}</g>` +
     `</g></g></g></g>`
   const still = lettering(look.ink) + apart('z') + whole(f.step, f.fit, Math.max(0, ...(when.thrown ?? []).flat().map(d => Math.round(Math.abs(d) / NUDGE)))) + css + veils.map(v => v.css).join('')
   // Laid out one drawing after another; of many, each a while before its first turn, which may be long after the change.

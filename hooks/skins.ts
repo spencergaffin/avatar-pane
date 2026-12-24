@@ -56,6 +56,13 @@ export type SkinMode = {
   gone?: { frame: number; at: [number, number]; opens?: number }
   /** There are so many of it, all alike but for how they go, in `<mode>-<draw>-2.txt` and on: each time it is another one. */
   takes?: number
+  /** It has other pictures besides the first, in `<mode>-<draw>-2.txt` and on, each with its own `areas` and `water`. For as long as it lasts it goes from one to another now and then (see faces.ts). */
+  faces?: { areas: Area[]; water: Water }[]
+  /**
+   * Between some of those there is a way drawn beforehand, in `<mode>-<draw>-<from>-<to>.txt`, by those two: she moves from the one into the other, and nothing flies. It begins with some frames of the loop it leaves,
+   * the last of its round (so many: `after`), comes to the other's at the frame `lands`, and that is there the frame `opens` of its round.
+   */
+  ways?: Record<string, { after: number; lands: number; opens: number }>
   /** It has no picture of its own (yet): it goes on as this other state, whose loop just plays on; only the label changes. */
   as?: Mode
   /** States whose picture is much the same as this one's: from here to there it only shifts (see `shift` in murmur.ts), and nothing flies. */
@@ -66,7 +73,7 @@ export type SkinMode = {
    * Where it moves, if all the rest of a picture that fills the box stands still: pieces beside each other, each [from row, to row, from column, to column] of the size
    * it is drawn at. Each piece is a drawing that has all of its movement, over one of what stands still: so none ever takes over from another.
    */
-  areas?: [number, number, number, number][]
+  areas?: Area[]
   /**
    * What lights up now and then, brighter than any character is by itself, where all the rest of it stands still (with `areas`): `at` these places, each [row, column, how many],
    * `when` in every `round` of so many ms: [from, how long it comes, how long it stays, how long it goes].
@@ -89,6 +96,8 @@ export type SkinMode = {
   ink2?: string
 }
 
+/** A part of a loop's grid: from a row up to another, and from a column up to another. */
+export type Area = [number, number, number, number]
 /** Places beside each other on the grid: [row, column, how many]. */
 export type Spot = [number, number, number]
 /**

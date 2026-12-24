@@ -1,8 +1,10 @@
 import { expect, mock, test } from 'claude-code/testing'
 import { after, ahead, anyRound, between, choose, did, faces, FACES, GLIDE, glided, hunting, huntsOf, joined, leaves, whole, lengthOf, lively, mirror, shown, since, thrown, wander, resting, LANDS, type Clip, type Course, type Leg, stretch, pictures } from '../hooks/course'
 import { chance, dance, storm, twist } from '../hooks/dance'
+import { nextFace, wayBetween } from '../hooks/faces'
+import type { Area } from '../hooks/skins'
 import { COMES, DENSITY, finish, LONG as LONG_FLIGHT, murmuration, shadeOf, shift, WAYS, whirled, type End } from '../hooks/murmur'
-import { apartStill, arrange, AWAY, flightDrawings, FRAME, asideDrawings, backdrop, loopDrawings, OVER, placeLoop, shiftDrawings, type Drawing, type Placed } from '../hooks/svg'
+import { apartStill, arrange, AWAY, flightDrawings, FRAME, asideDrawings, backdrop, loopDrawings, OVER, placeLoop, shiftDrawings, wayDrawings, type Drawing, type Placed } from '../hooks/svg'
 
 const PANE = {
   plugin: 'avatar-pane',
@@ -55,6 +57,23 @@ const SQUID = { ...FLOCK, modes: { ...FLOCK.modes, idle: { ...FLOCK.modes.idle, 
 /** The frames of its files: each says which it is, a letter for the file and a number, on every line. */
 const SWIM = (file: number, { clips }: Course = COURSE) => Array.from({ length: file < 2 ? 300 : clips[file - 2]!.n }, (_, i) => Array.from({ length: 20 }, (_, y) => `${' '.repeat((i + y) % 9)}${'ABCDEFGH'[file]}${String(i).padStart(3, '0')}`.padEnd(y < 19 || i ? 0 : 64)).join('\n'))
 
+// One with four faces: the second and the third have ways into each other. She stands still in each, somewhere else, and says which it is (P, Q, R, S), but for a strand that sways at the right.
+const FACES_N = 4, ROUND_N = 60, WAY = { after: 10, lands: 40, opens: 30 }
+const FACE_AT = [6, 14, 22, 30], STRAND: Area = [0, 20, 44, 64]
+const FACE = (n: number) => Array.from({ length: ROUND_N }, (_, i) => Array.from({ length: 20 }, (_, y) => `${' '.repeat(FACE_AT[n]!)}${'PQRS'[n]!.repeat(4)}`.padEnd(46 + ((y + i) % 12)) + 'x').map((l, y) => (y ? l : l.padEnd(64))).join('\n'))
+/** From the one to the other in thirty frames, after the last ten of the round it leaves, and then on in the round it comes to. */
+const BETWEEN = (from: number, to: number) => [
+  ...FACE(from).slice(-WAY.after),
+  ...Array.from({ length: WAY.lands - WAY.after }, (_, i) => Array.from({ length: 20 }, (_, y) => `${' '.repeat(Math.round(FACE_AT[from]! + ((FACE_AT[to]! - FACE_AT[from]!) * i) / 30))}${'PQRS'[i < 15 ? from : to]!.repeat(4)}`.padEnd(46 + ((y + i) % 12)) + 'x').map((l, y) => (y ? l : l.padEnd(64))).join('\n')),
+  ...FACE(to).slice(WAY.opens, WAY.opens + 4),
+]
+const facesOf = (path: string) => {
+  const [, from, to] = /-64(?:-(\d))?(?:-(\d))?\.txt$/.exec(path) ?? []
+  return to ? BETWEEN(Number(from) - 1, Number(to) - 1) : FACE(Number(from ?? 1) - 1)
+}
+const PLACES = (n: number) => ({ areas: [STRAND], water: { at: [280, 231] as [number, number], edge: Array.from({ length: 6 }, (_, i) => [250, i % 2 ? 250 : 180] as [number, number]), own: Array.from({ length: 20 }, (_, y) => [y, FACE_AT[n]!, 4] as [number, number, number]) } })
+const NYMPH = { ...FLOCK, modes: { ...FLOCK.modes, idle: { ...FLOCK.modes.idle, anywhere: false, ...PLACES(0), faces: [1, 2, 3].map(PLACES), ways: { '2-3': WAY, '3-2': WAY }, stream: { dir: 'ascii/squid', sizes: [['48', 48]], count: 20 } } } }
+
 /** Which files were read, in order. */
 const reads: string[] = []
 
@@ -69,7 +88,7 @@ function disk(on: Parameters<Parameters<typeof test>[1]>[1], files: Record<strin
   on('fs.list', () => ({ value: ['monkey', 'flock', 'black-hole', 'octopus', 'squid', 'eris'].map(name => ({ name, kind: 'dir' as const, size: 0, mtimeMs: 0, isLink: false })) }))
   const file = (path: string) => {
     if (path.endsWith('/ascii/monkey/skin.json')) return JSON.stringify(SKIN)
-    if (/\/ascii\/(flock|black-hole|octopus|squid|eris)\//.test(path)) return path.endsWith('skin.json') ? JSON.stringify(path.includes('black-hole') ? HOLE : path.includes('octopus') ? OCTO : path.includes('/eris/') ? GODDESS : path.includes('squid') ? squid : FLOCK) : (/squid\/(idle|thinking)-64/.test(path) ? SWIM(Number(/-64-(\d)/.exec(path)?.[1] ?? 1) - 1, (squid as typeof SQUID).modes.idle.course) : /-64(-\d)?\.txt$/.test(path) ? (path.includes('/eris/') ? FILM : LONG) : CLOUD(40, 20)).join('\f')
+    if (/\/ascii\/(flock|black-hole|octopus|squid|eris)\//.test(path)) return path.endsWith('skin.json') ? JSON.stringify(path.includes('black-hole') ? HOLE : path.includes('octopus') ? OCTO : path.includes('/eris/') ? GODDESS : path.includes('squid') ? squid : FLOCK) : (/squid\/idle-64/.test(path) && 'faces' in (squid as typeof NYMPH).modes.idle ? facesOf(path) : /squid\/(idle|thinking)-64/.test(path) ? SWIM(Number(/-64-(\d)/.exec(path)?.[1] ?? 1) - 1, (squid as typeof SQUID).modes.idle.course) : /-64(-\d)?\.txt$/.test(path) ? (path.includes('/eris/') ? FILM : LONG) : CLOUD(40, 20)).join('\f')
     if (path.endsWith('.txt')) return FRAMES.join('\f')
     const name = Object.keys(files).find(f => path.endsWith(f))
     if (name) return files[name]!
@@ -609,6 +628,104 @@ test('an avatar with a picture for idle alone: that plays on through everything 
   expect([all.includes('!~.299'), all.includes('####')]).toEqual([true, false])
   expect((await avatar('tour eris')).text).toContain('about 8 seconds')
   await ui.unmount()
+})
+
+test('which face comes next: by a way while there is one, then by the flock to where she has not been for the longest, and each has its turn', () => {
+  // ten, as Eris has them
+  const ways = Object.fromEntries([[1, 2], [2, 3], [6, 7], [8, 9]].flatMap(([a, b]) => [[wayBetween(a!, b!), 1], [wayBetween(b!, a!), 1]]))
+  expect(nextFace(10, ways, [], Math.random)).toBe(0)
+  let state = 7
+  const random = () => (state = (state * 16807) % 2147483647) / 2147483647
+  const seen = [0], times = new Array<number>(10).fill(0)
+  let moves = 0, longest = 0
+  for (let i = 0; i < 2000; i++) {
+    const was = seen.at(-1)!, to = nextFace(10, ways, seen, random)
+    expect(to).not.toBe(was)
+    if (wayBetween(was, to) in ways) moves++
+    longest = Math.max(longest, seen.length - 1 - seen.lastIndexOf(to))
+    seen.push(to)
+    times[to]!++
+  }
+  // four in ten of all changes are ways, none of them is seen much more or less than any other, and none stays away for long
+  expect(moves / 2000).toBeGreaterThan(0.35)
+  expect(Math.min(...times)).toBeGreaterThan(140)
+  expect(Math.max(...times)).toBeLessThan(280)
+  // from another state no way leads there: it is another one than she was in when she left
+  for (let i = 0; i < 200; i++) expect(nextFace(10, ways, seen.slice(0, 40 + i), random, true)).not.toBe(seen[39 + i]!)
+  expect(nextFace(2, {}, [0, 1], Math.random)).toBe(0)
+})
+
+test('an avatar with several faces goes from one to another by itself: by a way drawn beforehand where there is one, or as a flock', { timeoutMs: 60000 }, async ($, on) => {
+  const clock = pane($, on, NYMPH)
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const avatar = (args: string) => $.command.run({ command: 'avatar', args, origin: { kind: 'composer' }, presentation: { isFullscreen: true, columns: 120 } })
+  const pass = async (ms: number) => {
+    for (let t = 0; t < ms; t += 50) {
+      await clock.advance(50)
+      await clock.settle()
+    }
+  }
+  await pass(500)
+  await avatar('squid')
+  await pass(6000)
+  const hold = steady()
+  let up = hold(await layersOf(ui))
+  const faceOf = (svg: string) => [...'PQRS'].filter(c => svg.includes(c.repeat(4))).join('')
+  const been = [faceOf(up.map(l => l.svg).join(''))]
+  expect(been).toEqual(['P'])
+  const kinds: string[] = []
+  for (let k = 0; k < 6; k++) {
+    const before = changes(up)
+    let t = 0
+    for (; t < 40_000 && changes(up).every(c => before.includes(c)); t += 50) {
+      await pass(50)
+      up = hold(await layersOf(ui))
+    }
+    // it has been on for a while, and the next one does come
+    expect([t > 3000, t < 26_000]).toEqual([true, true])
+    const own = up.filter(l => !before.includes(l.id.split('-')[0]!)), flies = own.filter(l => l.svg.includes('style(--g:1)'))
+    // (birds are signs of her shade; on a way there are none but hers)
+    const birds = flies.some(l => [...l.svg.matchAll(/<text[^>]*>([^<]*)/g)].some(([, x]) => /[;:=!~]/.test(x!)))
+    const lands = faceOf(own.filter(l => !flies.includes(l)).map(l => l.svg).join(''))
+    expect(lands.length).toBe(1)
+    kinds.push([been.at(-1), lands].sort().join('') === 'QR' ? 'way' : 'flock')
+    // on a way she is there all the time, whole, and never away as birds
+    expect(birds).toBe(kinds.at(-1) === 'flock')
+    for (const l of own) expect(l.svg.length).toBeLessThan(131_072)
+    been.push(lands)
+    await pass(4000)
+    up = hold(await layersOf(ui))
+  }
+  expect(new Set(been).size).toBe(4)
+  expect(kinds.includes('way') && kinds.includes('flock')).toBe(true)
+  // to another state from there, and back: another face again
+  await avatar('show thinking')
+  await pass(9000)
+  await avatar('show off')
+  await pass(9000)
+  const now = await layersOf(ui)
+  const back = faceOf(now.filter(l => l.id.split('-')[0] === changes(now).at(-1) && !l.svg.includes('style(--g:1)')).map(l => l.svg).join(''))
+  expect(back.length).toBe(1)
+  expect(back).not.toBe(been.at(-1))
+  await ui.unmount()
+})
+
+test('a way from face to face: every frame of it is whole, written once, and the shade over the face it leaves goes with that', { timeoutMs: 20000 }, () => {
+  const look = { background: '#04110b', ink: '#bdf7c8', mid: '', faint: '', ramp: null, glow: 0.25 }
+  const frames = BETWEEN(1, 2), film = FACE(1)
+  asideDrawings(film, [STRAND], { intro: [], loop: film.map((_, i) => i) }, 1000 / 30, look, { begin: 0 }, undefined, undefined, PLACES(1).water)
+  const signs = (svg: string) => [...svg.matchAll(/<text[^>]*>([^<]*)/g)].reduce((n, [, s]) => n + s!.replace(/\s/g, '').length, 0)
+  for (const limit of [130_000, 60_000]) {
+    const all = wayDrawings(frames, 1000 / 30, look, 4000, WAY.after, { of: film, water: PLACES(1).water, since: 9000 }, limit).map(d => d(500))
+    for (const svg of all) {
+      expect(svg.length).toBeLessThanOrEqual(limit)
+      expect(svg).toMatch(/^<svg/)
+    }
+    expect(all.reduce((n, s) => n + signs(s), 0)).toBeGreaterThan(0)
+    // the shade is in one of them alone, and fades
+    expect(all.filter(s => s.includes('id="v"')).length).toBe(1)
+  }
 })
 
 test('a course: it goes on from round to clip to round without a break, now one way and now the other, also from idle to thinking', { timeoutMs: 60000 }, async ($, on) => {

@@ -15,10 +15,12 @@
 // caller lets other work run between steps.
 
 export const DENSITY = ' .,-~:;=!*#$@'
-/** How dark a character is, 0 to 12: its place in DENSITY. The raised dot is as faint as the low one; any other counts as middling. */
+/** Signs that are not in DENSITY, and the one there that fills about as much of its place. (With `o` for a middling one, a face written in it was dark in the air, and lit up as it landed.) */
+const LIKE: Record<string, number> = { '\u00b7': 1, '"': 8, '^': 8, '+': 9, x: 9, o: 10, '%': 10 }
+/** How dark a character is, 0 to 12: its place in DENSITY, or that of the one it is most like; any other counts as middling. */
 export const shadeOf = (ch: string) => {
   const d = DENSITY.indexOf(ch)
-  return d >= 0 ? d : ch === '\u00b7' ? 1 : 6
+  return d >= 0 ? d : LIKE[ch] ?? 6
 }
 const CODES = Uint16Array.from(DENSITY, ch => ch.charCodeAt(0))
 const CW = 6 // a character cell, in a loop drawing's own units: 10px font, 0.6em wide
@@ -282,11 +284,13 @@ function unborn(cs: ReturnType<typeof cells>, n: number, hole: { x: number; y: n
 /** Each character's shade, by its code. */
 const SHADE = (() => {
   const t = new Int8Array(256).fill(6)
-  for (let i = 0; i < DENSITY.length; i++) t[DENSITY.charCodeAt(i)] = i
-  t[0xb7] = 1
+  for (let i = 0; i < 256; i++) t[i] = shadeOf(String.fromCharCode(i))
   t[32] = 0
   return t
 })()
+
+/** Which characters are none of a flock's. */
+const STRANGE = Uint8Array.from({ length: 256 }, (_, i) => +(String.fromCharCode(i) in LIKE))
 
 /** The shade of a placed frame's character in a cell (0 where it has none). */
 function shadeIn(p: Placed, r: number, c: number) {
@@ -882,6 +886,8 @@ export function* flight(a: Placed, b: Placed, count: number, style: FlightStyle,
       const w = smoother(near === was ? (f - up) / FRAYS : (T - down - f) / MELTS)
       for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) acc[r * cols + c] = acc[r * cols + c]! * w + shadeAt(near, gx0 + (c + 0.5 + c0) * cellW, gy0 + (r + 0.5 + r0) * cellH) * (1 - w)
     }
+    // Some of a picture's signs are none of a flock's (see LIKE). Near the ground they turn up where they belong, once it is about as light there: or her face came in too bright, and went dimmer as it landed.
+    const own = hole ? null : f - up < 2 * FRAYS ? was : T - down - f < 2 * MELTS ? will : null
     const lines: string[] = []
     const codes = new Uint16Array(cols)
     for (let r = 0; r < rows; r++) {
@@ -890,6 +896,10 @@ export function* flight(a: Placed, b: Placed, count: number, style: FlightStyle,
         const val = acc[r * cols + c]!
         const d = val < 0.5 ? 0 : val >= 11.5 ? 12 : Math.round(val)
         codes[c] = CODES[d]!
+        if (own && d > 6) {
+          const sign = own.lines[Math.floor((gy0 + (r + 0.5 + r0) * cellH - own.oy) / (CH * own.s))]?.charCodeAt(Math.floor((gx0 + (c + 0.5 + c0) * cellW - own.ox) / (CW * own.s))) ?? 32
+          if (STRANGE[sign] && Math.abs(SHADE[sign]! - d) < 2) codes[c] = sign
+        }
         if (d) end = c + 1
       }
       lines.push(end ? String.fromCharCode.apply(null, codes.subarray(0, end) as unknown as number[]) : '')
