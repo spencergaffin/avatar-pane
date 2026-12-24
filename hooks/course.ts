@@ -129,7 +129,8 @@ export function pictures({ parts }: Leg, course: Course, length: number) {
   const seen = new Set<number>()
   let n = 0
   for (const p of parts) {
-    if (p.file >= course.rounds) n += seen.has(-1 - p.file * 2 - (p.flip ? 1 : 0)) ? 0 : p.n
+    const still = course.clips[p.file - course.rounds]?.kind === 'hide' ? Math.max(0, p.n - HIDDEN_FROM - HIDDEN_TO) : 0
+    if (p.file >= course.rounds) n += seen.has(-1 - p.file * 2 - (p.flip ? 1 : 0)) ? 0 : p.n - Math.floor((still * 2) / 3)
     if (p.file >= course.rounds) seen.add(-1 - p.file * 2 - (p.flip ? 1 : 0))
     else for (let k = p.at; k < p.at + p.n; k++) seen.add((p.file * 2 + (p.flip ? 1 : 0)) * length + (k % length))
   }
@@ -249,8 +250,17 @@ export function wander(course: Course, hide: number, { round, into, flip }: Leg,
   const shows = (way: number[]) => way.some(i => faces(course, course.clips[i]!.to))
   if (!trips.some(shows)) about = false
   const those = trips.filter(way => shows(way) === about)
-  const trip = any(those.length ? those : trips), touch = any(about ? [] : index(['touch'], round))
-  let leg: Leg = { parts: [], round, into, flip }, n = 0, last: 'trip' | 'touch' | null = null, touched = -Infinity
+  const hides = Array.from({ length: HIDDEN[about ? 'about' : 'side'] }, () => HIDES.again + 60 * S * random())
+  const { leg, clips } = roams(course, hide, { parts: [], round, into, flip }, { trip: any(those.length ? those : trips), touch: any(about ? [] : index(['touch'], round)) }, hides, length, ms, random)
+  return { leg: { ...leg, again: 0 }, clips }
+}
+
+/** What it does from its round, over and over: goes off over some clips and comes back; feels the side; a little work with its arms. */
+type Ways = { trip?: number[]; touch?: number; work?: number; /** Whether it takes its time where it faces us. */ stays?: boolean }
+
+/** Some of its `ways` one after another by chance, until it hides, and so on: after so many ms each time (`hides`). It begins and ends on the round where it can hide. */
+function roams(course: Course, hide: number, leg: Leg, { trip, touch, work, stays }: Ways, hides: number[], length: number, ms: number, random: () => number): { leg: Leg; clips: { clip: number; at: number }[] } {
+  let n = 0, last: 'trip' | 'touch' | 'work' | null = null, touched = -Infinity
   const clips: { clip: number; at: number }[] = []
   /** Goes on with a clip, once it has been on its round for so long at the least. */
   const then = (clip: number, wait: number) => {
@@ -260,23 +270,91 @@ export function wander(course: Course, hide: number, { round, into, flip }: Leg,
     n += at + course.clips[clip]!.n
   }
   const some = ([least, most]: readonly [number, number]) => least + (most - least) * random()
-  for (let k = 0; k < HIDDEN[about ? 'about' : 'side']; k++) {
-    const began = n, until = n + (HIDES.again + 60 * S * random()) / ms
+  for (const soon of hides) {
+    const began = n, until = n + soon / ms
     for (;;) {
       const wait = some(STAYS.rest)
       const goes: number = trip ? (last === 'trip' ? 1.6 : 3) : 0
       // (once at the least each time between two hidings)
       const feels: number = touch === undefined || (n - touched) * ms < TOUCHES ? 0 : last === 'trip' && touched < began ? 100 : 4
-      if (n + wait / ms >= until || !(goes + feels)) break
-      last = random() * (goes + feels) < goes ? 'trip' : 'touch'
+      const works: number = work === undefined || last === 'work' ? 0 : 1.5
+      if (n + wait / ms >= until || !(goes + feels + works)) break
+      const by = random() * (goes + feels + works)
+      last = by < goes ? 'trip' : by < goes + feels ? 'touch' : 'work'
       // (away from its round only until the next clip there: that is all there is of the others)
-      if (last === 'trip') trip!.forEach((i, j) => then(i, j ? 5 * S : wait))
-      else then(touch!, wait)
+      if (last === 'trip') trip!.forEach((i, j) => then(i, !j ? wait : stays && faces(course, leg.round) ? some(STAYS.facing) : 5 * S))
+      else then(last === 'touch' ? touch! : work!, wait)
       if (last === 'touch') touched = n
     }
     then(hide, Math.max(STAYS.rest[0], (until - n) * ms))
   }
-  return { leg: { ...leg, again: 0 }, clips }
+  return { leg, clips }
+}
+
+/** So many different pictures there may be in all that it lands with: some 40 drawings, and most often 30 to 35. */
+export const LANDS = 1980
+
+/**
+ * All of a rest, for it to land with (`leg`: the round it lands on, and where): it swims about, hides when that is due, and goes on from there again and
+ * again. So from the moment it has landed until it hides, nothing has to take over from anything else, which would be some pictures early or
+ * late, and show, however calm the moment. (While it hides it doesn't: then a long swim takes over, see `goFar` in register.tsx.) What it does is
+ * another choice of things each time: with all of them in one it would be too much. `n`: how many different pictures it has. Null where there is nothing to hide in.
+ */
+export function resting(course: Course, leg: Leg, length: number, ms: number, random: () => number, tries = TRIES): { leg: Leg; clips: { clip: number; at: number }[]; n: number } | null {
+  const any = <T,>(of: T[]): T | undefined => of[Math.floor(random() * of.length)]
+  const some = (from: number, to: number, ...kinds: Clip['kind'][]) => course.clips.flatMap((c, i) => (c.from === from && c.to === to && kinds.includes(c.kind) ? [i] : []))
+  const rounds = Array.from({ length: course.rounds }, (_, k) => k)
+  let least: { leg: Leg; clips: { clip: number; at: number }[]; n: number } | null = null
+  for (let k = 0; k < tries; k++) {
+    const hide = any(rounds.flatMap(r => some(r, r, 'hide')))
+    if (hide === undefined) return null
+    const { from, into } = course.clips[hide]!, clips: { clip: number; at: number }[] = []
+    let on = leg
+    if (on.round !== from) {
+      // straight there, or now and then by way of another
+      const way = any([[], [], [], ...rounds.filter(r => r !== from && r !== on.round).map(r => [r])].map(by => [on.round, ...by, from]).flatMap(by => {
+        const legs = by.slice(1).map((to, i) => some(by[i]!, to, 'link', 'turn', 'face'))
+        return legs.every(l => l.length) ? [legs.map(l => any(l)!)] : []
+      }))
+      if (!way) return null
+      way.forEach((clip, i) => {
+        // (where it faces us, it has landed as long before that as it is to stay: see `goesFrom`)
+        const [a, b] = i ? STAYS.busy : STAYS.rest, waits = Math.round((faces(course, on.round) ? STAYS.facing[0] : a + (b - a) * random()) / ms)
+        on = after(course, on, clip, waits + wrapped(course.clips[clip]!.at - on.into - waits, length))
+        clips.push({ clip, at: lengthOf(on) - course.clips[clip]!.n })
+      })
+    }
+    // (what goes on again and again begins where it comes out of hiding, to end there as well)
+    const waits = wrapped(into - on.into, length)
+    if (waits) on = { ...on, parts: [...on.parts, { file: from, at: on.into, n: waits, flip: on.flip }], into }
+    const n = lengthOf(on)
+    // off to another round and back: the other way round for a while, or facing us
+    const trips = rounds.flatMap(r => (r === from ? [] : some(from, r, 'turn', 'face').flatMap(i => some(r, from, 'turn', 'link').map(j => [i, j]))))
+      .filter(way => way.filter(i => course.clips[i]!.kind === 'turn').length % 2 === 0)
+    const about = trips.filter(([i]) => faces(course, course.clips[i!]!.to)), side = trips.filter(way => !about.includes(way))
+    const ways: Ways = { trip: random() < GOES ? any(random() < 0.5 ? about : side) : undefined, stays: true }
+    if (!ways.trip || random() < 0.5) ways.touch = any(some(from, from, 'touch'))
+    if (random() < 0.5) ways.work = any(some(from, from, 'push', 'tread'))
+    const all = roams(course, hide, { ...on, parts: [] }, ways, [HIDES.first + 40 * S * random() - n * ms], length, ms, random)
+    const whole = { leg: { ...all.leg, parts: [...on.parts, ...all.leg.parts], again: n }, clips: [...clips, ...all.clips.map(c => ({ ...c, at: c.at + n }))] }
+    const much = pictures(whole.leg, course, length)
+    if (!least || much < least.n) least = { ...whole, n: much }
+    if (much <= LANDS) break
+  }
+  return least
+}
+/** From where on such a round it is to go on into the one in which it can hide: so long before that it lands on it, in frames, that all of it isn't too much. */
+export const goesFrom = (course: Course, round: number, ms: number) => {
+  const hides = restsOn(course, () => 1, 0)
+  const clip = course.clips.find(c => c.from === round && c.to === hides && round !== hides && (c.kind === 'link' || c.kind === 'turn'))
+  return clip && { frame: clip.at, least: STAYS.facing[0] / ms, most: STAYS.facing[0] / ms + 90 }
+}
+/** How often it goes off and comes back in such a rest, of 1. */
+const GOES = 0.75
+/** The rounds for such a rest to begin on: the one in which it can hide, or that in which it faces us, as often as `often` says (of 1). (Any other would be more to send.) */
+export const restsOn = (course: Course, random: () => number, often: number = FACES.any) => {
+  const hides = course.clips.find(c => c.kind === 'hide' && c.from === c.to)?.from, about = course.clips.find(c => c.kind === 'face')?.to
+  return about !== undefined && random() < often ? about : hides
 }
 
 /** Of a clip in which it hides: from which frame on, and until how many before its end, it lies so still that every third picture does. */
@@ -314,11 +392,11 @@ function apart(a: string, b: string) {
   }
   return n
 }
-/** A frame of a round to land on: of some taken by chance, the one about which it moves the most. */
-export function lively(round: string[], random: () => number) {
+/** A frame of a round to land on: of some taken by chance, the one about which it moves the most. `before`: not long before this frame of it. */
+export function lively(round: string[], random: () => number, before?: { frame: number; least: number; most: number }) {
   let best = 0, most = -1
   for (let k = 0; k < 8; k++) {
-    const at = Math.floor(random() * round.length)
+    const at = before ? wrapped(Math.round(before.frame - before.least - (before.most - before.least) * random()), round.length) : Math.floor(random() * round.length)
     const moved = apart(round[(at + round.length - 15) % round.length]!, round[(at + 30) % round.length]!)
     if (moved > most) [best, most] = [at, moved]
   }

@@ -1,5 +1,5 @@
 import { expect, mock, test } from 'claude-code/testing'
-import { after, ahead, anyRound, between, choose, faces, FACES, GLIDE, glided, hunting, leaves, lengthOf, lively, mirror, shown, since, thrown, wander, type Clip, type Course, type Leg, stretch, pictures } from '../hooks/course'
+import { after, ahead, anyRound, between, choose, faces, FACES, GLIDE, glided, hunting, leaves, lengthOf, lively, mirror, shown, since, thrown, wander, resting, LANDS, type Clip, type Course, type Leg, stretch, pictures } from '../hooks/course'
 import { chance, dance, storm, twist } from '../hooks/dance'
 import { COMES, DENSITY, finish, LONG as LONG_FLIGHT, murmuration, shadeOf, shift, type End } from '../hooks/murmur'
 import { apartStill, arrange, AWAY, flightDrawings, FRAME, loopDrawings, OVER, placeLoop, shiftDrawings, type Placed } from '../hooks/svg'
@@ -526,7 +526,7 @@ test('a state seen once and then going round: "idle" waits until its first part 
   // up with it, a flight, and all the 200 frames that are seen once
   const took = idle!.t - done!.t
   expect(took).toBeGreaterThan(900 + 2600 + 200 * 33.4)
-  expect(took).toBeLessThan(900 + 2600 + 200 * 33.4 + 800 + 3000) // (done itself may have waited for a calm moment)
+  expect(took).toBeLessThan(900 + 2600 + 200 * 33.4 + 800 + 3000 + 1200) // (done itself may have waited for a calm moment, and a whole rest takes a while longer to work out)
   await ui.unmount()
 })
 
@@ -710,6 +710,27 @@ test('a course, at rest for long: a swim that hides, turns and feels the side ov
   }
 })
 
+test('a rest, for it to land with: it hides when that is due, goes on again and again from there, and is not too much', () => {
+  const ms = 1000 / 30, random = chance(5), course: Course = { ...FAR, clips: [...FAR.clips, { kind: 'face', n: 50, from: 0, at: 30, to: 1, into: 20 }, { kind: 'link', n: 50, from: 1, at: 90, to: 0, into: 40 }] }
+  const kinds = new Set<string>()
+  for (let k = 0; k < 60; k++) {
+    const { leg, clips, n } = resting(course, { parts: [], round: k % 2, flip: k % 3 === 0, into: (k * 37) % 300 }, 300, ms, random)!
+    const long = lengthOf(leg), what = clips.map(c => course.clips[c.clip]!.kind)
+    what.forEach(kind => kinds.add(kind))
+    expect(what.filter(kind => kind === 'hide').length).toBe(1)
+    expect(what.at(-1)).toBe('hide')
+    expect(clips.at(-1)!.at * ms).toBeGreaterThan(209_000)
+    expect(clips.at(-1)!.at * ms).toBeLessThan(300_000)
+    expect(n).toBeLessThan(LANDS + 1)
+    // it lands where it was to, and from its end it goes on as it did the first time, in one flow, also the same way round
+    expect(shown(course, leg, 0, 300)).toEqual({ file: k % 2, frame: (k * 37) % 300, flip: k % 3 === 0 })
+    expect(shown(course, leg, long, 300)).toEqual(shown(course, leg, leg.again!, 300))
+    expect([leg.round, leg.into, leg.flip]).toEqual(Object.values(shown(course, leg, leg.again!, 300)))
+    for (const { clip, at } of clips) expect([shown(course, leg, at, 300).file, shown(course, leg, at, 300).frame, (shown(course, leg, at - 1, 300).frame + 1) % 300]).toEqual([2 + clip, 0, course.clips[clip]!.at])
+  }
+  expect([...kinds].sort()).toEqual(['face', 'hide', 'link', 'touch', 'turn'])
+})
+
 test('at rest for long, it is sent a swim that goes on by itself: hiding, turning and feeling the side, with nothing more from here', { timeoutMs: 60000 }, async ($, on) => {
   const clock = pane($, on, { ...SQUID, modes: Object.fromEntries(Object.entries(SQUID.modes).map(([k, m]) => [k, 'course' in m ? { ...m, course: FAR } : m])) })
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
@@ -728,6 +749,11 @@ test('at rest for long, it is sent a swim that goes on by itself: hiding, turnin
   // (the files of its course: A and B the rounds, C and D the turns there and back, E the touch, F where it hides)
   const has = (svg: string) => [...new Set([...svg.matchAll(/>\s*(?:([A-F])\d{3}|\d{3}([A-F]))/g)].map(m => (m[1] ?? m[2])!))].sort().join('')
   const far = updates.filter(u => has(u.svg) === 'ABCDEF')
+  // it lands with all that it does until it has hidden for the first time: until then nothing takes over from anything, as that might show
+  const landed = updates.findIndex(u => /[A-F]/.test(has(u.svg)))
+  expect(has(updates[landed]!.svg)).toContain('F')
+  expect(updates[landed + 1]!.t - updates[landed]!.t).toBeGreaterThan(200_000)
+  expect(updates[landed + 1]).toBe(far.find(u => u !== updates[landed])!)
   // by the time the machine this runs on may go to sleep it has one, and one after another comes for as long as it doesn't
   expect(far[0]!.t).toBeLessThan(330_000)
   expect(far.length).toBeGreaterThan(1)
@@ -1320,11 +1346,14 @@ test('what takes over from something else comes in over it, and at its end goes 
   for (const [svg, end] of [[loop!(1000), null], [flown!(1000), 1600]] as const) {
     const whole = Number(/#f\{animation:f ([\d.]+)ms/.exec(svg)![1])
     const list = shows(svg).map(([at, css]) => [Math.round((Number(at) / 100) * whole), css])
-    expect(list).toContainEqual([1000, 'opacity:0.001;~'])
-    expect(list).toContainEqual([1000 + OVER, 'opacity:1'])
+    // (until shortly before that it waits off to the side, where it costs nothing)
+    expect(list[0]).toEqual([0, 'opacity:0.001;transform:translateX(1160px)'])
+    expect(list[1]).toEqual([400, 'opacity:0.001;transform:translateX(0px)'])
+    expect(list).toContainEqual([1000, 'opacity:0.001;transform:translateX(0px);~'])
+    expect(list).toContainEqual([1000 + OVER, 'opacity:1;transform:translateX(0px)'])
     if (end) {
-      expect(list).toContainEqual([end - AWAY, 'opacity:1;~'])
-      expect(list).toContainEqual([end, 'opacity:0'])
+      expect(list).toContainEqual([end - AWAY, 'opacity:1;transform:translateX(0px);~'])
+      expect(list).toContainEqual([end, 'opacity:0;transform:translateX(0px)'])
     }
   }
   // under a flight it is there all at once: what covers it hides that

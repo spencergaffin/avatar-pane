@@ -346,7 +346,15 @@ export const later = (ms: number, gone?: number) =>
 export const FAINT = 0.001
 
 /**
- * Something that turns up all at once `ms` after the drawing's start. Until then it is in its place
+ * How long before it turns up something is in its place, in ms. Until then it waits past the edge of the box: what lies over the rest, however faint, is
+ * worked out anew with every picture, glow and all, and with four at a time a big pane fell from 30 pictures a second to 15 (what is covered, or off to the
+ * side, costs nothing).
+ */
+const NEAR = 600
+const here = 'transform:translateX(0px)'
+
+/**
+ * Something that turns up all at once `ms` after the drawing's start. For a while before that (see NEAR) it is in its place
  * all the same, too faint to make a difference to any color. For the browser that makes all the
  * difference: before it goes over to a page with something new in it, it paints what is there to be
  * seen, and until it has, what was on screen goes on moving. What is hidden, or see-through, it goes
@@ -357,7 +365,7 @@ export const FAINT = 0.001
 export function faint(id: string, ms: number, until = 0): string {
   if (ms <= 0) return ''
   const whole = Math.max(until, ms + 2500)
-  return `#${id}{animation:${id} ${fx(whole, 1)}ms step-end both}@keyframes ${id}{0%{opacity:${FAINT}}${fx((ms / whole) * 100, 4)}%,to{opacity:1}}`
+  return `#${id}{animation:${id} ${fx(whole, 1)}ms step-end both}@keyframes ${id}{0%{opacity:${FAINT};transform:translateX(${ASIDE}px)}${fx((Math.max(0.1, ms - NEAR) / whole) * 100, 4)}%{opacity:${FAINT};${here}}${fx((ms / whole) * 100, 4)}%,to{opacity:1;${here}}}`
 }
 
 /**
@@ -372,7 +380,7 @@ export const AWAY = 200
 /** Something that turns up as `faint` has it, but comes in over what is there (see OVER); and goes again until `end`, if it has one (see AWAY). */
 function over(id: string, ms: number, end?: number): string {
   const whole = (end ?? ms + OVER) + 2500, at = (t: number) => `${fx((t / whole) * 100, 4)}%`
-  return `#${id}{animation:${id} ${fx(whole, 1)}ms step-end both}@keyframes ${id}{0%{opacity:${FAINT}}${at(ms)}{opacity:${FAINT};animation-timing-function:linear}${at(ms + OVER)}${end === undefined ? ',to{opacity:1}' : `{opacity:1}${at(Math.max(ms + OVER, end - AWAY))}{opacity:1;animation-timing-function:linear}${at(end)},to{opacity:0}`}}`
+  return `#${id}{animation:${id} ${fx(whole, 1)}ms step-end both}@keyframes ${id}{0%{opacity:${FAINT};transform:translateX(${ASIDE}px)}${at(Math.max(0.1, ms - NEAR))}{opacity:${FAINT};${here}}${at(ms)}{opacity:${FAINT};${here};animation-timing-function:linear}${at(ms + OVER)}${end === undefined ? `,to{opacity:1;${here}}` : `{opacity:1;${here}}${at(Math.max(ms + OVER, end - AWAY))}{opacity:1;${here};animation-timing-function:linear}${at(end)},to{opacity:0;${here}}`}}`
 }
 
 /** A root that is see-through around what it draws, laid out in the pane's box. */
