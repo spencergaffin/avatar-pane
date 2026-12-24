@@ -104,6 +104,9 @@ export type FlightStyle = {
   /** How strongly waves of crowding roll through the flock, in CSS pixels, and how far apart they are. */
   pulse: number
   pulseLength: number
+  /** So many times the whole flock goes round, the middle of it first, before it lands (negative: the other way), in as many arms as `arms`. */
+  whirl?: number
+  arms?: number
   seed: number
 }
 
@@ -147,6 +150,12 @@ export function figure(id: number): FlightStyle {
     waveAngle: base.sway ? (side > 0 ? Math.PI : 0) : base.waveAngle,
     seed: base.seed + id,
   }
+}
+
+/** The same figure as one whirl of smoke: on its way the whole flock goes round so many times more, this way or that, in two arms or three, softer, and with longer trails. */
+export function whirled(id: number, times: number): FlightStyle {
+  const f = figure(id)
+  return { ...f, whirl: times * (Math.floor(id / 2) % 2 ? 1 : -1), arms: 2 + (id % 2), turn: f.turn * 0.4, sway: f.sway * 0.5, swirl: f.swirl * 1.15, blot: 1.9, trail: 4, trailGap: 0.02 }
 }
 
 /**
@@ -194,6 +203,15 @@ export function birth(n: number): Birth {
     default:
       return { ...base, first: r(4) < 0.5 ? 'near' : 'far', over: 0.5, wind: way * (2.4 + 1.4 * r(3)), reach: 40 * r(6) }
   }
+}
+
+/** A whirl is wider than it is high, by so much, as the box is; and its rim sets off so much later than its middle, as a share of the time in the air. */
+const ROUND = 1.2, WINDS = 0.12
+/** From 0 to 1 at one pace, but for the first and the last 0.34 of the way, over which it gets under way and comes to rest. */
+const evenly = (t: number, soft = 0.34) => {
+  const way = (x: number) => (x < soft ? x ** 3 / soft ** 2 - x ** 4 / (2 * soft ** 3) : x - soft / 2)
+  const whole = 1 - soft
+  return t < 0.5 ? way(t) / whole : 1 - way(1 - t) / whole
 }
 
 // ---- the birds ----
@@ -735,6 +753,8 @@ export function* flight(a: Placed, b: Placed, count: number, style: FlightStyle,
     const kx = 1 + style.spread * body
     const ky = 1 + style.spreadY * body
     const cos = Math.cos(style.turn * body), sin = Math.sin(style.turn * body)
+    // a whirl: how far round the middle of it is, and how much of one it is just now
+    const whirl = (style.whirl ?? 0) * 2 * Math.PI, wound = whirl ? Math.sin(Math.PI * smoother(air)) ** 2 : 0
     const lift = style.lift * body
     const sway = style.sway * body
     const swirl = style.swirl * body * 0.35
@@ -772,7 +792,15 @@ export function* flight(a: Placed, b: Placed, count: number, style: FlightStyle,
         x = hole.x + hx * c - hy * s + Math.cos(born.aim) * off
         y = hole.y + hx * s + hy * c + Math.sin(born.aim) * off
       }
-      const rx = (x - cx) * kx, ry = (y - cy) * ky
+      let rx = (x - cx) * kx, ry = (y - cy) * ky
+      if (whirl) {
+        // The nearer to the middle, the sooner it is under way: so it winds up into arms, and by the time it lands all of it has come round.
+        const far = Math.hypot(rx, ry * ROUND), late = Math.min(1, far / 300) * WINDS, t = Math.max(0, Math.min(1, (air - 0.07 - late) / (0.92 - WINDS)))
+        const on = Math.atan2(ry * ROUND, rx) + whirl * evenly(t)
+        const a = on + wound * 0.34 * Math.sin(style.arms! * on - Math.sign(whirl) * (far / 42)), r = far * (1 - 0.4 * wound)
+        rx = r * Math.cos(a)
+        ry = (r * Math.sin(a)) / ROUND
+      }
       x = cx + rx * cos - ry * sin + sway
       y = cy + rx * sin + ry * cos + lift
       if (swirl) {
@@ -896,12 +924,14 @@ const OUT = 2 // frames
 export const COMES = OUT * MS
 /** The frames on the ground at each end of a flight that is `T` frames long: a longer one has no more of them, it is longer in the air. */
 const grounded = (T: number) => Math.round(GROUND * Math.min(T, COUNT - 1))
+/** When a flight of the usual length lands, in ms. */
+export const USUAL = (COUNT - 1 - grounded(COUNT - 1)) * MS
 
 /**
  * Works out the `id`-th flight from whatever `from` shows to a loop; out of a hole, it is the `births`-th birth. A generator, as `flight` is.
  * `signs`: what is behind the one and the other is written in (see `behind` in skins.ts).
  */
-export function* murmuration(from: End, to: End, id: number, box: Box, births = id, count = COUNT, signs: { from?: string; into?: string } = {}): Generator<void, Flight, void> {
+export function* murmuration(from: End, to: End, id: number, box: Box, births = id, count = COUNT, signs: { from?: string; into?: string } = {}, whirls = 0): Generator<void, Flight, void> {
   const T = count - 1
   const down = grounded(T)
   // the middle of a frame's time, so that a frame that ends or begins just then is no question
@@ -911,7 +941,7 @@ export function* murmuration(from: End, to: End, id: number, box: Box, births = 
   const leaving = signs.from ? (k: number) => once(`a${k}`, () => parted(leaves(k), signs.from).before) : leaves
   const playing = signs.into ? (k: number) => once(`b${k}`, () => parted(comes(k), signs.into).before) : comes
   const still = standing(leaving(OUT), playing(down))
-  const frames = yield* flight(leaving(0), playing(0), count, figure(id), box, playing, leaving, birth(births))
+  const frames = yield* flight(leaving(0), playing(0), count, whirls ? whirled(id, whirls) : figure(id), box, playing, leaving, birth(births))
   for (let k = 1; k <= MORE; k++) frames.push(playing(-k))
   const lands = (T - down) * MS
   const length = (T + MORE - 1) * MS

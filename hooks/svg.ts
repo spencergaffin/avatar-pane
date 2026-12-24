@@ -8,7 +8,7 @@
 // apart from the page's main thread, so nothing the app is busy with can hold
 // them up (see `apart`).
 
-import type { Flares } from './skins'
+import type { Flares, Spot } from './skins'
 
 /** The most characters an Svg's source may have. */
 const CAP = 131_072
@@ -519,12 +519,12 @@ export function loopDrawings(frames: string[], play: Play, ms: number, look: Svg
  * started six seconds after the others, and from then on there was nothing at all to be seen for two seconds of every round, and the rest came in the wrong order.
  * Here nothing waits for anything: at the worst one piece is a little behind the one next to it (and those load one right after the other).
  */
-export function* asideSteps(frames: string[], areas: Area[], play: Play, ms: number, look: SvgLook, when: Plan, limit = SVG_LIMIT, flares?: Flares): Generator<void, Drawing[], void> {
+export function* asideSteps(frames: string[], areas: Area[], play: Play, ms: number, look: SvgLook, when: Plan, limit = SVG_LIMIT, flares?: Flares, water?: Spot[]): Generator<void, Drawing[], void> {
   const parts: Drawing[] = []
   let made = pieces.get(frames)
   if (!made || made.glow !== look.glow || made.areas !== areas) {
     const all: Piece[] = []
-    for (const piece of piecesOf(frames, areas, look)) {
+    for (const piece of piecesOf(frames, areas, look, water)) {
       all.push(piece)
       yield
     }
@@ -533,7 +533,9 @@ export function* asideSteps(frames: string[], areas: Area[], play: Play, ms: num
   const whole = (order: number[]): Turn[] => (order.length ? [{ part: 0, from: 0, to: order.length }] : [])
   for (const [k, { film, at }] of made.all.entries()) {
     const its: Play = at ? { intro: play.intro.map(i => at[i]!), loop: play.loop.map(i => at[i]!) } : { intro: [], loop: [0] }
-    parts.push(loopPart(film, its, { intro: whole(its.intro), loop: whole(its.loop) }, ms, look, when, { from: 0, to: film.strips.length, of: 1, nth: k }, 0))
+    // (light and shade drift over all but the last: that is the avatar itself)
+    if (water && k === made.all.length - 1) parts.push(tideOf(look, when))
+    parts.push(loopPart(film, its, { intro: whole(its.intro), loop: whole(its.loop) }, ms, look, when, { from: 0, to: film.strips.length, of: 1, nth: parts.length }, 0))
     yield
   }
   // (a piece too long for one drawing: then in turns after all)
@@ -553,6 +555,52 @@ function flareOf(frames: string[], { at, round, when: times }: Flares, ms: numbe
   const film: Film = { ...by, bare: true, strips: [''], own: { write: () => ({ still: '', strips: [''], veils: [veil] }), fill: () => [0] }, glow: lay.glow(look.glow * FLARE, [Math.min(...rs), Math.max(...rs) + 1, from, to]) }
   return loopPart(film, { intro: [], loop: [0] }, { intro: [], loop: [{ part: 0, from: 0, to: 1 }] }, ms, look, when, { from: 0, to: 1, of: 1, nth }, 0)
 }
+/**
+ * Light and shade that drift over what is behind an avatar, in the color of the background: so all that is ever to be seen of them is that the characters there
+ * grow fainter, and clearer again, as smoke thins out and thickens. They are soft wisps that rise and sway as they go, painted once and then only pushed along,
+ * and after `lasts` seconds they have come round, by so much `high`.
+ */
+const TIDE = { high: FRAME.height * 1.5, lasts: 42, sway: 52, wisps: 54, dark: 0.95, seed: 11 }
+/** How long they take to come up, once the loop has begun, in ms: until then all is as the flight left it. */
+const RISE = 3000
+/**
+ * How often in a second they move on, by a pixel or two. So soft as they are nobody sees that; but each time all the drawings of the pile are put together anew, and
+ * at 60 a second, in two lots that crossed each other, that halved how many pictures of the rest were shown.
+ */
+const TICKS = 8
+/** How often on their way they are told where to be, and where that is, each time. */
+const LEGS = 12
+const wayOf = (leg: number): [number, number] => [TIDE.sway * (0.7 * Math.sin((2 * Math.PI * leg) / LEGS) + 0.3 * Math.sin((4 * Math.PI * leg) / LEGS)), (-leg / LEGS) * TIDE.high]
+/** The wisps, and how they go, for a drawing in which the loop they belong to begins at a time; or as they are so many ms after that, `still`. */
+function tide(color: string, still?: number): Veil {
+  const { high, lasts, sway, wisps, dark, seed } = TIDE, W = FRAME.width + 2 * sway + 80
+  let last = seed * 7919
+  const r = () => ((last = (last * 16807) % 2147483647) - 1) / 2147483646
+  const all = Array.from({ length: wisps }, (_, i) => {
+    const large = i % 3 === 0, x = ((i * 0.618) % 1) * W - sway - 40, y = ((i + r()) / wisps) * high, rx = (large ? 105 : 58) * (0.7 + 0.7 * r()), ry = (large ? 44 : 22) * (0.7 + 0.7 * r())
+    const turn = -0.55 + 0.35 * Math.sin((2 * Math.PI * y) / high) + (r() - 0.5) * 0.8, o = dark * (0.5 + 0.5 * r()), c = Math.cos(turn), s = Math.sin(turn)
+    // (each again above and below, as far as it is ever to be seen)
+    return [-1, 0, 1, 2].map(n => y + n * high).filter(at => at > -rx && at < FRAME.height + high + rx)
+      .map(at => `<circle r="1" fill="url(#t)" fill-opacity="${fx(o, 2)}" transform="matrix(${fx(rx * c, 1)} ${fx(rx * s, 1)} ${fx(-ry * s, 1)} ${fx(ry * c, 1)} ${fx(x, 0)} ${fx(at, 0)})"/>`).join('')
+  }).join('')
+  const stops = [[0, 1], [0.35, 0.72], [0.7, 0.2], [1, 0]].map(([at, o]) => `<stop offset="${at}" stop-color="${color}" stop-opacity="${o}"/>`).join('')
+  if (still !== undefined) {
+    const leg = ((still / 1000 / lasts) * LEGS) % LEGS, part = leg % 1, [a, b] = [wayOf(Math.floor(leg)), wayOf(Math.floor(leg) + 1)], up = Math.max(0, Math.min(1, still / RISE))
+    return { svg: up ? `<radialGradient id="t">${stops}</radialGradient><g opacity="${fx(up * up * (3 - 2 * up), 2)}" transform="translate(${fx(a[0] + (b[0] - a[0]) * part, 1)} ${fx(a[1] + (b[1] - a[1]) * part, 1)})">${all}</g>` : '', css: '', plays: () => '' }
+  }
+  const keys = Array.from({ length: LEGS + 1 }, (_, i) => `${fx((i / LEGS) * 100, 3)}%{transform:translate(${wayOf(i).map(d => `${fx(d, 1)}px`).join()})}`).join('')
+  return {
+    svg: `<radialGradient id="t">${stops}</radialGradient><g id="j"><g id="k">${all}</g></g>`,
+    css: `@keyframes j{from{opacity:0}to{opacity:1}}@keyframes k{${keys}}`,
+    plays: begin => `#j{animation:j ${RISE}ms ease-in-out ${fx(begin, 1)}ms backwards}#k{animation:k ${lasts}s steps(${(lasts * TICKS) / LEGS}) ${fx(begin, 1)}ms infinite both}`,
+  }
+}
+/** That as a drawing by itself, to lie between what is behind the avatar and the avatar: with as little around it as can be, for all that costs once more. */
+function tideOf(look: SvgLook, when: Plan): Drawing {
+  const veil = tide(look.background)
+  return Object.assign((zero: number) => root(`<style>${veil.plays(zero + when.begin)}</style><style>${apart('z')}${veil.css}</style>`, '', `<g id="z">${veil.svg}</g>`), { seen: () => true })
+}
+
 /** How much stronger the glow of what flares up is. */
 const FLARE = 3
 
@@ -563,8 +611,8 @@ export const asideDrawings = (...of: Parameters<typeof asideSteps>): Drawing[] =
 type Piece = { film: Film; at?: number[] }
 const pieces = new WeakMap<string[], { glow: number; areas: Area[]; all: Piece[] }>()
 
-/** What stands still in the frames, and then what moves in each of the areas. */
-function* piecesOf(frames: string[], areas: Area[], look: SvgLook): Generator<Piece, void, void> {
+/** What stands still in the frames, and then what moves in each of the areas; and last, by itself, what stands still at the places `own`, if they are given. */
+function* piecesOf(frames: string[], areas: Area[], look: SvgLook, own?: Spot[]): Generator<Piece, void, void> {
   const split = frames.map(f => f.split('\n')), rows = split.reduce((n, ls) => Math.max(n, ls.length), 0), cols = split.reduce((n, ls) => ls.reduce((m, l) => Math.max(m, l.length), n), 0)
   const rest = Array.from({ length: rows }, (_, r) => [...(split[0]![r] ?? '').padEnd(cols)])
   const moving = areas.map(([r0, r1, c0, c1]) => {
@@ -578,7 +626,8 @@ function* piecesOf(frames: string[], areas: Area[], look: SvgLook): Generator<Pi
     return its
   })
   const lay = layOf(cols, rows), top = 6
-  const still = rest.map(l => l.join('').trimEnd()), c2 = centerOf([still.join('\n')])
+  const [mine, behind] = splitBy(rest.map(l => l.join('')), own ?? [])
+  const still = behind.map(l => l.trimEnd()), c2 = centerOf([rest.map(l => l.join('').trimEnd()).join('\n')])
   yield { film: { ...lay.by(c2), strips: [''], still: still.map((l, y) => scattered(l, c2, top + (y + 1) * LINE_H - 3)).join(''), glow: lay.glow(look.glow) } }
   for (const [k, its] of moving.entries()) {
     const area = areas[k]!, middle = centerOf(its.map(ls => ls.join('\n')))
@@ -586,6 +635,15 @@ function* piecesOf(frames: string[], areas: Area[], look: SvgLook): Generator<Pi
     const strips = [...nth.keys()].map(s => s.split('\n').map((l, y) => textLine(l, middle, top + (area[0] + y + 1) * LINE_H - 3)).join(''))
     yield { film: { ...lay.by(middle), bare: true, still: '', strips, glow: lay.glow(look.glow, area) }, at }
   }
+  if (own) yield { film: { ...lay.by(c2), bare: true, strips: [''], still: mine.map((l, y) => scattered(l, c2, top + (y + 1) * LINE_H - 3)).join(''), glow: lay.glow(look.glow) } }
+}
+
+/** What of some lines stands at the places given, and what elsewhere: both with spaces where the other is. */
+function splitBy(lines: string[], spots: Spot[]): [string[], string[]] {
+  const at = lines.map(() => [] as [number, number][])
+  for (const [r, c, n] of spots) at[r]?.push([c, c + n])
+  const part = (on: boolean) => lines.map((l, r) => (at[r]!.length ? [...l].map((ch, c) => (at[r]!.some(([a, b]) => c >= a && c < b) === on ? ch : ' ')).join('') : on ? '' : l))
+  return [part(true), part(false)]
 }
 
 /** The same a step at a time, for one of dozens of drawings: they take a while. */
@@ -770,7 +828,7 @@ function onCells(frames: Placed[], { s: size, ox, oy }: Placed): string[] {
  * from the takeoff, over whatever is under it, and out of sight at `end`. `bloom`: how wide its glow is, in pixels.
  * `behind`: what is behind the one it leaves goes softly, and what is behind the one it comes to is all there as it `lands`.
  */
-export function flightDrawings(frames: Placed[], ms: number, look: SvgLook, bloom: number, end: number, still?: Placed, limit = SVG_LIMIT, behind?: { from?: Placed; into?: Placed; lifts: number; lands: number }): Drawing[] {
+export function flightDrawings(frames: Placed[], ms: number, look: SvgLook, bloom: number, end: number, still?: Placed, limit = SVG_LIMIT, behind?: Behind): Drawing[] {
   if (still) {
     // on the cells of the loops it goes between, and drawn as they are: so what stands still is the very same in all three, to the pixel
     return allOf(partsOf(film(onCells(frames, still), look, still.lines), { intro: frames.map((_, i) => i), loop: [frames.length - 1] }, ms, look, { begin: 0, on: 0, letters: LETTERS.takeoff, end }, limit))
@@ -783,7 +841,7 @@ export function flightDrawings(frames: Placed[], ms: number, look: SvgLook, bloo
   })
   const f: Film = { strips, step: FRAME.height, fit: 1, place: 'scale(1)', inner: '', w: FRAME.width, h: FRAME.height, x0: 0, glow: glowOf(look.glow, bloom) }
   const last = frames.length - 1
-  const veils = behind ? veilsOf(behind, ms) : []
+  const veils = behind ? veilsOf(behind, ms, look.background) : []
   if (veils.length) {
     const seen = (i: number) => veils.filter(v => i >= v.since && i <= v.until)
     // Until it lifts off it is the one loop as it plays, and from where it is down on, the other: a drawing of its own each, in which what stands still is written
@@ -816,14 +874,19 @@ const VEIL = 1000
 /** Something that stands still in a flight, and only fades. `plays`: when, for a drawing that begins `at`. */
 type Veil = { svg: string; css: string; plays: (at: number) => string }
 
+/** What is behind the avatars that a flight goes between (see `Flight` in murmur.ts). `water`: light and shade drift over that of the first, but for these places, and have for so many ms at the takeoff. (They
+ * stand still for the second that it takes to go.) */
+type Behind = { from?: Placed; into?: Placed; lifts: number; lands: number; water?: { own: Spot[]; since: number } }
+
 /** What is behind the avatars that a flight goes between (see `flightDrawings`), if there is anything; written once in each drawing that has something of its time, from a frame to another. */
-function veilsOf({ from, into, lands }: { from?: Placed; into?: Placed; lands: number }, ms: number): (Veil & { since: number; until: number })[] {
+function veilsOf({ from, into, lands, water }: Behind, ms: number, color: string): (Veil & { since: number; until: number })[] {
   const one = (id: string, p: Placed | undefined, begins: number, [a, b]: [number, number], since: number, until: number) => {
-    const lines = p?.lines.map((l, y) => scattered(l, p.c2 ?? 0, (y + 1) * LINE_H - 3)).join('')
-    if (!lines) return []
-    const { s, ox, oy, c2 = 0 } = p!
+    if (!p?.lines.some(l => l.trim())) return []
+    const { s, ox, oy, c2 = 0 } = p, over = id === 'v' && water ? tide(color, water.since) : null
+    const drawn = (lines: string[]) => `<g class="H" transform="matrix(${fx(s, 6)} 0 0 ${fx(s, 6)} ${fx(ox + (c2 * CHAR_W * s) / 2, 2)} ${fx(oy, 2)})">${lines.map((l, y) => scattered(l, c2, (y + 1) * LINE_H - 3)).join('')}</g>`
+    const [mine, rest] = over ? splitBy(p.lines, water!.own) : [[], p.lines]
     return [{
-      svg: `<g id="${id}"><g class="H" transform="matrix(${fx(s, 6)} 0 0 ${fx(s, 6)} ${fx(ox + (c2 * CHAR_W * s) / 2, 2)} ${fx(oy, 2)})">${lines}</g></g>`,
+      svg: `<g id="${id}">${drawn(rest)}${over ? `<g class="H">${over.svg}</g>${drawn(mine)}` : ''}</g>`,
       css: `@keyframes ${id}{from{opacity:${a}}to{opacity:${b}}}`,
       plays: (at: number) => `#${id}{animation:${id} ${VEIL}ms ease-in-out ${fx(at + begins, 1)}ms both}`,
       since, until,
@@ -1223,7 +1286,7 @@ function loopPart(f: Film, play: Play, turnsIn: { intro: Turn[]; loop: Turn[] },
   // little longer, and not an empty box. (Too faint to see, it is there from the start: what fades and moves has to have something in it.)
   const inside =
     `<g id="z"><g id="f"><g id="a"><g id="b">${f.bare ? '' : `<g fill-opacity="${FAINT}">${backdrop(look.background)}</g><g class="H">${backdrop(look.background)}</g>`}` +
-    `<g transform="${f.place}"><g${f.glow ? ' filter="url(#g)"' : ''}><g>${drawn.still ? `<g class="H"${f.inner}>${drawn.still}</g>` : ''}${veils.map(v => v.svg).join('')}<g id="i"><g id="r"><g class="H"${f.inner}>${strip}</g></g></g></g></g></g><g class="H">${edges}</g>` +
+    `<g transform="${f.place}"><g${f.glow ? ' filter="url(#g)"' : ''}><g>${veils.map(v => v.svg).join('')}${drawn.still ? `<g class="H"${f.inner}>${drawn.still}</g>` : ''}<g id="i"><g id="r"><g class="H"${f.inner}>${strip}</g></g></g></g></g></g><g class="H">${edges}</g>` +
     `</g></g></g></g>`
   const still = lettering(look.ink) + apart('z') + whole(f.step, f.fit, Math.max(0, ...(when.thrown ?? []).flat().map(d => Math.round(Math.abs(d) / NUDGE)))) + css + veils.map(v => v.css).join('')
   // Laid out one drawing after another; of many, each a while before its first turn, which may be long after the change.

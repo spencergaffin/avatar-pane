@@ -44,11 +44,14 @@ def areas(A,MID):
     return [a for s in sides for a in even(*s)]
 # Now and then her eyes flare up: when in a round of 31 s, how long that takes, how long it stays, and how long it fades, in ms
 FLARES = [[3600,450,500,1500],[12900,300,250,1100],[20300,600,900,1900]]
+def runs(m):
+    '''Places of the grid as [row, column, how many].'''
+    return [[r,int(a),int(b-a)] for r,l in enumerate(m) for a,b in zip(*(np.where(np.diff(np.r_[0,l.astype(int),0])==k)[0] for k in (1,-1)))]
 def film(p,n,out):
     MID=PICTURES[n][1]; m=poses(n); S=p.map(job,[(n,place(n,i,m),C,R) for i in range(m)],4); S2=p.map(job,[(n,M/(M-1)*(.5-.32*np.cos(np.pi*i/23)),96,40) for i in range(24)],4); s4=job((n,0,48,20))
     P=np.array(run(np.array(S),C,R,1,.004 if n in GENTLE else STICK)); A=np.array([np.hstack([P[turn(n,i,0)][:,:MID],P[turn(n,i,.25)][:,MID:]]) for i in range(N)]); F=list(A); mv=(A!=A[0]).any(0); d=(A!=np.roll(A,1,0)).sum((1,2)); print(n,'places that ever change',mv.sum(),'of',mv.size,'changed per picture',d[::12],'most',d.max(),flush=True)
     put=lambda k,t:open(f'{out}/{n}-{k}.txt','w').write(t); f2=run(np.array(S2),96,40,1); f2+=f2[-2:0:-1]; still=text(run([s4],48,20),48); put(C,text(F,C)); put(96,text(f2,96)); put(48,still)
-    return {'color':'#bdf7c8','ramp':".',:;!+*xo#%$@",'msPerFrame':1000/FPS,'behind':".',:;!",'areas':areas(A,MID),**({'flares':{'at':stand.eyes(C,R),'round':31000,'when':FLARES}} if n=='thinking' else {}),'frames':[still],'stream':{'dir':'ascii/eris','sizes':[['48',48],['96',96]],'count':len(f2)}}
+    return {'color':'#bdf7c8','ramp':".',:;!+*xo#%$@",'msPerFrame':1000/FPS,'behind':".',:;!",'areas':areas(A,MID),'water':runs(PICTURES[n][0].hers(C,R)),**({'whirls':1} if n=='idle' else {}),**({'flares':{'at':stand.eyes(C,R),'round':31000,'when':FLARES}} if n=='thinking' else {}),'frames':[still],'stream':{'dir':'ascii/eris','sizes':[['48',48],['96',96]],'count':len(f2)}}
 if __name__=='__main__':
     out=sys.argv[1]; os.makedirs(out,exist_ok=True)
     with Pool(4) as p: look={n:film(p,n,out) for n in PICTURES}

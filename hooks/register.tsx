@@ -8,10 +8,10 @@ import { dance, storm } from './dance'
 import type { Dance } from './dance'
 import { anyRound, between, did, faces, hunting, huntsOf, joined, leaves, lengthOf, mirror, resting, restsOn, goesFrom, whole, LANDS, LURKS, shown, since, stretch, wander, ahead, GLIDE, glided, lively, thrown, FACES, HIDDEN_FROM, HIDDEN_TO } from './course'
 import type { Course, Leg, Part, Past } from './course'
-import { COMES, LONG, LONGER, murmuration, shadeOf, shift, SHIFTED } from './murmur'
+import { COMES, LONG, LONGER, murmuration, shadeOf, shift, SHIFTED, USUAL } from './murmur'
 import type { End, Flight } from './murmur'
 import { defaultSkin, skins as drawnSkins } from './skins'
-import type { Flares, Skin, SkinMode } from './skins'
+import type { Flares, Skin, SkinMode, Spot } from './skins'
 
 const PANE = 'avatar'
 const TITLE = 'Avatar'
@@ -314,7 +314,7 @@ async function opening($: EngineInterface, skin: string, mode: Mode): Promise<Ch
   const when = { at: 0 }
   const to = await restOf($, skin, mode, when, 0, null)
   if (!to) return null
-  const change = changeOf(when, to, to.film.areas ? asideDrawings(to.film.frames, to.film.areas, to.play, to.film.ms, to.look, { begin: 0 }, undefined, to.film.flares) : loopDrawings(to.film.frames, to.play, to.film.ms, to.look, { begin: 0 }), null)
+  const change = changeOf(when, to, to.film.areas ? asideDrawings(to.film.frames, to.film.areas, to.play, to.film.ms, to.look, { begin: 0 }, undefined, to.film.flares, to.film.water) : loopDrawings(to.film.frames, to.play, to.film.ms, to.look, { begin: 0 }), null)
   if (to.way) void change.fetched.then(() => goOn($, change))
   return change
 }
@@ -676,8 +676,10 @@ async function fly($: EngineInterface, want: { skin: string; mode: Mode }) {
   let end = -Infinity
   // the flight from there to "idle" is a longer one, and takes longer to work out
   const home = want.mode === 'idle' && ends(was) !== null
+  // (as is one that goes round once more on its way)
+  const whirls = want.skin === was.to.skin && !was.to.film.near.includes(want.mode) ? (was.to.film.whirls ?? 0) : 0
   const more = !(await allSkins($))[want.skin]?.modes[want.mode].course ? 0 : want.mode === 'idle' ? REST_MS : BUSY_MS
-  const need = () => (home ? work * LONGER : work) + more
+  const need = () => (home || whirls ? work * LONGER : work) + more
   const over = want.skin === was.to.skin && want.mode === 'idle' || tour ? ends(was) : null
   if (over !== null) {
     const soon = () => need() + TRIP_MS + FETCH_MS / 2 + LEAD + 40
@@ -696,7 +698,7 @@ async function fly($: EngineInterface, want: { skin: string; mode: Mode }) {
   // (what comes next on its course, just as it has come to that)
   const join = want.skin === was.to.skin && want.mode === was.to.mode && next?.due && next.on === was ? next : null
   const takes = () => join?.takes ?? need()
-  let at = Math.max(Math.max(started + takes() + TRIP_MS, lastFetch + FETCH_MS) + LEAD + 40, was.over ? was.when.at + TURN_MS : 0, end)
+  let at = Math.max(Math.max(started + takes() + TRIP_MS, lastFetch + FETCH_MS) + LEAD + 40, was.over ? was.when.at + TURN_MS + Math.max(0, (was.flight?.lands ?? 0) - USUAL) : 0, end)
   if (join) {
     // (too late for it: when its round comes to that place again)
     const { ms, round } = was.to.film as { ms: number; round: number }
@@ -756,17 +758,17 @@ async function fly($: EngineInterface, want: { skin: string; mode: Mode }) {
     }
   }
   // (and a clip begins with the very picture that the round has come to: it just takes over, all in the same drawings, on one clock)
-  const f = join ? null : (near ? await worked(shift(from, into)) : null) ?? (wanted === want ? await worked(murmuration(from, into, flown++, FRAME, births ? born++ : 0, births && home ? LONG : undefined, { from: level ? was.to.film.behind : undefined, into: to.film.behind })) : undefined)
+  const f = join ? null : (near ? await worked(shift(from, into)) : null) ?? (wanted === want ? await worked(murmuration(from, into, flown++, FRAME, births ? born++ : 0, (births && home) || (whirls && !births) ? LONG : undefined, { from: level ? was.to.film.behind : undefined, into: to.film.behind }, births ? 0 : whirls)) : undefined)
   if (f === undefined) return
   if (f) to.begin = f.lands
   const plan = f ? { begin: f.lands, on: Math.max(60, f.lands - UNDER_MS), ...(to.push ? { thrown: Array.from({ length: GLIDE }, (_, k) => thrown(to.push!, k)) } : {}) } : { begin: 0, on: 0, letters: LETTERS.takeoff }
-  const stays = await worked(to.film.areas ? asideSteps(to.film.frames, to.film.areas, to.play, to.film.ms, to.look, plan, undefined, to.film.flares) : loopSteps(to.film.frames, to.play, to.film.ms, to.look, plan))
+  const stays = await worked(to.film.areas ? asideSteps(to.film.frames, to.film.areas, to.play, to.film.ms, to.look, plan, undefined, to.film.flares, to.film.water) : loopSteps(to.film.frames, to.play, to.film.ms, to.look, plan))
   if (!stays) return
-  const flying = !f ? [] : f.shifts ? shiftDrawings(f.frames, f.ms, to.look, f.length) : flightDrawings(f.frames, f.ms, to.look, (was.to.film.bloom + to.film.bloom) / 2, f.length, f.still, undefined, f.behind && { ...f.behind, lands: f.lands })
+  const flying = !f ? [] : f.shifts ? shiftDrawings(f.frames, f.ms, to.look, f.length) : flightDrawings(f.frames, f.ms, to.look, (was.to.film.bloom + to.film.bloom) / 2, f.length, f.still, undefined, f.behind && { ...f.behind, lands: f.lands, ...(was.to.film.water ? { water: { own: was.to.film.water, since: at - was.when.at - was.to.begin } } : {}) })
   if (!stays.length || (f && !flying.length)) throw new Error('too large to draw')
   const ready = await $.clock.now()
   // (a long swim is worked out at leisure, and tells nothing about the rest)
-  if (!join?.takes) work = Math.round(Math.max(work * 0.8, (Math.max(0, ready - started - (join ? 0 : more)) / (births && home ? LONGER : 1)) * 1.2 + 20))
+  if (!join?.takes) work = Math.round(Math.max(work * 0.8, (Math.max(0, ready - started - (join ? 0 : more)) / ((births && home) || whirls ? LONGER : 1)) * 1.2 + 20))
 
   // ---- up it goes, no earlier than it must: until then another state may still be wanted. And not before the
   // flight it sets off from has covered all that was there before that: so no more than the two are ever up. ----
@@ -1112,7 +1114,7 @@ function svgFor($: EngineInterface, name: string, skin: Skin, mode: Mode): Promi
 }
 
 /** A loop as the desktop app plays it: each frame once, and the order they are shown in. */
-type Film = { frames: string[]; near: Mode[]; /** What is behind it is written in these (see skins.ts). */ behind?: string; /** Where it moves, if the rest stands still (see skins.ts). */ areas?: Area[]; flares?: Flares; /** Its course, and how many frames a round of that has. */ course?: Course; round?: number; /** How many frames of it are seen once (see `once` in skins.ts). */ once: number; order: number[]; ms: number; dance: Dance | null; storm?: SkinMode['storm']; /** The frames, in the order they come, by which all has gone and on which it begins, and for how many there is nothing. */ gone?: NonNullable<SkinMode['gone']> & { none: number }; place: (frame: string) => Placed; /** How wide its glow is, in pixels. */ bloom: number }
+type Film = { frames: string[]; near: Mode[]; /** What is behind it is written in these (see skins.ts). */ behind?: string; /** Where it moves, if the rest stands still (see skins.ts). */ areas?: Area[]; flares?: Flares; water?: Spot[]; whirls?: number; /** Its course, and how many frames a round of that has. */ course?: Course; round?: number; /** How many frames of it are seen once (see `once` in skins.ts). */ once: number; order: number[]; ms: number; dance: Dance | null; storm?: SkinMode['storm']; /** The frames, in the order they come, by which all has gone and on which it begins, and for how many there is nothing. */ gone?: NonNullable<SkinMode['gone']> & { none: number }; place: (frame: string) => Placed; /** How wide its glow is, in pixels. */ bloom: number }
 
 const reels = new Map<string, Promise<Film | null>>()
 
@@ -1143,7 +1145,7 @@ function filmOf($: EngineInterface, name: string, skin: Skin, mode: Mode, take =
       const { ox, oy } = lay('')
       const hole = gone && { x: ox + gone.at[0] * (FRAME.width - 2 * ox), y: oy + gone.at[1] * (FRAME.height - 2 * oy) }
       const place = (frame: string): Placed => (hole && frame === nothing ? { ...lay(frame), hole } : lay(frame))
-      return { frames, near: look.near ?? [], behind: look.behind, areas: long ? look.areas : undefined, flares: long ? look.flares : undefined, once: long ? (look.once ?? 0) : 0, storm: long ? look.storm : undefined, gone: gone && { ...gone, none }, order: best.frames.map(f => at.get(f)!), ms: look.msPerFrame ?? speed, dance: look.dance ?? null, place, bloom: (FRAME.width - 2 * (place('').ox - 6 * place('').s)) / 40 }
+      return { frames, near: look.near ?? [], behind: look.behind, areas: long ? look.areas : undefined, flares: long ? look.flares : undefined, water: long ? look.water : undefined, whirls: look.whirls, once: long ? (look.once ?? 0) : 0, storm: long ? look.storm : undefined, gone: gone && { ...gone, none }, order: best.frames.map(f => at.get(f)!), ms: look.msPerFrame ?? speed, dance: look.dance ?? null, place, bloom: (FRAME.width - 2 * (place('').ox - 6 * place('').s)) / 40 }
     })()
     reels.set(key, film)
   }

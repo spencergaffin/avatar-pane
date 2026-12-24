@@ -1429,6 +1429,55 @@ test('what flares up now and then is one drawing more, on top, on the places it 
   expect(top.includes('fill-opacity')).toBe(false)
 })
 
+test('water that shifts lies under the avatar and over all else, and is made up of the same pictures', { timeoutMs: 20000 }, () => {
+  const look = { background: '#04110b', ink: '#bdf7c8', mid: '', faint: '', ramp: null, glow: 0.25 }, [COLS, ROWS] = [60, 25], ms = 1000 / 30
+  const frames = Array.from({ length: 30 }, (_, i) => Array.from({ length: ROWS }, (_, r) => (r === 20 ? 'x'.repeat(20 + (i % 5)).padEnd(COLS, ':') : ':'.repeat(20) + '#'.repeat(20) + ':'.repeat(20))).join('\n'))
+  const own: [number, number, number][] = Array.from({ length: 18 }, (_, r) => [r, 20, 20])
+  const go = (water?: typeof own) => asideDrawings(frames, [[20, 21, 0, COLS]], { intro: [], loop: frames.map((_, i) => i) }, ms, look, { begin: 0 }, undefined, undefined, water).map(d => d(500))
+  const signs = (svg: string, ch: string) => [...svg.matchAll(/<text[^>]*>([^<]*)/g)].reduce((n, [, t]) => n + t!.split(ch).length - 1, 0)
+  const plain = go(), all = go(own)
+  expect(plain.length).toBe(2)
+  // what stands still but for the avatar, what moves, the water, the avatar
+  expect(all.length).toBe(4)
+  expect(all[1]).toBe(plain[1])
+  expect(all.map(s => s.includes('<circle'))).toEqual([false, false, true, false])
+  expect([signs(all[0]!, '#') + signs(all[3]!, '#'), signs(all[3]!, '#'), signs(all[3]!, ':')]).toEqual([signs(plain[0]!, '#'), 18 * 20, 0])
+  expect(signs(all[0]!, ':')).toBe(signs(plain[0]!, ':'))
+  expect(all[2]).toMatch(/#j\{animation:j 3000ms ease-in-out 500ms backwards\}#k\{animation:k \d+s steps\(\d+\) 500ms infinite both\}/)
+  // as the flock takes off it is there just as it was, under what is the avatar's own; and not if there was none
+  const at = (ch: string): Placed => ({ s: 1, ox: 0, oy: 0, c2: COLS, lines: Array.from({ length: ROWS }, () => ch.repeat(COLS)) }), flight = Array.from({ length: 94 }, () => at('o'))
+  const flown = (water?: { own: typeof own; since: number }) => flightDrawings(flight, ms, look, 0, 94 * ms, undefined, undefined, { from: at(':'), into: at(':'), lifts: 11, lands: 80 * ms, water }).map(d => d(500))
+  const first = flown({ own, since: 9000 }).find(d => d.includes('<circle'))!
+  const [shade, veil] = [first.indexOf('<circle'), first.indexOf('<g id="v">')]
+  expect(shade).toBeGreaterThan(veil)
+  expect(first.indexOf('oooo')).toBeGreaterThan(first.lastIndexOf('<circle'))
+  expect(first.slice(first.lastIndexOf('<circle')).split('oooo')[0]).toContain(':'.repeat(20))
+  expect(flown().some(d => d.includes('<circle'))).toBe(false)
+  expect(flown({ own, since: 0 }).some(d => d.includes('<circle'))).toBe(false)
+})
+
+test('a whirl goes round once more, lands on the very picture it comes to, and swells and dies away without a jolt', { timeoutMs: 40000 }, () => {
+  const box = { width: 560, height: 462 }, of = (r0: number, r1: number, c0: number, c1: number): Placed => ({ s: 1, ox: 10, oy: 10, c2: 90, lines: Array.from({ length: 36 }, (_, r) => Array.from({ length: 90 }, (_, c) => (r >= r0 && r < r1 && c >= c0 && c < c1 ? '#' : ' ')).join('')) })
+  const [a, b] = [of(8, 20, 10, 30), of(8, 20, 60, 80)]
+  // how light it is in each part of the box
+  const light = (p: Placed) => {
+    const g = new Float64Array(35 * 29)
+    p.lines.forEach((l, r) => [...l].forEach((ch, c) => { const x = Math.floor((p.ox + (c + 0.5) * 6 * p.s) / 16), y = Math.floor((p.oy + (r + 0.5) * 12 * p.s) / 16); if (ch !== ' ' && x >= 0 && y >= 0 && x < 35 && y < 29) g[y * 35 + x]! += shadeOf(ch) }))
+    return g
+  }
+  const went = [0, 3].map(id => [0, 1].map(times => {
+    const f = finish(murmuration(() => a, () => b, id, box, id, LONG_FLIGHT, {}, times))
+    expect(f.frames[Math.round(f.lands / f.ms)]!.lines).toEqual(b.lines)
+    expect(f.frames[0]!.lines).toEqual(a.lines)
+    const parts = f.frames.map(light), d = parts.slice(1).map((g, i) => g.reduce((n, x, k) => n + Math.abs(x - parts[i]![k]!), 0))
+    const most = Math.max(...d)
+    // from one picture to the next it never moves much more or less than just before
+    d.slice(2).forEach((x, i) => expect(Math.abs(x - d[i + 1]!)).toBeLessThan(most * 0.3))
+    return d.reduce((n, x) => n + x, 0)
+  }))
+  for (const [usual, whirl] of went) expect(whirl!).toBeGreaterThan(usual! * 1.2)
+})
+
 test('a flight between two very full pictures goes up, too, and no drawing of it is over the limit', { timeoutMs: 20000 }, () => {
   const ms = 1000 / 30, look = { background: '#04110b', ink: '#bdf7c8', mid: '', faint: '', ramp: null, glow: 0.25 }
   const full = (i: number) => Array.from({ length: 40 }, (_, y) => Array.from({ length: 110 }, (_, x) => 'xo#%$@'[(x * 7 + y * 13 + i * 5 + x * y) % 6]!).join(''))

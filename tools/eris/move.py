@@ -57,9 +57,17 @@ for P in TIPS:
 me=np.maximum(me*(1-hand),bare*hand)
 warp=lambda a,x,y:cv2.remap(a,x.astype(np.float32),y.astype(np.float32),cv2.INTER_LINEAR,borderMode=cv2.BORDER_REPLICATE)
 X0,W0,Y0,H0=222,1217,11,1002
+# the water is there round about her alone, a little way past her hair, and thins out in wisps
+reach=np.maximum.reduce([warp(hh,X-big(drift(w)[0]),Y-big(drift(w)[1])) for w in np.linspace(0,TAU,9)[:-1]]+[body.astype(np.float32)])>.5; reach=cv2.morphologyEx(reach.astype(np.uint8),cv2.MORPH_OPEN,np.ones((61,61)))>0
+away_=cv2.distanceTransform((~reach).astype(np.uint8),cv2.DIST_L2,5); rng=np.random.default_rng(8)
+wisps=sum(a*cv2.resize(rng.standard_normal((n,int(n*1.6))).astype(np.float32),(W,H),interpolation=cv2.INTER_CUBIC) for a,n in ((30,5),(17,12),(9,26)))
+back=back*(1-soft(soft_(away_,40)+wisps,10,165))*soft(np.minimum(X-X0,X0+W0-X)+.8*wisps,0,130)*soft(Y0+H0-Y+.8*wisps,-10,110)*soft(Y-Y0+.6*wisps,-30,60)
 def picture(w):
     ax,ay=map(big,drift(w)); c=np.s_[:,X0:X0+W0]; x,y=(X-ax-SHIFT)[c],(Y-ay)[c]; h=np.zeros((H,W),np.float32); l=h.copy(); h[c]=warp(hh,x,y); l[c]=warp(strands,x,y)
     v=back*(1-h)+l*h
     # between her and what is behind her, a dark edge
     v=v*(1-EDGE*(1-bb)); return (v*(1-bb)+me*bb)[Y0:Y0+H0,X0:X0+W0]
 EDGE=np.clip(cv2.GaussianBlur(cv2.dilate(body.astype(np.float32),np.ones((9,9))),(0,0),3),0,1)*.9
+def hers(C,R):
+    """The places of the grid where she is, or is not, for the water behind her."""
+    return cv2.resize(bb[Y0:Y0+H0,X0:X0+W0],(C,R),interpolation=cv2.INTER_AREA)>.5

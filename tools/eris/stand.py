@@ -58,3 +58,6 @@ def eyes(C,R):
         c=np.where(m[r])[0]
         for run in np.split(c,np.where(np.diff(c)>1)[0]+1): out.append([int(r),int(run[0]),len(run)])
     return out
+def hers(C,R):
+    """The places of the grid where she is, or is not, for the water behind her."""
+    return cv2.resize(bb[Y0:Y0+H0,X0:X0+W0],(C,R),interpolation=cv2.INTER_AREA)>.5

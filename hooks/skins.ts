@@ -72,6 +72,10 @@ export type SkinMode = {
    * `when` in every `round` of so many ms: [from, how long it comes, how long it stays, how long it goes].
    */
   flares?: Flares
+  /** What is behind it shifts all the time, as smoke does, or water (with `areas`): light and shade drift over it. These places are its own, and stay out of that: each [row, column, how many]. */
+  water?: Spot[]
+  /** On its way out of here into another state the flock goes round so many times more, all of it, as one whirl of smoke, and takes a little longer. */
+  whirls?: number
   /**
    * It swims about for as long as it likes, never the same twice over: its rounds in `<mode>-<draw>.txt`, `-2` and on, and after those
    * its clips (see course.ts). A state `near` it that has the same course goes on from the same moment of it, frame for frame.
@@ -85,7 +89,9 @@ export type SkinMode = {
   ink2?: string
 }
 
-export type Flares = { at: [number, number, number][]; round: number; when: [number, number, number, number][] }
+/** Places beside each other on the grid: [row, column, how many]. */
+export type Spot = [number, number, number]
+export type Flares = { at: Spot[]; round: number; when: [number, number, number, number][] }
 
 export type Skin = {
   /** Background tint of the avatar's card. */
