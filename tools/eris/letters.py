@@ -1,5 +1,5 @@
 """From light to characters: `signs` picks them, by the shape of each, and `written` writes them out."""
-import numpy as np
+import numpy as np, cv2
 from scipy import ndimage as nd
 soft = lambda x, a, b: (lambda t: t * t * (3 - 2 * t))(np.clip((x - a) / (b - a), 0, 1))
 SIGNS = {" ": [0]*15, ".": [0,0,0,0,0,0,0,0,0,0,39,0,0,0,0], "'": [0,9,0,0,43,0,0,2,0,0,0,0,0,0,0], ",": [0,0,0,0,0,0,0,0,0,2,42,0,5,15,0], ":": [0,0,0,0,25,0,0,13,0,0,38,0,0,0,0], ";": [0,0,0,0,25,0,0,13,0,0,43,0,1,19,0], "\"": [5,9,5,23,40,23,1,1,1,0,0,0,0,0,0], "^": [0,8,0,15,47,15,16,2,16,0,0,0,0,0,0], "!": [0,7,0,0,47,0,0,39,0,0,26,0,0,0,0], "+": [0,0,0,0,22,0,23,59,23,0,19,0,0,0,0], "*": [0,4,0,11,50,11,13,34,13,4,2,4,0,0,0], "x": [0,0,0,20,3,20,7,71,7,30,21,30,0,0,0], "o": [0,0,0,12,33,12,47,0,47,31,33,30,0,0,0], "#": [0,4,4,17,45,44,43,48,37,27,26,1,0,0,0], "%": [5,1,3,46,40,19,23,52,32,18,28,39,0,0,0], "$": [1,17,1,36,47,23,15,53,30,27,51,33,0,8,0], "@": [1,12,2,36,30,45,45,37,47,43,30,30,10,28,10]}
@@ -16,3 +16,6 @@ def signs(s, C=152, R=63, was=None, blank=.07, edge=1.0, lift=.35, stick=.008):
     off = G - INK[:, None]; d = 60 * (INK[None, None] - g[..., None] * FULL) ** 2 - edge * .024 * e * np.einsum('rci,ki->rck', x, off) + np.where(FLAT, 0, .012) * (1 - e); d[..., 0] = np.where(v < blank if was is None else v < np.where(was > 0, .85, 1.12) * blank, -1, 9)
     if was is not None: d -= stick * (np.arange(len(CH)) == was[..., None])
     return d.argmin(2)
+def cells(v,C,R):
+    """A picture of light as the grid sees it: three by five places to a character."""
+    return np.clip(cv2.resize(v,(C*3,R*5),interpolation=cv2.INTER_AREA),0,1.05).astype(np.float32)*rim((R*5,C*3),14,12).astype(np.float32)

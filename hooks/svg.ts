@@ -675,7 +675,8 @@ function* partsOf(f: Film, play: Play, ms: number, look: SvgLook, when: Plan, li
     return cuts
   }
   // Where a drawing holds so few that what it plays on with (see `spareOf`) is much of it, that is reckoned with as it is cut.
-  const dense = !!f.own || (tight && !apart && sizes.reduce((x, y) => x + y, 0) > (limit * sizes.length) / (4 * spareOf(ms))), spare = spareOf(ms, dense)
+  const dense = !!f.own || (tight && !apart && sizes.reduce((x, y) => x + y, 0) > (limit * sizes.length) / (4 * spareOf(ms)))
+  let spare = spareOf(ms, dense), longest = Infinity, stuck = 0
   let most = limit - DENSE // (for one that is cut its own way)
   /** As few as that takes, none fuller than need be. */
   const evenly = () => {
@@ -683,7 +684,7 @@ function* partsOf(f: Film, play: Play, ms: number, look: SvgLook, when: Plan, li
     for (let low = most / 2, high = most, k = 0; k < 6; k++) {
       const mid = (low + high) / 2, cuts = f.own!.fill(mid, spare)
       if (cuts.length > best.length) low = mid
-      else [best, high] = [cuts, mid]
+      else [best, high, most] = [cuts, mid, mid] // (what is too long after all is cut down from here: from further up, the next ones came out just the same)
     }
     return best
   }
@@ -709,8 +710,12 @@ function* partsOf(f: Film, play: Play, ms: number, look: SvgLook, when: Plan, li
     }
     if (long.every(n => n <= limit)) return parts
     if (f.own) {
-      if (tries === PACKS) return []
-      most -= Math.max(...long) - limit + 500
+      if (tries === 3 * PACKS) return []
+      // (one that has no more frames than it must have gets no shorter by that: then they all play on a little less long)
+      const is = Math.max(...long)
+      stuck = is >= longest ? stuck + 1 : 0
+      if (stuck > 2 && spare > 2) [spare, most, longest, stuck] = [spare - 1, limit - DENSE, Infinity, 0]
+      else [most, longest] = [most - (is - limit + 500), is]
       continue
     }
     if (dense) {

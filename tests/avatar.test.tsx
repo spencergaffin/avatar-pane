@@ -1415,6 +1415,17 @@ test('a loop most of which stands still: its moving pieces lie side by side, all
   expect(sizes(asideDrawings(frames, [[0, ROWS, 0, COLS]], play, 1000 / 30, look, { begin: 0 }, 70_000))).toEqual(turns)
 })
 
+test('a flight between two very full pictures goes up, too, and no drawing of it is over the limit', { timeoutMs: 20000 }, () => {
+  const ms = 1000 / 30, look = { background: '#04110b', ink: '#bdf7c8', mid: '', faint: '', ramp: null, glow: 0.25 }
+  const full = (i: number) => Array.from({ length: 40 }, (_, y) => Array.from({ length: 110 }, (_, x) => 'xo#%$@'[(x * 7 + y * 13 + i * 5 + x * y) % 6]!).join(''))
+  const at = (lines: string[]): Placed => ({ s: 1, ox: 0, oy: 0, lines, c2: 110 }), frames = Array.from({ length: 94 }, (_, i) => at(full(i))), veil = at(full(0).map(l => l.replace(/./g, ':')))
+  for (const limit of [130_000, 92_500, 70_000]) {
+    const all = flightDrawings(frames, ms, look, 0, 94 * ms, undefined, limit, { from: veil, into: veil, lifts: 11, lands: 80 * ms }).map(d => d(500).length)
+    expect(all.length).toBeGreaterThan(1)
+    expect(Math.max(...all)).toBeLessThanOrEqual(limit)
+  }
+})
+
 test('what is behind an avatar does not fly: it fades as the flock takes off, and is all there as it lands', { timeoutMs: 20000 }, () => {
   const look = { background: '#04110b', ink: '#bdf7c8', mid: '', faint: '', ramp: null, glow: 0.25 }
   const her = Array.from({ length: 50 }, (_, r) => Array.from({ length: 120 }, (_, c) => (Math.hypot(c - 60, 2 * (r - 25)) < 30 ? '#' : ';')).join('')).join('\n')

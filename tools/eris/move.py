@@ -63,5 +63,3 @@ def picture(w):
     # between her and what is behind her, a dark edge
     v=v*(1-EDGE*(1-bb)); return (v*(1-bb)+me*bb)[Y0:Y0+H0,X0:X0+W0]
 EDGE=np.clip(cv2.GaussianBlur(cv2.dilate(body.astype(np.float32),np.ones((9,9))),(0,0),3),0,1)*.9
-def cells(v,C,R):
-    return np.clip(cv2.resize(v,(C*3,R*5),interpolation=cv2.INTER_AREA),0,1.05).astype(np.float32)*rim((R*5,C*3),14,12).astype(np.float32)
