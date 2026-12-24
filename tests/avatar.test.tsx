@@ -2,7 +2,7 @@ import { expect, mock, test } from 'claude-code/testing'
 import { after, ahead, anyRound, between, choose, did, faces, FACES, GLIDE, glided, hunting, huntsOf, joined, leaves, whole, lengthOf, lively, mirror, shown, since, thrown, wander, resting, LANDS, type Clip, type Course, type Leg, stretch, pictures } from '../hooks/course'
 import { chance, dance, storm, twist } from '../hooks/dance'
 import { COMES, DENSITY, finish, LONG as LONG_FLIGHT, murmuration, shadeOf, shift, WAYS, whirled, type End } from '../hooks/murmur'
-import { apartStill, arrange, AWAY, glanceDrawing, glanceOf, glancing, poseAt, flightDrawings, FRAME, asideDrawings, backdrop, loopDrawings, OVER, placeLoop, shiftDrawings, type Drawing, type Placed } from '../hooks/svg'
+import { apartStill, arrange, AWAY, flightDrawings, FRAME, asideDrawings, backdrop, loopDrawings, OVER, placeLoop, shiftDrawings, type Drawing, type Placed } from '../hooks/svg'
 
 const PANE = {
   plugin: 'avatar-pane',
@@ -1438,26 +1438,20 @@ test('a loop most of which stands still: its moving pieces lie side by side, all
   expect(sizes(asideDrawings(frames, [[0, ROWS, 0, COLS]], play, 1000 / 30, look, { begin: 0 }, 70_000))).toEqual(turns)
 })
 
-test('a glance lies over its own places alone, one pose after the other, and stays in the last', () => {
-  const look = { background: '#04110b', ink: '#bdf7c8', mid: '', faint: '', ramp: null, glow: 0.25 }
-  const frame = Array.from({ length: 30 }, () => ':'.repeat(80)).join('\n')
-  const g = { at: [10, 30], to: [13, 40], poses: ['a', 'b', 'c'].map(ch => Array.from({ length: 3 }, () => ch.repeat(10))), each: 40, stays: 180 } as Parameters<typeof glanceOf>[0]
-  expect(glanceOf(g)).toBe(500)
-  // (a moment for it to get on the screen first)
-  expect([0, 199, 201, 241, 281, 900].map(t => poseAt(g, t))).toEqual([-1, -1, 0, 1, 2, 2])
-  expect(glancing({ lines: [frame] }, g, -1).lines).toEqual([frame])
-  // the picture with it: the very same but there
-  const was = { s: 1, lines: frame.split('\n') }, now = glancing(was, g, 7)
-  expect(now.lines.map((l, r) => (r >= 10 && r < 13 ? l === ':'.repeat(30) + 'c'.repeat(10) + ':'.repeat(40) : l === was.lines[r])).every(Boolean)).toBe(true)
-  const svg = glanceDrawing([frame, frame], g, look, 1800)(500)
-  // what it covers is as large as what it shows
-  const rect = /<rect x="([\d.]+)" y="([\d.]+)" width="(\d+)" height="(\d+)" fill="#04110b"\/>/.exec(svg)!, merge = /<feMerge x="([\d.]+)" y="([\d.]+)" width="(\d+)" height="(\d+)">/.exec(svg)!
-  expect(rect.slice(1)).toEqual(merge.slice(1))
-  expect(rect.slice(3)).toEqual(['60', '36'])
-  // each pose is there in its time, and no other
-  const at = (k: number, t: number) => [...values(svg, `e${k}`)].filter(([p]) => p <= (t / 1800) * 100 + 0.001).sort((a, b) => b[0] - a[0])[0]![1]
-  for (const [t, on] of [[1, 0], [199, 0], [201, 1], [241, 2], [281, 3], [1700, 3]] as const) expect([0, 1, 2, 3].map(k => at(k, t) === 'opacity:1')).toEqual([0, 1, 2, 3].map(k => k === on))
-  expect(['a', 'b', 'c'].map((ch, k) => svg.split(`<g id="e${k + 1}">`)[1]!.split('<g id="e')[0]!.split(ch.repeat(10)).length - 1)).toEqual([3, 3, 3])
+test('a whirl into a much brighter picture does not rush at the end, as its light comes together', { timeoutMs: 40000 }, () => {
+  const box = { width: 560, height: 462 }, of = (r0: number, r1: number, c0: number, c1: number, ch: string): Placed => ({ s: 1, ox: 10, oy: 10, c2: 90, lines: Array.from({ length: 36 }, (_, r) => Array.from({ length: 90 }, (_, c) => (r >= r0 && r < r1 && c >= c0 && c < c1 ? ch : ' ')).join('')) })
+  const [faint, bright] = [of(6, 30, 38, 52, '+'), of(8, 32, 20, 70, '#')]
+  const light = (p: Placed) => {
+    const g = new Float64Array(35 * 29)
+    p.lines.forEach((l, r) => [...l].forEach((ch, c) => { const x = Math.floor((p.ox + (c + 0.5) * 6 * p.s) / 16), y = Math.floor((p.oy + (r + 0.5) * 12 * p.s) / 16); if (ch !== ' ' && x >= 0 && y >= 0 && x < 35 && y < 29) g[y * 35 + x]! += shadeOf(ch) }))
+    return g
+  }
+  for (const id of [0, 1]) {
+    const f = finish(murmuration(() => faint, () => bright, id, box, id, LONG_FLIGHT, {}, 1)), parts = f.frames.map(light)
+    expect(f.frames[Math.round(f.lands / f.ms)]!.lines).toEqual(bright.lines)
+    const d = parts.slice(1).map((g, i) => g.reduce((n, x, k) => n + Math.abs(x - parts[i]![k]!), 0)), most = (from: number, to: number) => Math.max(...d.slice(Math.round(d.length * from), Math.round(d.length * to)))
+    expect(most(0.6, 1)).toBeLessThan(most(0, 0.6) * 1.9)
+  }
 })
 
 test('what flares up now and then is one drawing more, on top, on the places it is given, and out of sight in between', () => {

@@ -72,17 +72,6 @@ def picture(w):
     # between her and what is behind her, a dark edge
     v=v*(1-EDGE*(1-bb)); return (v*(1-bb)+me*bb)[Y0:Y0+H0,X0:X0+W0]
 EDGE=np.clip(cv2.GaussianBlur(cv2.dilate(body.astype(np.float32),np.ones((9,9))),(0,0),3),0,1)*.9
-def glance(q):
-    """She rolls her eyes: how she looks once they are so far up, `q` from 0 to 1. They go round by the side and up under half-shut lids, and leave the white of her eyes below. (`picture` has her hair; it is her alone that differs.)"""
-    global me
-    was=me; new=me.copy(); k=min(1,q*3)
-    for (ex,ey),tilt,side in (((857,243),32,1),((1001,312),8,1)):
-        t=np.radians(tilt); u=(X-ex)*np.cos(t)+(Y-ey)*np.sin(t); v=(X-ex)*np.sin(t)-(Y-ey)*np.cos(t); wide=np.clip(1-np.abs(u/WHITE[0])**2.2,0,1); flat=np.clip(1-np.abs(u/WHITE[0])**4,0,1) # along each eye, and up from its middle
-        lid=WHITE[2]-3*k; eye=soft_(((v>-WHITE[1]*wide)&(v<lid*flat)).astype(np.float32),1.); far=soft_(((np.abs(u)<WHITE[0]+10)&(v>-WHITE[1]*wide-7)&(v<lid*flat+9)).astype(np.float32),2.)
-        a=np.pi*.5*q; iu,iv=side*(12*np.sin(2*a)+5*q),-3+14*(1-np.cos(a)); iris=soft_((np.hypot(u-iu,v-iv)<9+9*k).astype(np.float32),1.)
-        new=new*(1-far)+.10*far; new=new*(1-eye)+1.1*eye; new=new*(1-iris*eye)
-    me=was*(1-k)+new*k; out=picture(FROM_); me=was; return out
-WHITE,FROM_=(50,21,14),0. # half the length of her eye, how far it goes down, and up to the lid
 def hers(C,R):
     """The places of the grid where she is, or is not, for the water behind her."""
     return cv2.resize(bb[Y0:Y0+H0,X0:X0+W0],(C,R),interpolation=cv2.INTER_AREA)>.5

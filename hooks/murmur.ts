@@ -216,6 +216,8 @@ export function birth(n: number): Birth {
 /** A whirl is wider than it is high, by so much, as the box is; and its rim sets off so much later than its middle, as a share of the time in the air. */
 const ROUND = 1.2, WINDS = 0.12
 /** How much of what it is drawn out into it becomes. */
+/** Into a brighter picture than it left, it goes round sooner by up to so much (see `sooner`). */
+const SOONER = 1.4
 const DRAWN = 0.92
 /** From 0 to 1 at one pace, but for the first and the last 0.34 of the way, over which it gets under way and comes to rest. */
 const evenly = (t: number, soft = 0.34) => {
@@ -719,6 +721,9 @@ export function* flight(a: Placed, b: Placed, count: number, style: FlightStyle,
   const hist = Array.from({ length: back + 1 }, () => ({ x: Float32Array.from(fa.x), y: Float32Array.from(fa.y) }))
   const k = style.wall
   const W = box.width, H = box.height
+  // into a brighter picture than it left, it goes round sooner, while it is still thin smoke: at the end, as all that light comes together, it would seem to rush
+  const light = (p: Placed) => p.lines.reduce((n, l) => { for (const ch of l) n += shadeOf(ch); return n }, 0)
+  const sooner = style.whirl ? Math.max(1, Math.min(SOONER, Math.sqrt(light(into) / Math.max(1, light(from))))) : 1
   const frames: Placed[] = [a]
   // on the ground, the old loop plays on up to the liftoff, the frame the flock leaves
   for (let f = 1; f <= up; f++) frames.push(f < up ? leaving!(f) : from)
@@ -764,8 +769,8 @@ export function* flight(a: Placed, b: Placed, count: number, style: FlightStyle,
     const ky = 1 + style.spreadY * body
     const cos = Math.cos(style.turn * body), sin = Math.sin(style.turn * body)
     // a whirl: how far round the middle of it is, and how much of one it is just now
-    const whirl = (style.whirl ?? 0) * 2 * Math.PI, wound = whirl ? Math.sin(Math.PI * smoother(air)) ** 2 : 0
-    const shaped = style.drawn ? DRAWN * smoother(Math.min(1, air / 0.46)) * (1 - smoother(Math.max(0, (air - 0.46) / 0.54))) : 0, round = whirl * evenly(Math.max(0, Math.min(1, (air - 0.07) / 0.88)))
+    const whirl = (style.whirl ?? 0) * 2 * Math.PI, spun = 1 - (1 - air) ** sooner, wound = whirl ? Math.sin(Math.PI * smoother(spun)) ** 2 : 0
+    const shaped = style.drawn ? DRAWN * smoother(Math.min(1, spun / 0.46)) * (1 - smoother(Math.max(0, (spun - 0.46) / 0.54))) : 0, round = whirl * evenly(Math.max(0, Math.min(1, (spun - 0.07) / 0.88)))
     const lift = style.lift * body
     const sway = style.sway * body
     const swirl = style.swirl * body * 0.35
@@ -814,7 +819,7 @@ export function* flight(a: Placed, b: Placed, count: number, style: FlightStyle,
         if (style.drawn === 'ribbon') [rx, ry] = [rx * Math.cos(round) - ry * Math.sin(round), rx * Math.sin(round) + ry * Math.cos(round)]
       } else if (whirl) {
         // The nearer to the middle, the sooner it is under way: so it winds up into arms, and by the time it lands all of it has come round.
-        const far = Math.hypot(rx, ry * ROUND), late = Math.min(1, far / 300) * WINDS, t = Math.max(0, Math.min(1, (air - 0.07 - late) / (0.92 - WINDS)))
+        const far = Math.hypot(rx, ry * ROUND), late = Math.min(1, far / 300) * WINDS, t = Math.max(0, Math.min(1, (spun - 0.07 - late) / (0.92 - WINDS)))
         const on = Math.atan2(ry * ROUND, rx) + whirl * evenly(t)
         const a = on + wound * 0.34 * Math.sin(style.arms! * on - Math.sign(whirl) * (far / 42)), r = far * (1 - 0.4 * wound)
         // (a ring is the same with its middle pushed out, and three soft swells that run round it)
