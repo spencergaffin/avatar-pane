@@ -1,5 +1,5 @@
 """What stands in Blender: things, lights, the camera, and the picture taken. Needs Blender's Python (pip install bpy)."""
-import bpy, sys, time, numpy as np
+import bpy, os, sys, time, numpy as np
 import figure as f
 AX = np.array([[1, 0, 0], [0, 0, -1], [0, 1, 0]], float) # room (y up, z to us) -> Blender (z up, y away)
 CLEAR = lambda: bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -38,5 +38,6 @@ def camera(at, to, wide):
 
 def shoot(path, w=560, h=462, samples=24):
     s = bpy.context.scene; s.render.engine = 'CYCLES'; s.cycles.device = 'CPU'; s.cycles.samples = samples; s.cycles.use_denoising = True; s.cycles.max_bounces = 3
+    if os.environ.get('ONE'): s.render.threads_mode, s.render.threads = 'FIXED', 1 # several of these at once
     s.render.resolution_x, s.render.resolution_y, s.render.resolution_percentage = w, h, 100; s.view_settings.view_transform = 'Standard'; s.render.image_settings.color_mode = 'BW';
     s.render.filepath = path; t = time.time(); bpy.ops.render.render(write_still=True); return time.time() - t

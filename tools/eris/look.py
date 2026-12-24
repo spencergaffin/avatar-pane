@@ -43,7 +43,7 @@ def painted_(im, rough=.45, spec=.3, shine=0):
     return b
 def dress(n=2048):
     y, x = np.mgrid[0:n, 0:n]; x = (x + .5) / n * 4 - 2; y = (y + .5) / n * 8; a = np.abs(x)
-    edge = 4.98 - .62 * np.clip(a / .95, 0, 1) ** .9; m = smooth(-.012, .012, edge - y) * (1 - smooth(1.2, 1.3, a + .25 * np.clip(y - 3.9, 0, 1) * 1.1))
+    edge = 5.2 - .5 * np.clip(a / .95, 0, 1) ** 1.3; m = smooth(-.012, .012, edge - y) * (1 - smooth(1.32, 1.42, a + .25 * np.clip(y - 3.9, 0, 1) * 1.1))
     return 1 - m * .84
 WIDE = np.stack([(REST[:, 0] + 2) / 4, REST[:, 1] / 8, np.zeros(len(REST))], 1)
 FRONT = np.stack([(REST[:, 0] + 1) / 2, (REST[:, 1] - 5.9) / 2, np.zeros(len(REST))], 1)
@@ -58,8 +58,8 @@ def roots(n, rng):
     for _ in range(n - 1): i = np.argmax(d + rng.random(len(p)) * .02); out.append(p[i]); d = np.minimum(d, np.linalg.norm(p - p[i], axis=1))
     return np.array(out)
 SCALP = lambda p: (p[:, 1] > 6.7) & (p[:, 1] > 7.72 - 1.35 * np.clip(.95 - p[:, 2], 0, .75))
-def hair(head, chest, t=0, lean=0, wild=0, long=1, locks=110, each=70, seed=3, puff=1, front=9):
-    """Locks that leave the parting, fall round her face and float down, each on its own slow wave."""
+def hair(head, chest, t=0, T=0, lean=0, wild=0, long=1, locks=110, each=70, seed=3, puff=1, front=9):
+    """Locks that leave the parting, fall round her face and float down, each on its own slow wave. With `T`, all of that is the same again every T seconds."""
     rng = np.random.default_rng(seed); R0 = roots(locks, rng); Rh, ah, H0 = head; N = 34; P, K = [], []
     part = .1
     for i, r in enumerate(R0):
@@ -68,7 +68,8 @@ def hair(head, chest, t=0, lean=0, wild=0, long=1, locks=110, each=70, seed=3, p
         d = unit(nrm * .8 + np.array([side * .8 * (1 - back * .6), .1, -.35 * back]) + rng.normal(0, .22, 3)); r = r - nrm * .06; p = Rh @ (r - H0) + ah; d = Rh @ d; path = [p.copy()]
         for k in range(1, N):
             s = k / N; go = soft(s, .02, .3)
-            sway = np.array([1.25 * np.sin(TAU * (1.5 * s - .1 * t) + ph[0] * .5 + side), .5 * np.sin(TAU * (.9 * s - .08 * t) + ph[1]), .5 * np.sin(TAU * (s - .09 * t) + ph[2])]) * (.3 + 1.15 * s) * (.8 + .4 * wild)
+            if T: w = TAU * t / T; wave = lambda q, a: .6 * np.sin(q + a) + .55 * np.sin(q + 1.3 * a - w)
+            sway = (np.array([1.25 * wave(TAU * 1.5 * s, ph[0] * .5 + side), .5 * wave(TAU * .9 * s, ph[1]), .5 * wave(TAU * s, ph[2])]) if T else np.array([1.25 * np.sin(TAU * (1.5 * s - .1 * t) + ph[0] * .5 + side), .5 * np.sin(TAU * (.9 * s - .08 * t) + ph[1]), .5 * np.sin(TAU * (s - .09 * t) + ph[2])])) * (.3 + 1.15 * s) * (.8 + .4 * wild)
             want = np.array([side * (.55 - .5 * go + .75 * s * s) * puff + lean * s, -1 + .55 * wild * s * 2.2, -.35 * back]) + sway * go
             d = unit(d + (unit(want) - d) * (.2 + .1 * go)); p = p + d * ds
             for c, rad, M in ((C0 - H0, RAD * 1.1, Rh),):  # keep out of her head

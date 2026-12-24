@@ -38,7 +38,21 @@ def shape(mix):
     for k, w in mix.items():
         for n in ([k.replace('*', 'l', 1), k.replace('*', 'r', 1)] if '*' in k else [k.replace('%', 'left', 1), k.replace('%', 'right', 1)] if '%' in k else [k]):
             i, d = target(n); V[i] += w * d
+    return draped(V)
+def draped(V, wide=.34):
+    """The bodice of her dress: it lies over her as cloth does, not on her as a skin. How far it stands out in front is what it is round about there."""
+    global _cloth
+    if _cloth is None:
+        q = np.array([q for q, g in zip(F, G) if g == 'body']); body = np.unique(q); p = V[body]
+        s = lambda x, a, b: (lambda t: t * t * (3 - 2 * t))(np.clip((x - a) / (b - a), 0, 1))
+        k = np.zeros(len(V)); k[body] = s(p[:, 1], .2, 1.4) * (1 - s(p[:, 1], 4.7, 5.1)) * (1 - s(np.abs(p[:, 0]), .95, 1.3)) * s(p[:, 2], -.1, .4)
+        area = np.zeros(len(V)); c = np.linalg.norm(np.cross(V[q[:, 2]] - V[q[:, 0]], V[q[:, 3]] - V[q[:, 1]]), axis=1)
+        for i in range(4): np.add.at(area, q[:, i], c)
+        near = body[(p[:, 2] > -.3) & (p[:, 1] > -.6) & (p[:, 1] < 5.6) & (np.abs(p[:, 0]) < 1.5)]; to = np.flatnonzero(k > 0)
+        w = np.exp(-((V[to, None, :2] - V[None, near, :2]) ** 2).sum(-1) / 2 / wide ** 2) * area[near]; _cloth = to, near, w / w.sum(1)[:, None], k[to]
+    to, near, w, k = _cloth; V = V.copy(); V[to, 2] += (w @ V[near, 2] + .05 - V[to, 2]) * k
     return V
+_cloth = None
 
 # who she is: narrow face, high cheekbones, slanted eyes a little close together, full lips, long neck and arms
 HER = {
@@ -50,6 +64,7 @@ HER = {
   'eyebrows/eyebrows-angle-up': .5, 'eyebrows/eyebrows-trans-up': .2,
   'mouth/mouth-lowerlip-volume-incr': .6, 'mouth/mouth-upperlip-volume-incr': .6, 'mouth/mouth-upperlip-height-incr': .4, 'mouth/mouth-lowerlip-height-incr': .3, 'mouth/mouth-cupidsbow-incr': .4,
   'nose/nose-scale-horiz-decr': .5, 'nose/nose-point-width-decr': .4, 'nose/nose-width2-decr': .4,
+  'breast/nipple-point-decr': 1, 'breast/nipple-size-decr': 1,
   'neck/neck-scale-horiz-decr': .5, 'neck/neck-scale-vert-incr': .3,
 }
 U = 'expression/units/caucasian/'

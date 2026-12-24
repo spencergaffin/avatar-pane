@@ -399,7 +399,8 @@ export type Play = { intro: number[]; loop: number[] }
  * pictures late: at 60 there was now and then nothing at all between the two.)
  */
 const LATE = 200
-/** The same between drawings that each play for a good while: there is time for more, and with others loading meanwhile the next was once later than that, and once, as the pane had just opened, later than 500. */
+/** The same between drawings that each play for a good while: there is time for more, and with others loading meanwhile the next was once later than that, and once, as the pane had just opened, later than 500.
+ * And between those that are `dense` (see `partsOf`): there are so many more of them at once, and what is covered costs nothing. */
 const LATER = 900
 const LONG_TURN = 1500
 /**
@@ -410,6 +411,9 @@ const LONG_TURN = 1500
  */
 const HAND = 170
 const SPARE = 130
+/** The same where a drawing holds but few frames (`dense`, see `partsOf`): each of those it plays on with is one less of its own there, and one drawing more is worse than a hand-over a little shorter. */
+const BRIEF = { hand: 130, spare: 100 }
+const handOf = (dense?: boolean) => (dense ? BRIEF.hand : HAND)
 /** How long before its first turn one of many drawings is laid out. */
 const SOON = 1100
 /** How long before its turn a drawing is there to be painted, at the most: out of sight, under another or off to the side. */
@@ -426,14 +430,26 @@ const WAITS = 2
 const RISES = 3, FALLS = 4
 const ASIDE = FRAME.width * 2 + 40
 
-const turnsOf = (order: number[], partOf: (frame: number) => number): Turn[] => {
+/**
+ * Whose turn it is when: that of the drawing which has the frame. But a turn shorter than `least` is over before the hand-over to it is: then the
+ * one before it goes on instead (it has those few frames anyway, to play on with), or, at the very beginning, the one after it begins sooner. (Only where the cuts are made so that few are: see `packed`.)
+ */
+const turnsOf = (order: number[], partOf: (frame: number) => number, least: number): Turn[] => {
   const turns: Turn[] = []
-  order.forEach((f, i) => {
-    const part = partOf(f)
+  const add = (part: number, from: number, to: number) => {
     const last = turns[turns.length - 1]
-    if (last && last.part === part) last.to = i + 1
-    else turns.push({ part, from: i, to: i + 1 })
-  })
+    if (last && last.part === part) last.to = to
+    else turns.push({ part, from, to })
+  }
+  order.forEach((f, i) => add(partOf(f), i, i + 1))
+  const all = turns.splice(0)
+  let soon = 0 // (where the first of them begins that is long enough)
+  for (const { part, from, to } of all) {
+    const short = to - from < least && all.length > 1, last = turns[turns.length - 1]
+    if (!short) add(part, last ? from : soon, to)
+    else if (last) last.to = to
+    else if (to === order.length) add(part, soon, to)
+  }
   return turns
 }
 
@@ -499,10 +515,70 @@ function allOf<T>(steps: Generator<void, T, void>): T {
 /** When a set of drawings plays, in ms of the change (see `loopDrawings`); `end`: when it is over, and out of sight. `thrown`: how far to the side, and down, each of the first frames of its intro is. */
 type Plan = { begin: number; on?: number; letters?: number; end?: number; thrown?: [number, number][] }
 
-/** How often it is tried to cut a film by how long its drawings came out. */
-const CUTS = 4
+/** How often it is tried to cut a film by how long its drawings came out; and one that is dense. */
+const CUTS = 4, PACKS = 8
+/** What a drawing has besides its frames, more or less. */
+const DENSE = 6000
 
-function* partsOf(f: Film, play: Play, ms: number, look: SvgLook, when: Plan, limit: number): Generator<void, Drawing[], void> {
+/**
+ * Where each drawing begins, as few of them as will do and all about as full, when none may have more than `much`: its frames, and those that it plays on with after each of its turns
+ * (`spare` of them). `sizes`: how much each frame is, `orders`: how they are shown (the last of them round and round). None begins so near to where the order
+ * leaps that a turn is too short to be one. `more`: so much more than that there is in one that has the frame.
+ */
+export function packed(sizes: number[], orders: number[][], spare: number, much: number, more: [number, number][] = []): number[] {
+  const n = sizes.length, sum = [0], follow: number[][] = Array.from({ length: n }, () => []), leaps = new Set<number>()
+  sizes.forEach((x, i) => sum.push(sum[i]! + x))
+  // what is shown after each frame, each time that it is
+  orders.forEach((order, o) => order.forEach((f, i) => {
+    const next = Array.from({ length: spare }, (_, j) => order[o === orders.length - 1 ? (i + 1 + j) % order.length : i + 1 + j]).filter((x): x is number => x !== undefined)
+    if (next[0] !== undefined && next[0] !== f + 1) leaps.add(f + 1).add(next[0])
+    if (!next.length || !follow[f]!.length || follow[f]![0] !== next[0] || next[0] !== f + 1 || next.some((x, j) => x !== next[0]! + j)) follow[f]!.push(...next, -1)
+  }))
+  const room = (a: number, b: number) => {
+    const others = new Set<number>()
+    for (let f = a; f < b; f++) {
+      let on = true, first = true
+      for (const x of follow[f]!) {
+        if (x < 0) on = first = true
+        else {
+          if (first) on = x < a || x >= b // (its turn ends there)
+          first = false
+          if (on && (x < a || x >= b)) others.add(x)
+        }
+      }
+    }
+    let all = sum[b]! - sum[a]!
+    for (const x of others) all += sizes[x]!
+    for (const [at, n] of more) if (at >= a && at < b) all += n
+    return all
+  }
+  const near = (b: number) => b < n && [...leaps].some(x => x !== b && Math.abs(x - b) < spare)
+  const fill = (most: number) => {
+    const cuts = [0]
+    for (let a = 0; ; ) {
+      let b = a + 1, good = 0
+      // (not all along the same: what lies past a leap may be less than what lies before it)
+      for (let to = a + 1; to <= Math.min(n, a + 400); to++) {
+        if (room(a, to) > most) { if (sum[to]! - sum[a]! > most) break; continue }
+        b = to
+        if (!near(to)) good = to
+      }
+      if (b < n && good - a >= spare) b = good
+      if (b >= n) return cuts
+      cuts.push((a = b))
+    }
+  }
+  let best = fill(much)
+  // the same number of them, none fuller than need be: or the last had what is left over, next to nothing
+  for (let low = much / 2, high = much, k = 0; k < 7; k++) {
+    const most = (low + high) / 2, cuts = fill(most)
+    if (cuts.length > best.length) low = most
+    else [best, high] = [cuts, most]
+  }
+  return best
+}
+
+function* partsOf(f: Film, play: Play, ms: number, look: SvgLook, when: Plan, limit: number, tight = true): Generator<void, Drawing[], void> {
   const sizes = f.strips.map(x => x.length + 40) // (`still` goes in each, and is short)
   // (and when it is on, each time: little, but a long swim has some a hundred times)
   for (const order of [play.intro, play.loop]) for (const i of order) sizes[i]! += 8
@@ -525,6 +601,9 @@ function* partsOf(f: Film, play: Play, ms: number, look: SvgLook, when: Plan, li
     }
     return cuts
   }
+  // Where a drawing holds so few that what it plays on with (see `spareOf`) is much of it, that is reckoned with as it is cut.
+  const dense = tight && !apart && sizes.reduce((x, y) => x + y, 0) > (limit * sizes.length) / (4 * spareOf(ms)), spare = spareOf(ms, dense)
+  const bulky: [number, number][] = [] // (and how much more than reckoned a drawing had that has some frame)
   const plain = [...sizes]
   for (let tries = 0; tries < f.strips.length; tries++) {
     // (if it doesn't come out by that: evenly, in more and more of them)
@@ -532,16 +611,21 @@ function* partsOf(f: Film, play: Play, ms: number, look: SvgLook, when: Plan, li
       sizes.splice(0, sizes.length, ...plain)
       extra = null
     }
-    const than = tries < CUTS ? Math.max(0, tries - 1) : tries - CUTS + 1, cuts = apart ? [...cut(0, own, than), ...cut(own, f.strips.length, than)] : cut(0, f.strips.length, than)
-    const partOf = partIn(cuts, f.strips.length), plays = joined(play, partOf, ms)
-    const turns = { intro: turnsOf(plays.intro, partOf), loop: turnsOf(plays.loop, partOf) }
+    const than = tries < CUTS ? Math.max(0, tries - 1) : tries - CUTS + 1, cuts = dense ? packed(sizes, [play.intro, play.loop], spare, limit - DENSE, bulky) : apart ? [...cut(0, own, than), ...cut(own, f.strips.length, than)] : cut(0, f.strips.length, than)
+    const partOf = partIn(cuts, f.strips.length), plays = joined(play, partOf, ms, spare, dense)
+    const turns = { intro: turnsOf(plays.intro, partOf, dense ? spare : 0), loop: turnsOf(plays.loop, partOf, dense ? spare : 0) }
     const parts: Drawing[] = [], long: number[] = []
     for (let p = 0; p < cuts.length; p++) {
-      parts.push(loopPart(f, plays, turns, ms, look, when, cuts, p))
+      parts.push(loopPart(f, plays, turns, ms, look, when, cuts, p, dense))
       long.push(parts[p]!(1000).length)
       yield
     }
     if (long.every(n => n <= limit)) return parts
+    if (dense) {
+      if (tries === PACKS) return yield* partsOf(f, play, ms, look, when, limit, false)
+      long.forEach((n, p) => { if (n > limit) bulky.push([(cuts[p]! + (cuts[p + 1] ?? f.strips.length)) >> 1, Math.min(n - limit, 12_000) + 300]) })
+      continue
+    }
     if (tries >= CUTS - 1) continue
     // too long, some of them: cut again, now that it is known how much there is in each besides its frames: so much in any, and more on those that are on more often
     const to = (p: number) => cuts[p + 1] ?? f.strips.length
@@ -711,16 +795,16 @@ function film(frames: string[], look: SvgLook, stands?: string[], middle?: numbe
 }
 
 /** How many frames a drawing plays on for after its turn, if the next one's turn is as long. */
-const spareOf = (ms: number) => Math.ceil((HAND + SPARE) / ms)
+const spareOf = (ms: number, dense?: boolean) => Math.ceil((dense ? BRIEF.hand + BRIEF.spare : HAND + SPARE) / ms)
 
 /**
  * The same order, with as much of the loop played along with the intro that the one goes over into the other in the midst of a drawing's turn,
  * and in the first one that is long enough for whatever goes on around a hand-over to be over by then, and not to have begun again. Where none is, in the
  * midst of the longest, but not before what the intro ended in is over: so what goes on just then is the same in both.
  */
-function joined({ intro, loop }: Play, partOf: (frame: number) => number, ms: number): Play {
+function joined({ intro, loop }: Play, partOf: (frame: number) => number, ms: number, spare: number, dense: boolean): Play {
   if (!intro.length) return { intro, loop }
-  const turns = turnsOf(loop, partOf), before = spareOf(ms) + Math.ceil(LATER / ms), after = Math.ceil(AHEAD / ms) + 1, long = (t: Turn) => t.to - t.from
+  const turns = turnsOf(loop, partOf, dense ? spare : 0), before = spare + Math.ceil(LATER / ms), after = Math.ceil(AHEAD / ms) + 1, long = (t: Turn) => t.to - t.from
   if (turns.length === 1 && turns[0]!.part === partOf(intro[intro.length - 1]!)) return { intro, loop }
   const good = turns.find(t => long(t) > before + after)
   const later = turns.filter(t => t.from + (long(t) >> 1) >= before), turn = good ?? (later.length ? later : turns).reduce((a, b) => (long(b) > long(a) ? b : a))
@@ -736,7 +820,8 @@ function partIn(cuts: number[], n: number) {
   return (frame: number) => of[frame]!
 }
 
-function loopPart(f: Film, play: Play, turnsIn: { intro: Turn[]; loop: Turn[] }, ms: number, look: SvgLook, when: Plan, cuts: number[], p: number): Drawing {
+function loopPart(f: Film, play: Play, turnsIn: { intro: Turn[]; loop: Turn[] }, ms: number, look: SvgLook, when: Plan, cuts: number[], p: number, dense?: boolean): Drawing {
+  const hand = handOf(dense), least = spareOf(ms, dense)
   const first = cuts[p]!
   const end = cuts[p + 1] ?? f.strips.length
   /** What it draws: its own frames, and those it plays on with. */
@@ -786,8 +871,8 @@ function loopPart(f: Film, play: Play, turnsIn: { intro: Turn[]; loop: Turn[] },
       const list = until(i), end = list[list.length - 1]
       if (!end) return 0
       const most = Math.round((end.part === p ? end.from : end.to) / ms)
-      let n = spareOf(ms)
-      for (const [j, t] of list.entries()) if (t.from < n * ms - 0.1 && t.part > (list[j - 1]?.part ?? p)) n = Math.max(n, Math.round(t.from / ms) + spareOf(ms))
+      let n = least
+      for (const [j, t] of list.entries()) if (t.from < n * ms - 0.1 && t.part > (list[j - 1]?.part ?? p)) n = Math.max(n, Math.round(t.from / ms) + least)
       return Math.min(n, most)
     }
     /** Whether, after its `i`th turn, it may stay until the next: when that comes soon, and all that is seen until then covers it. */
@@ -810,7 +895,7 @@ function loopPart(f: Film, play: Play, turnsIn: { intro: Turn[]; loop: Turn[] },
       const left = was ? (was.to + spare(was.i)) * ms - (k ? 0 : whole) : -Infinity
       // It is there for a while before it is seen, to be painted: under the one whose turn it is until then, if that covers
       // it (as it does once it has come in itself), or off to the side. On top it then comes just in time; from under another it goes a little late.
-      const ahead = last ? Math.max(0, Math.min(AHEAD, last.part > p ? lasts(last) - HAND - SPARE : lasts(last), (from - left) / 2)) : 0
+      const ahead = last ? Math.max(0, Math.min(AHEAD, last.part > p ? lasts(last) - (dense ? BRIEF.hand + BRIEF.spare : HAND + SPARE) : lasts(last), (from - left) / 2)) : 0
       moves.push([!last ? from : was ? Math.min(left + (from - left > LONG_TURN ? LATER : LATE) + 10, from - ahead) : 0, order[t.from]!])
       const run = [...order.slice(t.from, t.to), ...Array.from({ length: cyclic ? more : Math.min(more, order.length - t.to) }, (_, j) => order[(t.to + j) % order.length]!)]
       run.forEach((frame, j) => { if (j || (when.thrown && !cyclic)) moves.push([from + j * ms, frame]) })
@@ -819,15 +904,15 @@ function loopPart(f: Film, play: Play, turnsIn: { intro: Turn[]; loop: Turn[] },
       else if (!was || !stays(was.i)) {
         if (last.part < p) {
           shows.push([from - ahead, WAITS])
-          fade(from, from + Math.min(HAND, lasts(t)), 1)
+          fade(from, from + Math.min(hand, lasts(t)), 1)
         } else shows.push([from - ahead, 1])
       }
       const then = until(t.i), over = more * ms
       if (!then.length || stays(t.i)) return
       // what is on when it has played on: if that covers it, it stays a while longer, but no longer than it is covered
       const on = then.findIndex(n => n.to > over + 0.1), below = then.findIndex((n, j) => j >= on && n.part <= p)
-      if (on >= 0 && then[on]!.part < p) fade(to + Math.max(0, over - HAND), to + over, 0)
-      else shows.push([to + Math.min(over + (then[Math.max(0, on)]!.to - over > LONG_TURN ? LATER : LATE), below < 0 ? Infinity : then[below]!.from), 0])
+      if (on >= 0 && then[on]!.part < p) fade(to + Math.max(0, over - hand), to + over, 0)
+      else shows.push([to + Math.min(over + (dense || then[Math.max(0, on)]!.to - over > LONG_TURN ? LATER : LATE), below < 0 ? Infinity : then[below]!.from), 0])
     })
     if (cyclic && turns.length === 1 && runs[0]) runs[0].push(order[0]!)
     return { turns, moves, shows, runs }

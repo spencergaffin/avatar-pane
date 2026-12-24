@@ -1621,8 +1621,8 @@ export const register: Register = (on, options) => {
     const { Button, Select, Input } = elements
     const t: Tune = await read($, tune)
     const theme = await readTheme($)
-    // (Flock and the black hole are not baked from a model: see tools/bake-flock.mjs, bake-black-hole.mjs and bake-octopus.mjs)
-    const tunable = Object.keys(await bakedSkins($)).filter(name => name !== 'flock' && name !== 'black-hole' && name !== 'octopus').sort()
+    // (these are not baked by Charlight from a model: see tools/bake-flock.mjs, bake-black-hole.mjs, bake-octopus.mjs and bake-eris.mjs)
+    const tunable = Object.keys(await bakedSkins($)).filter(name => !['flock', 'black-hole', 'octopus', 'eris'].includes(name)).sort()
     const tSkin = tunable.includes(t.skin) ? t.skin : tunable.includes(name) ? name : tunable[0] ?? ''
     const tMode = t.mode
     const s = (tSkin && (await readSettings($, tSkin))) || null

@@ -44,6 +44,9 @@ const HOLE = { ...FLOCK, modes: { ...FLOCK.modes, done: { ...FLOCK.modes.done, a
 // The octopus, half made: only idle and writing have a picture of their own
 const OCTO = { ...FLOCK, modes: Object.fromEntries(Object.entries(FLOCK.modes).map(([m, look]) => [m, m === 'idle' || m === 'talking' ? look : { ...look, as: 'idle' }])) }
 
+// Eris, just begun: only idle has a picture of its own, and that begins at its beginning
+const GODDESS = { ...FLOCK, modes: Object.fromEntries(Object.entries(FLOCK.modes).map(([m, look]) => [m, m === 'idle' ? { ...look, anywhere: false } : { ...look, as: 'idle' }])) }
+
 // One that swims a course: two rounds of 300 frames, a turn out of the first one into the other, and one back. It thinks just as it idles, frame for frame.
 const COURSE: Course = { rounds: 2, clips: [{ kind: 'turn', n: 40, from: 0, at: 100, to: 1, into: 250 }, { kind: 'turn', n: 60, from: 1, at: 200, to: 0, into: 10 }] }
 const SQUID = { ...FLOCK, modes: { ...FLOCK.modes, idle: { ...FLOCK.modes.idle, near: ['thinking'], course: COURSE, stream: { dir: 'ascii/squid', sizes: [['48', 48]], count: 20 } }, thinking: { ...FLOCK.modes.thinking, near: ['idle'], course: COURSE, stream: { dir: 'ascii/squid', sizes: [['48', 48]], count: 20 } }, done: { ...FLOCK.modes.done, anywhere: false, once: 200 } } }
@@ -54,12 +57,12 @@ const SWIM = (file: number, { clips }: Course = COURSE) => Array.from({ length: 
 const reads: string[] = []
 
 function disk(on: Parameters<Parameters<typeof test>[1]>[1], files: Record<string, string>, squid: object = SQUID) {
-  on('fs.list', () => ({ value: ['monkey', 'flock', 'black-hole', 'octopus', 'squid'].map(name => ({ name, kind: 'dir' as const, size: 0, mtimeMs: 0, isLink: false })) }))
+  on('fs.list', () => ({ value: ['monkey', 'flock', 'black-hole', 'octopus', 'squid', 'eris'].map(name => ({ name, kind: 'dir' as const, size: 0, mtimeMs: 0, isLink: false })) }))
   on('fs.read', (_, e) => {
     const path = String(e.path)
     reads.push(path)
     if (path.endsWith('/ascii/monkey/skin.json')) return { value: JSON.stringify(SKIN) }
-    if (/\/ascii\/(flock|black-hole|octopus|squid)\//.test(path)) return { value: path.endsWith('skin.json') ? JSON.stringify(path.includes('black-hole') ? HOLE : path.includes('octopus') ? OCTO : path.includes('squid') ? squid : FLOCK) : (/squid\/(idle|thinking)-64/.test(path) ? SWIM(Number(/-64-(\d)/.exec(path)?.[1] ?? 1) - 1, (squid as typeof SQUID).modes.idle.course) : /-64(-\d)?\.txt$/.test(path) ? LONG : CLOUD(40, 20)).join('\f') }
+    if (/\/ascii\/(flock|black-hole|octopus|squid|eris)\//.test(path)) return { value: path.endsWith('skin.json') ? JSON.stringify(path.includes('black-hole') ? HOLE : path.includes('octopus') ? OCTO : path.includes('/eris/') ? GODDESS : path.includes('squid') ? squid : FLOCK) : (/squid\/(idle|thinking)-64/.test(path) ? SWIM(Number(/-64-(\d)/.exec(path)?.[1] ?? 1) - 1, (squid as typeof SQUID).modes.idle.course) : /-64(-\d)?\.txt$/.test(path) ? LONG : CLOUD(40, 20)).join('\f') }
     if (path.endsWith('.txt')) return { value: FRAMES.join('\f') }
     const name = Object.keys(files).find(f => path.endsWith(f))
     if (name) return { value: files[name]! }
@@ -564,6 +567,32 @@ test('a state with no picture of its own goes on as another: the loop plays on, 
   expect(await caption()).toBe('Idle')
   await pass(8000)
   expect(await caption()).toBe('Writing')
+  await ui.unmount()
+})
+
+test('an avatar with a picture for idle alone: that plays on through everything else, and a tour of it has one stop', async ($, on) => {
+  const clock = pane($, on)
+  on('turn.complete', () => ({ text: '' }))
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const avatar = (args: string) => $.command.run({ command: 'avatar', args, origin: { kind: 'composer' }, presentation: { isFullscreen: true, columns: 120 } })
+  const pass = async (ms: number) => {
+    for (let t = 0; t < ms; t += 50) {
+      await clock.advance(50)
+      await clock.settle()
+    }
+  }
+  await pass(500)
+  await avatar('eris')
+  await pass(9000)
+  const idle = changes(await layersOf(ui))
+  for (const show of ['thinking', 'writing', 'running', 'done']) {
+    await avatar(`show ${show}`)
+    await pass(3000)
+    expect(changes(await layersOf(ui))).toEqual(idle)
+  }
+  expect(reads.filter(path => /eris\/(thinking|talking|tool|done)-/.test(path))).toEqual([])
+  expect((await avatar('tour eris')).text).toContain('about 8 seconds')
   await ui.unmount()
 })
 
@@ -1255,6 +1284,17 @@ test('a loop in several drawings goes on without a hop or a gap, though the cloc
       }
     }
   })
+})
+
+test('a film so dense that a drawing holds but few pictures still fits, each picture in as few drawings as will do', { timeoutMs: 20000 }, () => {
+  // a round of 60 seen twice, then something else, and all of that again and again: each picture a full 100 characters by 40
+  const frames = Array.from({ length: 110 }, (_, i) => Array.from({ length: 40 }, (_, r) => `${i}/${r}`.padEnd(100, 'xo#'[i % 3]!)).join('\n'))
+  const loop = [...frames.keys()].slice(0, 60).concat([...frames.keys()])
+  const all = loopDrawings(frames, { intro: [], loop }, 1000 / 30, { background: '#04110b', ink: '#bdf7c8', mid: '', faint: '', ramp: null, glow: 0.25 }, { begin: 200, on: 100 }).map(d => d(500))
+  expect(all.length).toBeGreaterThan(4)
+  expect(all.length).toBeLessThan(9)
+  for (const svg of all) expect(svg.length).toBeLessThan(130_001)
+  for (const i of frames.keys()) expect(all.some(svg => svg.includes(`>${i}/0x`) || svg.includes(`>${i}/0o`) || svg.includes(`>${i}/0#`))).toBe(true)
 })
 
 test('the glow works on all of the box, wherever a loop\'s grid lies in it: what is outside of its area is not drawn', () => {
