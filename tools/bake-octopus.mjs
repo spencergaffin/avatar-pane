@@ -16,7 +16,7 @@
  *
  * It thinks with its skin: it swims on just the same, and patterns of light run all over it (see `thoughts`).
  * While something runs it forages (FORAGES): it sits low over the floor of the tank, one or two of its legs out to feel about there, and now and
- * then it makes a quick little lunge and eats what it has caught (HUNTS are its clips).
+ * then it hides, waits for a fish or a crab to come by, and has it (HUNTS are its clips).
  * It writes as a murmuration (see bake-flock.mjs), one of its own. When it is done it lets out a burst of ink and
  * dashes off into that, and the ink becomes a murmuration (see `leaves`).
  */
@@ -276,7 +276,7 @@ function working(S, at, kind) {
 }
 
 /** Where what it has caught goes, in the body's own frame: in under the legs, never up to the face; and how much farther from us than the end of the arm a thing is that it has hold of: that lies round it, and all the legs are before it as it comes in. */
-const UNDER = [44, 66, -12], BENEATH = -7
+const UNDER = [44, 66, -12]
 /** The place in the body's own frame that is seen at `[x, y]` in the box (from its middle), `z` nearer to us than the body. */
 function unseen(S, t, [x, y], z = 0) {
   const here = S.place(t), k = (LOOK.size * S.near(t)) / (1 - z / 1100), yaw = S.yaw(t), pitch = S.pitch(t), lean = S.lean(t)
@@ -348,29 +348,58 @@ function winding(S, i, how, r, way) {
 }
 /** Where the place an arm has hold of goes once that is eaten: away from the mouth, ahead and down, as the arm unrolls. */
 const comesLoose = (p, w) => [mix(p[0], 175, w), mix(p[1], 175, w), mix(p[2], 40, w)]
+/**
+ * What it eats: a fish or a crab, as an outline just large enough to tell which. It comes in from the side while the octopus lies hidden, the fish swimming, the crab
+ * in little runs over the floor, and stays about `spot` (in the box, from its middle) until it is caught at `at`. `where`: at a moment, in the box, with how it is turned.
+ */
+const COMES_IN = 3.9
+const PREY = {
+  fish: { size: 1, where: (T, [x, y]) => { const e = ease(T, -COMES_IN - 0.6, 0.2), on = 1 - ease(T, 0.9, 1.5); return { x: x + 125 * (1 - e) + 5 * on * Math.sin(1.7 * T), y: y - 30 * (1 - e), tilt: 0, beat: 9 } } },
+  crab: { size: 1, where: (T, [x, y]) => { const u = clamp((T + COMES_IN + 0.3) / COMES_IN), e = soft(u + 0.06 * Math.sin(TAU * 2 * u), -0.1, 1); return { x: x + 125 * (1 - e), y, tilt: 0, beat: 13 } } },
+}
+/** Whether a place in it, by how far that is to the side and down from its middle in pixels, belongs to it, and how bright it is there; `x`: how far its fins or legs are in their beat. The fish swims to the left. */
+const LOOKS = {
+  fish(a, b, x) { // a drop of a body, a thin waist, and a tail that beats
+    const body = Math.max(0, 1 - Math.abs((a + 6) / 14) ** 2) ** 0.8 * 10, tail = (a - 5) / 12, v = b - 2.5 * tail * Math.sin(x - 1)
+    return Math.abs(b) < body ? 1.3 : tail > 0 && tail < 1 && Math.abs(v) < 2.5 + 13 * tail && Math.abs(v) > (tail - 0.35) * 11 ? 1.3 : 0
+  },
+  crab(a, b, x) { // a broad low shell, two claws held up, and legs that run
+    const A = Math.abs(a), s = Math.sign(a) || 1
+    if ((A / 12) ** 2 + (b / 6.2) ** 2 < 1) return 1.3
+    if (Math.hypot((A - 16) / 4.4, (b + 11.5) / 5.2) < 1) return 1.3
+    if (A > 12 && A < 17.5 && b > -8 && b < 2.5) return 0.55
+    for (let k = 0; k < 2; k++) { const f = (b - 2) / (10.5 - 2.5 * Math.max(0, Math.sin(x + 2.5 * k + (s > 0 ? 0 : 1.6)))); if (f > 0 && f < 1 && Math.abs(A - [6, 12.5][k] - 3 * f) < 1.6) return 1 }
+    return 0
+  },
+}
 /** The arms from the foremost one back, those toward us first of two alike. */
 const foremost = (S, at) => Array.from({ length: 8 }, (_, i) => i).sort((a, b) => S.build(b, at).root[0] - S.build(a, at).root[0])
 const lying = (b, to, w) => { const along = swing(b.along, to, w); return { along, under: unit(add(b.under, along, -dot(b.under, along))) } }
 
 /**
- * A quick little lunge as it forages, from the moment `at` on, and then it eats: it draws back, darts a short way ahead, the legs in front thrown out over
- * what it has seen and those behind pushing off. The foremost has got it, and with one pull brings it in under the head, to its mouth, and it is
- * gone (`holds`: what it has caught, a bright bit); then they float loose, and are back at their search. LUNGE: in seconds, all of it.
+ * A quick little lunge as it forages, from the moment `at` on, and then it eats: it darts a short way ahead, the legs in front thrown out over
+ * what it has seen and those behind pushing off. The arm that is to get it winds its end round it, and with one pull brings it in under the legs, where it is
+ * gone (`holds`: what it has caught); then they float loose, and are back at their search. LUNGE: in seconds, all of it.
  */
 const LUNGE = 7.4
-function lunging(S, at, hand = foremost(S, at)[0]) {
+function lunging(S, at, hand, prey) {
   const own = i => (i * 0.618) % 1, goes = t => ease(t, 0.85, 2.25), x = t => -6 * ease(t, 0, 1.1) * (1 - goes(t)) + 38 * goes(t) * (1 - ease(t, 2.1, LUNGE - 2.1)), y = t => 9 * goes(t) * (1 - ease(t, 2, 4.6))
   const eats = t => bump(t, 3.15, 0.5) // the head goes down to meet it
-  const pulls = t => ease(t - at, 1.7, 3.2), off = t => ease(t - at, 3.2, 5.6), strikes = t => ease(t - at, 0.75, 1.5)
-  const own1 = { ...S, keeps: (i, t) => (i === hand ? pulls(t) * (1 - off(t)) : 0), place: t => { const [a, b, z] = S.place(t); return [a + x(t - at), b + y(t - at) + 5 * eats(t - at), z] } }
-  const holds = holding(own1, hand, t => { const e = pulls(t), h = strikes(t); return { to: comesLoose([mix(mix(204, 246, h), UNDER[0], e), mix(mix(122, 116, h), UNDER[1], e) + 10 * Math.sin(Math.PI * e), mix(mix(60, 30, h), UNDER[2], e)], off(t)), bows: mix(1, 0.45, e) + 0.35 * Math.sin(Math.PI * e), folds: e * (1 - off(t)) } })
+  const pulls = t => ease(t - at, 1.7, 3.2), off = t => ease(t - at, 3.2, 5.6), round = t => ease(t - at, 0.7, 1.6) * (1 - ease(t - at, 2.3, 3.1))
+  const own1 = {
+    ...S, keeps: (i, t) => (i === hand ? ease(t - at, 0.8, 1.7) * (1 - off(t)) : 0), place: t => { const [a, b, z] = S.place(t); return [a + x(t - at), b + y(t - at) + 5 * eats(t - at), z] },
+    lean: t => S.lean(t) + 0.11 * goes(t - at) * (1 - ease(t - at, 2, 4.6)), nod: t => S.nod(t) + 0.08 * bump(t - at, 1.7, 0.7) + 0.12 * eats(t - at),
+  }
+  const is = t => PREY[prey.kind].where(t - at, prey.spot), thing = t => { const e = pulls(t), q = is(t), [x, y, z] = unseen(own1, t, [q.x, q.y], 22); return [mix(x, UNDER[0], e), mix(y, UNDER[1], e) + 10 * Math.sin(Math.PI * e), mix(z, UNDER[2], e)] }
+  // (it is there for its arm only from when it has come close: that never reaches out of the box for it)
+  const holds = winding(own1, hand, t => { const e = pulls(t); return { round: round(t), to: comesLoose(thing(Math.max(t, at + 0.2)), off(t)), bows: mix(1, 0.45, e) + 0.35 * Math.sin(Math.PI * e), folds: e * (1 - off(t)) } }, 15, 1)
   return {
-    ...own1, holds: t => ({ arm: hand, big: 15 * ease(t - at, 1.25, 1.65) * (1 - ease(t - at, 2.45, 2.9)), over: mix(BENEATH, -70, ease(t - at, 1.9, 2.35)) }), lean: t => S.lean(t) + 0.11 * goes(t - at) * (1 - ease(t - at, 2, 4.6)), nod: t => S.nod(t) + 0.08 * bump(t - at, 1.7, 0.7) + 0.12 * eats(t - at),
+    ...own1, holds: t => ({ p: thing(t), ...is(t), kind: prey.kind, big: PREY[prey.kind].size * (t > at - COMES_IN - 0.6 ? 1 : 0) * (t - at < 2.75 ? 1 : 0), over: mix(300, -70, ease(t - at, 2.0, 2.35)) }),
     // what it has caught is felt all the way up
     glow: (i, s, t) => S.glow(i, s, t) + 0.8 * bump(t - at - 0.5 * s, 1.6, 0.5) + 0.6 * soft(S.build(i, t).root[0] / 13, 0.45, 0.65) * bump(t - at + 0.5 * s, 3.3, 0.5),
     bend(i, s, t) {
       const b = S.bend(i, s, t), root = S.build(i, t).root, X = root[0] / 13, Z = root[2] / 13, T = t - at - 0.14 * own(i), ahead = soft(X, 0.45, 0.65), behind = soft(-X, 0.1, 0.6) // (those in the middle go on with what they are at)
-      if (i === hand) { const w = ease(T - 0.2 * s, -0.5, 0.75) * (1 - ease(T - 0.5 * (1 - s), 3.6, 6.2)); return w > 0 ? lying(b, holds(s, t), w) : b }
+      if (i === hand) { const w = ease(T - 0.2 * s, -0.5, 0.95) * (1 - ease(T - 0.5 * (1 - s), 3.6, 6.2)); return w > 0 ? lying(b, holds(s, t), w) : b }
       const has = ease(T - 0.4 * s, 0.7, 2.1) * (1 - ease(T - 0.7 * (1 - s), 3.3, 6.2)) * ahead, push = 0.65 * ease(T - 0.4 * s, 0.7, 2) * (1 - ease(T - 0.6 * s, 1.5, 4)) * behind
       if (has + push <= 0) return b
       const lies = (h, g, w) => lying(b, unit([h[0] * Math.cos(g), Math.sin(g), h[2] * Math.cos(g)]), w)
@@ -392,10 +421,10 @@ const GRAB = 11.6
 /** When each tug is at its strongest, how long it lasts, and how far back it takes the body; FREE: when it comes loose. */
 const TUGS = [[4.0, 0.55, 13], [5.35, 0.42, 9], [6.75, 0.62, 25]], FREE = 6.7
 /** How wide the ends of the two arms wind round it: small, and one just inside the other. */
-const LEANS = 0.6, LOOPS = [22, 25]
+const LEANS = 0.6, LOOPS = [15, 18]
 /** How long it takes to sweep it in, once it is loose. */
 const SWEEP = 1.2
-function grabbing(S, at, hands = foremost(S, at).slice(0, 2)) {
+function grabbing(S, at, hands, prey) {
   const pull = T => TUGS.reduce((n, [m, w, far]) => n + far * bump(T, m, w), 0), eats = T => bump(T, FREE + SWEEP, 0.5)
   const brings = t => ease(t - at, FREE - 0.2, FREE + SWEEP + 0.5), off = t => ease(t - at, FREE + SWEEP - 0.1, FREE + SWEEP + 2.9)
   // their ends wind round it as they come to it, a little closer yet with every tug, and open as they sweep it in
@@ -404,12 +433,12 @@ function grabbing(S, at, hands = foremost(S, at).slice(0, 2)) {
     ...S, keeps: (i, t) => (hands.includes(i) ? closed(t) : 0), place: t => { const [a, b, z] = S.place(t), T = t - at; return [a + 10 * ease(T, 0.4, 2.8) * (1 - ease(T, 3.2, 5)) - pull(T) * ease(T, 0, 3) - 12 * ease(T, 5.9, 7.2) * (1 - ease(T, 7, GRAB - 2.1)), b - 0.28 * pull(T) * ease(T, 0, 3) + 5 * eats(T), z] },
     lean: t => S.lean(t) - 0.006 * pull(t - at) * ease(t - at, 0, 3), nod: t => S.nod(t) + 0.1 * ease(t - at, 1, 3) * (1 - ease(t - at, 6, 8)) + 0.12 * eats(t - at),
   }
-  // where it is stuck: ahead, in the box; it gives a little with every tug
-  const [x0, y0] = S.place(at + 3.6), G = [Math.min(200, x0 + 170), y0 + 118]
-  const thing = t => { const T = t - at, e = ease(T, FREE, FREE + SWEEP + 0.1), [x, y, z] = unseen(out, t, [G[0] - 0.3 * pull(T) * (1 - e), G[1] - 0.12 * pull(T) * (1 - e)], 22); return [mix(x, UNDER[0], e), mix(y, UNDER[1], e) + 8 * Math.sin(Math.PI * e), mix(z, UNDER[2], e)] }
-  const holds = hands.map((i, k) => winding(out, i, t => ({ round: round(t), to: comesLoose(thing(t), off(t)), bows: k ? mix(-1.75, -0.7, brings(t)) - 0.3 * Math.sin(Math.PI * brings(t)) : mix(0.8, 0.35, brings(t)) + 0.35 * Math.sin(Math.PI * brings(t)), folds: brings(t) * (1 - off(t)), wave: 0.34 }), LOOPS[k], k ? -1 : 1))
+  // it holds on where it is, ahead, in the box; it gives a little with every tug (they have it later than one arm in a lunge would, so it comes in later, too)
+  const is = t => PREY[prey.kind].where(t - at - 1.2, prey.spot)
+  const thing = t => { const T = t - at, G = is(t), e = ease(T, FREE, FREE + SWEEP + 0.1), [x, y, z] = unseen(out, t, [G.x - 0.3 * pull(T) * (1 - e), G.y - 0.12 * pull(T) * (1 - e)], 22); return [mix(x, UNDER[0], e), mix(y, UNDER[1], e) + 8 * Math.sin(Math.PI * e), mix(z, UNDER[2], e)] }
+  const holds = hands.map((i, k) => winding(out, i, t => ({ round: round(t), to: comesLoose(thing(Math.max(t, at + 1.4)), off(t)), bows: k ? mix(-1.75, -0.7, brings(t)) - 0.3 * Math.sin(Math.PI * brings(t)) : mix(0.8, 0.35, brings(t)) + 0.35 * Math.sin(Math.PI * brings(t)), folds: brings(t) * (1 - off(t)), wave: 0.34 }), LOOPS[k], k ? -1 : 1))
   return {
-    ...out, holds: t => ({ arm: hands[0], p: thing(t), big: 11 * ease(t - at, 0.5, 2.6) * (1 - ease(t - at, FREE + SWEEP - 0.45, FREE + SWEEP)), over: mix(60, -70, ease(t - at, FREE, FREE + 0.45)) }),
+    ...out, holds: t => { const T = t - at, q = is(t); return { p: thing(t), ...q, tilt: q.tilt + 0.012 * pull(T) * Math.sin(9 * T) - 0.35 * ease(T, FREE, FREE + SWEEP), kind: prey.kind, big: PREY[prey.kind].size * (T > 0.6 - COMES_IN ? 1 : 0) * (T < FREE + SWEEP - 0.1 ? 1 : 0), over: mix(300, -70, ease(T, FREE + 0.1, FREE + 0.5)) } },
     glow: (i, s, t) => S.glow(i, s, t) + (hands.includes(i) ? 0.7 * closed(t) * soft(s, WINDS - 0.08, WINDS + 0.06) + 0.6 * bump(t - at + 0.6 * s, 3.4, 0.5) + 0.04 * pull(t - at - 0.3 * (1 - s)) : 0),
     bend(i, s, t) {
       const b = S.bend(i, s, t), T = t - at, k = hands.indexOf(i)
@@ -465,16 +494,16 @@ function poised(S, at, strikes, hands, pose) {
     },
   }
 }
-/** What it does to feed, the threat and all, from the moment `at` on. by: which leg gets it, the one that it feels its way with (`feels`), or the foremost; pose: which of POSES; does: `lunge` or `grab`. READY: how long it stands there before that. */
+/** What it does to feed, the threat and all, from the moment `at` on. Its foremost leg on our side gets it, so that nothing is before that and what it has caught; with two, the foremost of the others helps. pose: which of POSES; does: `lunge` or `grab`; prey: what it gets, and where (see PREY). READY: how long it stands there before that. */
 const READY = { lunge: 4.2, grab: 1.8 }
-function feeding(S, at, { by = 'feels', pose = 0, does = 'lunge', feels = 3 } = {}) {
-  const strikes = READY[does], first = foremost(S, at), one = (by === 'feels' ? S.feels(at + feels) : null) ?? first[0], hands = does === 'grab' ? [one, first.find(i => i !== one)] : [one]
-  const L = looming(S, at, strikes + (does === 'grab' ? 4.4 : 0), one), hunt = does === 'grab' ? grabbing(L, at + strikes, hands) : lunging(L, at + strikes, one)
+function feeding(S, at, { pose = 0, does = 'lunge', prey } = {}) {
+  const strikes = READY[does], first = foremost(S, at), one = first.find(i => S.build(i, at).root[2] > 0), hands = does === 'grab' ? [one, first.find(i => i !== one)] : [one]
+  const L = looming(S, at, strikes + (does === 'grab' ? 4.4 : 0), one), hunt = does === 'grab' ? grabbing(L, at + strikes, hands, prey) : lunging(L, at + strikes, one, prey)
   return poised(hunt, at, strikes + (does === 'grab' ? 4.4 : 0), hands, pose)
 }
 /** It lies in wait first: melts into the background (see `hiding`), stays so for a moment, takes up its stance unseen, and is all there again just before it darts out of that. STALK: how long before it begins to. */
-const STALK = 4.3
-const stalking = (S, at, how) => hiding(feeding(S, at + STALK, { ...how, feels: 1.2 }), at, { goes: [0.1, 1.5, 2.6], comes: [STALK + (how.does === 'grab' ? 1.6 : 2.5), 0.7, 0.5], fades: 0.6 })
+const STALK = 5
+const stalking = (S, at, how) => hiding(feeding(S, at + STALK, how), at, { goes: [0.1, 1.3, 2], comes: [STALK + (how.does === 'grab' ? 1.7 : 2.4), 0.7, 0.5], fades: 0.6 })
 
 /** How much an arm stays behind where the body went: one that holds something as it folds goes with the body. */
 const trails = (S, i, t) => (S.drag ?? 0.8) * (1 - (S.keeps?.(i, t) ?? 0))
@@ -546,14 +575,14 @@ export function thoughts(seed, seconds) {
  * Camouflage: once it has been at rest for long, from the moment `at` on, for HIDE seconds and `stays` more. Its skin breaks up in blotches, the ends of its arms
  * first and its head last, until there are but a few faint specks of it adrift; then a bright ripple sets out from the head and runs down the arms,
  * and behind that it is there again. `seen`: how much there is to be seen of a place on it (as in `thoughts`: `q` along it, `a` round it).
- * goes: when it begins to, how much later at the head than at the arms' ends, and how much by chance; comes: the same of when it is back; fades: how long a place takes to be.
+ * goes: when it begins to, how much later at the head than at the arms' ends, and how much by chance; comes: the same of when it is back; melts, fades: how long a place takes to be gone, and to be back.
  */
 const HIDE = 16
-function hiding(S, at, { stays = 0, goes: [g0, g1, g2] = [0.4, 2.4, 3.4], comes: [c0, c1, c2] = [11.4 + stays, 2.3, 0.5], fades = 0.8 } = {}) {
+function hiding(S, at, { stays = 0, goes: [g0, g1, g2] = [0.4, 2.4, 3.4], comes: [c0, c1, c2] = [11.4 + stays, 2.3, 0.5], melts = 1.3, fades = 0.8 } = {}) {
   return { ...S, seen(t, i, q, a) {
     const T = t - at, far = (q + HEAD) / (1 + HEAD), x = q * (i < 0 ? 9 : 11) + 0.9 * Math.cos(a), y = 1.1 * Math.sin(a) + 3.7 * i + 20
     const goes = g0 + g1 * (1 - far) + g2 * noise(x, y, 5), comes = c0 + c1 * far + c2 * noise(x, y, 9) + 0.5 * c2 * ((Math.max(0, i) * 0.618) % 1)
-    const gone = ease(T, goes, goes + 1.3) * (1 - ease(T, comes, comes + fades))
+    const gone = ease(T, goes, goes + melts) * (1 - ease(T, comes, comes + fades))
     // what is left of it then: a speck here and there, that comes and goes
     const left = 0.012 + 0.13 * soft(noise(x * 1.6 + 0.35 * T, y * 1.6 - 0.2 * T, 23), 0.6, 0.85)
     return mix(1, left, gone) + 0.75 * bump(T, comes + 0.56 * fades, 0.42 * fades)
@@ -609,7 +638,18 @@ export function draw(S, t, w, h, look) {
     })
   })
   const held = S.holds?.(t)
-  if (held?.big > 1) { who = held.arm + 1; bead(add(held.p ?? arms[held.arm][Math.round(GRIP * STEPS)].p, [0, 0, 1], held.over ?? BENEATH), held.big, 1.5) }
+  if (held?.big > 0.05) {
+    // (It is so small that its outline holds only where it lies well on the rows of characters: the fish's body on one of them and its tail on the two beside that, the crab's shell on one and its claws on that above.)
+    // (at the size of all else here; it comes in over the edge of the box, so nothing keeps it off that)
+    const [X, Y, Z] = turn(held.p), k = size / (1 - Z / 1100), x = (W / 2 + here[0] + X * k) * sx, row = h / ROWS, y0 = (H / 2 + here[1] + Y * k) / H * ROWS, y = (Math.floor(y0) + 0.5) * row, big = held.big, c = Math.cos(held.tilt), s = Math.sin(held.tilt), far = 22 * big, is = []
+    who = 11
+    for (let j = Math.max(0, Math.floor(y - far * sy)); j <= Math.min(h - 1, y + far * sy); j++) for (let i = Math.max(0, Math.floor(x - far * sx)); i <= Math.min(w - 1, x + far * sx); i++) {
+      const a = (i + 0.5 - x) / sx / big, b = (j + 0.5 - y) / sy / big, lit = LOOKS[held.kind](a * c + b * s, b * c - a * s, held.beat * t), n = j * w + i
+      if (lit > 0 && Z + held.over > depth[n]) { depth[n] = Z + held.over; whose[n] = who; light[n] = lit * 1.1; is.push(i, j) }
+    }
+    // dark water close about it, so that it stands out from the arms round it
+    for (let k = 0; k < is.length; k += 2) for (let j = Math.max(0, is[k + 1] - 4); j <= Math.min(h - 1, is[k + 1] + 4); j++) for (let i = Math.max(0, is[k] - 3); i <= Math.min(w - 1, is[k] + 3); i++) { const n = j * w + i; if (whose[n] !== who && depth[n] > -1e8 && depth[n] < Z + held.over) light[n] = 0 }
+  }
   function bead(p, r, tone) {
     const [x, y, z] = see(p), rx = r * sx * size, ry = r * sy * size
     for (let Y = Math.max(0, Math.floor(y - ry)); Y <= Math.min(h - 1, y + ry); Y++) for (let X = Math.max(0, Math.floor(x - rx)); X <= Math.min(w - 1, x + rx); X++) {
@@ -730,8 +770,8 @@ function swimsOff(S) {
     },
   }
 }
-/** As it swims off it melts away, too, as in `hiding`, and is not back. */
-const MELTS = { goes: [-0.7, 1.55, 0.9], comes: [99, 0, 0] }
+/** It is so scared that it hides at once: within its first second its skin takes the color of the water, as in `hiding`, only far quicker, and is not back. What darts off is hardly more than a ripple in that. */
+const MELTS = { goes: [-0.35, 0.4, 0.3], melts: 0.55, comes: [99, 0, 0] }
 /** The cloud of ink, as as many specks as the flock has birds, and how it becomes that. */
 const INK = { from: 0.25, puffs: 28, lasts: 2.4, closes: [2.85, 3.5], out: 1.7, meets: 4, lifts: 3.2, turns: 3.1 }
 function ink(S, flock) {
@@ -814,7 +854,7 @@ const CLIPS = [
   // (for longer or shorter, by chance: only out of the round from which a turn leads off and another one soon back: what it goes on with is all there, see `wander` in course.ts)
   ...[5, 8.2, 11.4].map(s => ({ kind: 'hide', from: 0, at: 6, stays: s })),
 ]
-/** The same of foraging: on to another spot, round to the other side, and the odd lunge, often out of hiding; more seldom there is something to be tugged loose. */
+/** The same of foraging: on to another spot, round to the other side, and now and then a hunt, always out of hiding: with one arm or, half as often, with two that tug. */
 const HUNTS = [
   { kind: 'link', from: 0, at: 7, to: 1, into: 15 },
   { kind: 'link', from: 0, at: 16.5, to: 2, into: 1.9 },
@@ -825,36 +865,26 @@ const HUNTS = [
   { kind: 'turn', from: 0, at: 9.2, to: 2, into: 1 },
   { kind: 'turn', from: 1, at: 7, to: 0, into: 14 },
   { kind: 'turn', from: 2, at: 9.4, to: 1, into: 11.1 },
-  // (They set out where it moves the least: a drawing that takes over from another is always a little before or behind it, and where a leg is swinging that is a skip.
-  // The leg that feels about ahead soon after that is the one that gets it, now and then another: see `feeding`.)
-  { kind: 'lunge', from: 0, at: 16.1, pose: 0 },
-  { kind: 'lunge', from: 0, at: 7, by: 'foremost', pose: 2 },
-  { kind: 'lunge', from: 1, at: 13.7, pose: 1 },
-  { kind: 'lunge', from: 1, at: 4, pose: 3 },
-  { kind: 'lunge', from: 2, at: 0.1, pose: 2 },
-  { kind: 'lunge', from: 2, at: 9.4, by: 'foremost', pose: 0 },
-  { kind: 'stalk', from: 0, at: 16, pose: 2 },
-  { kind: 'stalk', from: 0, at: 7, pose: 1 },
-  { kind: 'stalk', from: 1, at: 13.7, pose: 3 },
-  { kind: 'stalk', from: 1, at: 9.4, pose: 1 },
-  { kind: 'stalk', from: 2, at: 19.8, pose: 0 },
-  { kind: 'stalk', from: 2, at: 4.8, pose: 2 },
-  { kind: 'grab', from: 0, at: 9.2, pose: 0 },
-  { kind: 'grab', from: 1, at: 4, pose: 3 },
-  { kind: 'grab', from: 2, at: 0, pose: 1 },
-  { kind: 'ambush', from: 0, at: 16, does: 'grab', pose: 3 },
-  { kind: 'ambush', from: 0, at: 7, does: 'grab', pose: 0 },
-  { kind: 'ambush', from: 1, at: 13.7, does: 'grab', pose: 2 },
-  { kind: 'ambush', from: 1, at: 9.4, does: 'grab', pose: 1 },
-  { kind: 'ambush', from: 2, at: 19.8, does: 'grab', pose: 0 },
-  { kind: 'ambush', from: 2, at: 4.8, does: 'grab', pose: 2 },
+  // (They set out where it moves the least. It always lies in wait for what it hunts, out of sight: what is sent next takes over just then, see `goOn` in register.tsx.)
+  { kind: 'stalk', from: 0, at: 16, pose: 2, prey: { kind: 'fish', spot: [178, 30] } },
+  { kind: 'stalk', from: 0, at: 7, pose: 1, prey: { kind: 'crab', spot: [172, 128] } },
+  { kind: 'stalk', from: 1, at: 13.7, pose: 3, prey: { kind: 'crab', spot: [160, 134] } },
+  { kind: 'stalk', from: 1, at: 9.4, pose: 1, prey: { kind: 'fish', spot: [172, 62] } },
+  { kind: 'stalk', from: 2, at: 19.8, pose: 0, prey: { kind: 'fish', spot: [180, 6] } },
+  { kind: 'stalk', from: 2, at: 4.8, pose: 2, prey: { kind: 'crab', spot: [178, 130] } },
+  { kind: 'ambush', from: 0, at: 16, does: 'grab', pose: 3, prey: { kind: 'crab', spot: [168, 126] } },
+  { kind: 'ambush', from: 0, at: 7, does: 'grab', pose: 0, prey: { kind: 'fish', spot: [180, 60] } },
+  { kind: 'ambush', from: 1, at: 13.7, does: 'grab', pose: 2, prey: { kind: 'fish', spot: [174, 40] } },
+  { kind: 'ambush', from: 1, at: 9.4, does: 'grab', pose: 1, prey: { kind: 'crab', spot: [164, 130] } },
+  { kind: 'ambush', from: 2, at: 19.8, does: 'grab', pose: 0, prey: { kind: 'crab', spot: [172, 124] } },
+  { kind: 'ambush', from: 2, at: 4.8, does: 'grab', pose: 2, prey: { kind: 'fish', spot: [180, 76] } },
 ]
-const HUNTING = { lunge: feeding, grab: feeding, stalk: stalking, ambush: stalking }
+const HUNTING = { stalk: stalking, ambush: stalking }
 /** A clip as something to be drawn, from 0 on, how many frames it has, and the frame of the round it comes to that is next. */
 export function clip({ kind, from, at, to = from, into = at, arm = 1, stays = 0, does = kind, ...how }, swims = SWIMS) {
   const feeds = does === 'grab' ? READY.grab + GRAB : READY.lunge + LUNGE
   const [sets, took] = kind === 'turn' && from !== FRONT ? [0.2, 5.4] : kind === 'link' && from !== FRONT ? [0.2, 3.2] : [0.2, 4.2]
-  const alone = { touch: TOUCH, push: PUSH, tread: TREAD, lunge: feeds, grab: feeds, stalk: STALK + feeds, ambush: STALK + feeds, hide: HIDE + stays }[kind], n = Math.round(FPS * (alone ?? took + settled + 0.45)), A = later(swims[from], at), B = later(kind === 'turn' ? mirrored(swims[to]) : swims[to], into)
+  const alone = { touch: TOUCH, push: PUSH, tread: TREAD, stalk: STALK + feeds, ambush: STALK + feeds, hide: HIDE + stays }[kind], n = Math.round(FPS * (alone ?? took + settled + 0.45)), A = later(swims[from], at), B = later(kind === 'turn' ? mirrored(swims[to]) : swims[to], into)
   return { S: kind === 'touch' ? later(touching(swims[from], at, arm), at) : HUNTING[kind] ? later(HUNTING[kind](swims[from], at, { ...how, does: does === 'grab' ? 'grab' : 'lunge' }), at) : kind === 'hide' ? later(hiding(swims[from], at, { stays }), at) :
     alone ? later(working(swims[from], at, kind), at) : between(A, B, sets, took), n, from, at: Math.round(at * FPS), to, into: (Math.round(into * FPS) + n) % (swims[to].seconds * FPS), kind }
 }

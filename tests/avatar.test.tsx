@@ -1,5 +1,5 @@
 import { expect, mock, test } from 'claude-code/testing'
-import { after, ahead, anyRound, between, choose, faces, FACES, GLIDE, glided, hunting, leaves, lengthOf, lively, mirror, shown, since, thrown, wander, resting, LANDS, type Clip, type Course, type Leg, stretch, pictures } from '../hooks/course'
+import { after, ahead, anyRound, between, choose, did, faces, FACES, GLIDE, glided, hunting, huntsOf, joined, leaves, whole, lengthOf, lively, mirror, shown, since, thrown, wander, resting, LANDS, type Clip, type Course, type Leg, stretch, pictures } from '../hooks/course'
 import { chance, dance, storm, twist } from '../hooks/dance'
 import { COMES, DENSITY, finish, LONG as LONG_FLIGHT, murmuration, shadeOf, shift, type End } from '../hooks/murmur'
 import { apartStill, arrange, AWAY, flightDrawings, FRAME, loopDrawings, OVER, placeLoop, shiftDrawings, type Placed } from '../hooks/svg'
@@ -622,11 +622,14 @@ test('a course: it goes on from round to clip to round without a break, now one 
       turns++
       cut = true
     } else if (cut) {
-      // out of all that it goes on from where it is: at most what it is just doing, and the round that this ends in
+      // out of all that it goes on from where it is: at rest at most what it is just doing, and the round that this ends in;
+      // busy, all that comes next is there with it as well, from the round it is in on and back to that
       cut = false
-      expect(new Set(loop.map(f => right(f)[0])).size).toBeLessThan(3)
-      expect(loop.filter(f => 'AB'.includes(right(f)[0]!)).length).toBeGreaterThan(299)
-      on1 = loop.filter(f => 'AB'.includes(right(f)[0]!)).at(-1)!
+      const rounds = loop.filter(f => 'AB'.includes(right(f)[0]!)), files = new Set(loop.map(f => right(f)[0])).size
+      if (state === 'thinking') expect(files).toBe(4)
+      else expect(files).toBeLessThan(3)
+      if (state !== 'thinking') expect(rounds.length).toBeGreaterThan(299)
+      on1 = rounds.at(state === 'thinking' ? 0 : -1)!
     } else {
       expect(flight.concat(loop).every(f => (right(f) !== f) === flipped && right(f)[0] === file)).toBe(true)
     }
@@ -644,7 +647,7 @@ test('a course: it goes on from round to clip to round without a break, now one 
     await avatar(`show ${other}`)
     await pass(12_000)
     const before = changes(await layersOf(ui))
-    await avatar('show thinking')
+    await avatar('show idle')
     const { loop } = await comes(before, 14_000)
     expect(loop.length).toBeGreaterThan(200)
     expect(loop.every(f => (right(f) !== f) === flipped)).toBe(true)
@@ -662,6 +665,32 @@ test('a course, place by place: before a clip the round it sets out from, after 
   expect(shown(COURSE, leg, 40, 300)).toEqual({ file: 1, frame: 250, flip: true })
   expect(shown(COURSE, leg, 95, 300)).toEqual({ file: 1, frame: 5, flip: true })
   expect(mirror(['  ab\n\n c   '], 6)).toEqual(['  ba\n\n    c'])
+})
+
+test('while it hunts, it lands with a hunt, and each time something new takes over it is out of sight', { timeoutMs: 20000 }, () => {
+  const clip = (kind: Clip['kind'], from: number, at: number, to: number, into: number, n: number): Clip => ({ kind, n, from, at, to, into })
+  const course: Course = { rounds: 2, clips: [clip('link', 0, 100, 1, 250, 80), clip('link', 1, 400, 0, 30, 80), ...[0, 1].flatMap(r => [clip('stalk', r, 200, r, 90, 490), clip('ambush', r, 340, 1 - r, 60, 490)])] }
+  const random = chance(9), L = 600, ms = 1000 / 30, seen = new Set<string>()
+  for (let k = 0; k < 60; k++) {
+    let done = { turned: -Infinity, touched: -Infinity, worked: -Infinity, lunged: -Infinity, hid: -Infinity, last: null as number | null }
+    const from: Leg = { parts: [], round: k % 2, flip: k % 3 === 0, into: Math.floor(random() * L) }
+    let leg = whole(course, from, done, 0, L, ms, random)
+    // it goes on again and again, from what it lands on on, without a break
+    expect(shown(course, leg, 0, L)).toEqual({ file: from.round, frame: from.into, flip: from.flip })
+    expect(shown(course, leg, lengthOf(leg) + 5, L)).toEqual(shown(course, leg, leg.again! + 5, L))
+    for (let j = 0; j < 4; j++) {
+      const hunts = huntsOf(course, leg), last = hunts.at(-1)!, { n, to, into } = course.clips[last.clip]!
+      expect(shown(course, leg, last.begins, L)).toEqual({ file: course.rounds + last.clip, frame: 0, flip: last.flip })
+      seen.add(leg.parts.map(p => `${p.file}:${p.n}`).join())
+      // from there on what comes next has the rest of that hunt, and then other things up to the next
+      done = did(course, done, last.clip, 0, ms)
+      const on: Leg = { parts: [], round: to, into, flip: last.flip }, next = stretch(course, on, done, n * ms, n * ms, n * ms, false, 0, L, ms, random)!
+      leg = joined(on, next.leg, Math.round((next.begins - n * ms) / ms))
+      expect(shown(course, leg, 0, L)).toEqual({ file: to, frame: into, flip: last.flip })
+      expect(shown(course, leg, lengthOf(leg) + 5, L)).toEqual(shown(course, leg, leg.again! + 5, L))
+    }
+  }
+  expect(seen.size).toBeGreaterThan(60)
 })
 
 /** A course with all that it does at rest, one of each. */
@@ -748,12 +777,12 @@ test('at rest for long, it is sent a swim that goes on by itself: hiding, turnin
   }
   // (the files of its course: A and B the rounds, C and D the turns there and back, E the touch, F where it hides)
   const has = (svg: string) => [...new Set([...svg.matchAll(/>\s*(?:([A-F])\d{3}|\d{3}([A-F]))/g)].map(m => (m[1] ?? m[2])!))].sort().join('')
-  const far = updates.filter(u => has(u.svg) === 'ABCDEF')
   // it lands with all that it does until it has hidden for the first time: until then nothing takes over from anything, as that might show
   const landed = updates.findIndex(u => /[A-F]/.test(has(u.svg)))
+  const far = updates.slice(landed + 1).filter(u => has(u.svg) === 'ABCDEF') // (by chance what it lands with may have some of each, too)
   expect(has(updates[landed]!.svg)).toContain('F')
   expect(updates[landed + 1]!.t - updates[landed]!.t).toBeGreaterThan(200_000)
-  expect(updates[landed + 1]).toBe(far.find(u => u !== updates[landed])!)
+  expect(updates[landed + 1]).toBe(far[0]!)
   // by the time the machine this runs on may go to sleep it has one, and one after another comes for as long as it doesn't
   expect(far[0]!.t).toBeLessThan(330_000)
   expect(far.length).toBeGreaterThan(1)
@@ -790,6 +819,13 @@ test('a stretch of its course comes in one update, one clip after another, at re
     await pass(8000)
     const before = changes(await layersOf(ui))
     let up = await layersOf(ui)
+    if (state === 'thinking') {
+      // that is there as it lands, and nothing takes over from it for the first minute
+      expect(new Set(up.flatMap(l => clips(l.svg))).size).toBe(2)
+      await pass(50_000)
+      expect(changes(await layersOf(ui)).at(-1)).toBe(before.at(-1))
+      continue
+    }
     for (let t = 0; t < 90_000 && changes(up).every(c => before.includes(c)); t += 50) {
       await pass(50)
       up = await layersOf(ui)
@@ -897,7 +933,7 @@ test('on a tour it hides and hunts as soon as it has landed, all in one update, 
     expect(shown(hunts, leg, 320, 300)).toEqual({ file: 1, frame: 5, flip })
   }
   expect(hunting(COURSE, false, () => 0)).toBe(null)
-  const both: Course = { rounds: 1, clips: (['stalk', 'ambush', 'ambush', 'lunge'] as const).map(kind => ({ kind, n: 50, from: 0, at: 9, to: 0, into: 9 })) }
+  const both: Course = { rounds: 1, clips: (['stalk', 'ambush', 'ambush', 'link'] as const).map(kind => ({ kind, n: 50, from: 0, at: 9, to: 0, into: 9 })) }
   const random = chance(5), which = Array.from({ length: 2000 }, () => hunting(both, false, random)!.parts.at(-1)!.file)
   expect(which.includes(4)).toBe(false)
   expect(Math.abs(which.filter(f => f === 1).length / 2000 - 2 / 3)).toBeLessThan(0.05)
@@ -934,7 +970,7 @@ test('on a tour it hides and hunts as soon as it has landed, all in one update, 
   await ui.unmount()
 })
 
-test('while it is busy, what comes next is a while that ends right where it began, whatever it holds, and is not too much', () => {
+test('while it is busy, what comes next is a while that ends right where it began, whatever it holds, and is not too much', { timeoutMs: 20000 }, () => {
   const link = (from: number, at: number, to: number, into: number, kind: Clip['kind'] = 'link', n = 100): Clip => ({ kind, n, from, at, to, into })
   const course: Course = { rounds: 3, clips: [link(0, 100, 1, 250), link(1, 400, 2, 30), link(2, 200, 0, 10), link(0, 300, 0, 420, 'turn'), link(1, 90, 1, 200, 'push'), link(2, 500, 2, 40, 'tread')] }
   const random = chance(23), L = 600, ms = 1000 / 30
@@ -995,7 +1031,7 @@ test('while it is busy, what comes next is a while that ends right where it bega
 
 test('what comes next on a course: it hides only once it has been at rest for three and a half minutes, and lunges only now and then', () => {
   const clip = (kind: Clip['kind'], at = 0) => ({ kind, n: 100, from: 0, at, to: 0, into: 0 })
-  const course: Course = { rounds: 1, clips: [clip('link'), clip('turn'), clip('hide', 9), clip('hide', 3), ...(['lunge', 'grab', 'stalk'] as const).flatMap(k => [clip(k), clip(k)]), clip('ambush')] } // (as many of each as a round has)
+  const course: Course = { rounds: 1, clips: [clip('link'), clip('turn'), clip('hide', 9), clip('hide', 3), clip('stalk'), clip('stalk'), clip('ambush'), clip('ambush')] } // (as many of each as a round has)
   const leg: Leg = { parts: [], round: 0, flip: false, into: 0 }
   for (const calm of [true, false]) {
     const random = chance(11), past = { turned: -Infinity, touched: -Infinity, worked: -Infinity, lunged: -Infinity, hid: -Infinity, last: null as number | null }
@@ -1006,7 +1042,7 @@ test('what comes next on a course: it hides only once it has been at rest for th
       past.last = k
       const { kind } = course.clips[k]!
       if (kind === 'turn') past.turned = t
-      if (kind === 'lunge' || kind === 'grab' || kind === 'stalk' || kind === 'ambush') {
+      if (kind === 'stalk' || kind === 'ambush') {
         hunts.push((past.lunged = t))
         ways[kind] = (ways[kind] ?? 0) + 1
       }
@@ -1018,11 +1054,8 @@ test('what comes next on a course: it hides only once it has been at rest for th
     }
     const apart = (ts: number[]) => ts.slice(1).map((t, i) => t - ts[i]!)
     expect(Math.min(...apart(hunts))).toBeGreaterThan(8_000)
-    // with two arms half as often as with one, and seven times out of ten out of hiding, whichever it is
-    const one = ways.stalk! + ways.lunge!, two = ways.ambush! + ways.grab!
-    expect(Math.abs(two / one - 0.5)).toBeLessThan(0.12)
-    expect(Math.abs(ways.stalk! / one - 0.7)).toBeLessThan(0.1)
-    expect(Math.abs(ways.ambush! / two - 0.7)).toBeLessThan(0.12)
+    // with two arms half as often as with one
+    expect(Math.abs(ways.ambush! / ways.stalk! - 0.5)).toBeLessThan(0.12)
     if (!calm) {
       expect(hides).toEqual([])
       continue

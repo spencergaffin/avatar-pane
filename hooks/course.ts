@@ -11,7 +11,7 @@
 // all of it in a mirror.
 
 export type Clip = {
-  kind: 'link' | 'turn' | 'touch' | 'face' | 'push' | 'tread' | 'lunge' | 'grab' | 'stalk' | 'ambush' | 'hide'
+  kind: 'link' | 'turn' | 'touch' | 'face' | 'push' | 'tread' | 'stalk' | 'ambush' | 'hide'
   /** How many frames it has. */
   n: number
   /** The round it sets out from, and the frame of that it has first. */
@@ -124,6 +124,17 @@ export function closed(course: Course, leg: Leg, length: number): { leg: Leg; cl
   }
 }
 
+/**
+ * A leg that ends in a hunt so that it can go on from there: with that same hunt, again and again, from the round it comes out in. Something new takes over in the first of them
+ * (see `LURKS`), so that is hardly ever seen; and the way back to where all of it began, half as much again to send, is spared. Null if it doesn't end in one, or that leads elsewhere.
+ */
+export function huntsAgain(course: Course, leg: Leg, length: number): { leg: Leg } | null {
+  const last = leg.parts.at(-1)!, clip = course.clips[last.file - course.rounds]
+  if (!clip || !isHunt(clip.kind) || clip.to !== clip.from) return null
+  const n = wrapped(clip.at - leg.into, length), again = lengthOf(leg) - last.n
+  return { leg: { ...leg, into: clip.at, parts: n ? [...leg.parts, { file: leg.round, at: leg.into, n, flip: leg.flip }] : leg.parts, again } }
+}
+
 /** How many different pictures there are in some parts. */
 export function pictures({ parts }: Leg, course: Course, length: number) {
   const seen = new Set<number>()
@@ -175,11 +186,11 @@ const WORKS = { rest: 30 * S, busy: 11 * S } as const
 /** Nor so soon after the last thing it hunted, as it forages. */
 const HUNTS = 8 * S
 /**
- * How much of its hunting is done in each of its ways: with one arm, a lunge, or with two, for something that it has to tug loose; and either in the open, or
- * out of hiding (`stalk`: one arm, `ambush`: two). Two arms half as often as one, and seven times out of ten hidden first, whichever it is.
+ * How much of its hunting is done in each of its ways, always out of hiding: with one arm (`stalk`), or with two (`ambush`), for something that it has to tug loose;
+ * that half as often.
  */
-export const WAYS = { lunge: 0.2, stalk: 0.467, grab: 0.1, ambush: 0.233 } as const
-const isHunt = (kind: Clip['kind']): kind is keyof typeof WAYS => kind in WAYS
+export const WAYS = { stalk: 2 / 3, ambush: 1 / 3 } as const
+export const isHunt = (kind: Clip['kind']): kind is keyof typeof WAYS => kind in WAYS
 /** How keen it is on that, against all else that it may do. */
 const HUNGRY = 24
 /** It hides once it has been at rest for so long, and then again so long after the last time, for as long as it rests. */
@@ -213,7 +224,7 @@ export function choose(course: Course, leg: Leg, past: Past, now: number, calm: 
     if (c.kind === 'hide') return 0 // (in its own time: see above)
     const again = eager(c, i)
     if (c.kind === 'touch') return calm && !first && now - past.touched > TOUCHES ? TOUCHY * again : 0
-    if (c.kind === 'face') return (calm ? 3.6 : 5) * again
+    if (c.kind === 'face') return (calm ? 3.6 : 2.6) * again
     if (c.kind === 'turn') return now - past.turned > TURNS ? (calm ? 5.5 : 2.6) * again : 0
     if (c.kind === 'push' || c.kind === 'tread') return now - past.worked > (calm ? WORKS.rest : WORKS.busy) ? (calm ? 1.7 : 1.6) * again : 0
     if (isHunt(c.kind)) return now - past.lunged > HUNTS ? HUNGRY * share(c, i, c.kind) : 0
@@ -343,6 +354,33 @@ export function resting(course: Course, leg: Leg, length: number, ms: number, ra
   }
   return least
 }
+/**
+ * What it lands with while it is busy (`leg`: what it lands on, or is still at; `done`: what it has done before that): the whole of what comes next as well (see `stretch`), all in
+ * one, and that again and again. So nothing has to take over from anything soon after it has landed. `at`: when it lands.
+ */
+export function whole(course: Course, leg: Leg, done: Past, at: number, length: number, ms: number, random: () => number): Leg {
+  const ends = at + lengthOf(leg) * ms, next = stretch(course, { ...leg, parts: [] }, done, ends, ends, ends + LANDED, false, 0, length, ms, random)
+  return next ? joined(leg, next.leg, Math.round((next.begins - ends) / ms)) : leg
+}
+/** For so long at the least it is seen before the first of that: and if that is a hunt, there is time to have what comes next ready by then. */
+const LANDED = 3.5 * S
+/** A leg, then so many frames more of the round it ends in, and what comes next. */
+export const joined = (leg: Leg, next: Leg, waits: number): Leg => ({ ...next, parts: [...leg.parts, ...(waits ? [{ file: leg.round, at: leg.into, n: waits, flip: leg.flip }] : []), ...next.parts], again: next.again === undefined ? undefined : next.again + lengthOf(leg) + waits })
+
+/**
+ * While it hunts it is out of sight from this frame of that on, and until that one something new may take over: what it is after comes in some two seconds
+ * later, for on a busy page many drawings are up to a second and a half late, and at 136 that was seen to come in twice.
+ */
+export const LURKS = [103, 114] as const
+/** Its hunts on a leg, by the places where they begin. */
+export const huntsOf = (course: Course, { parts }: Leg) => {
+  let n = 0
+  return parts.flatMap(({ file, at, n: long, flip }) => {
+    const clip = file - course.rounds, begins = n - at
+    n += long
+    return clip >= 0 && isHunt(course.clips[clip]!.kind) ? [{ clip, begins, flip }] : []
+  })
+}
 /** From where on such a round it is to go on into the one in which it can hide: so long before that it lands on it, in frames, that all of it isn't too much. */
 export const goesFrom = (course: Course, round: number, ms: number) => {
   const hides = restsOn(course, () => 1, 0)
@@ -423,9 +461,9 @@ export function hunting(course: Course, flip: boolean, random: () => number): Le
 /** What it does from its next clip on: `at`: when each of its clips begins, in ms, and what it has done by then (`past`), and how it faces after it. */
 export type Stretch = { leg: Leg; begins: number; marks: { at: number; past: Past; flip: boolean }[] }
 /** How long it does one thing after another for before it is on its way back to where that began, in ms, when it is busy and at rest; and at most so many different pictures in all. */
-const RUNS = { busy: 15 * S, rest: 30 * S } as const
-const PICTURES = { hunts: 1100, thinks: 1000, rests: 1150 } as const
-const TRIES = 40
+const RUNS = { hunts: 15 * S, thinks: 22 * S, rest: 30 * S } as const
+const PICTURES = { hunts: 1150, thinks: 1100, rests: 1150 } as const
+const TRIES = 80
 /** At rest it hides when that is due, or so much later at the most: a while that would go on for longer is not begun. */
 const LATE = 10 * S
 
@@ -436,8 +474,9 @@ const LATE = 10 * S
  */
 export function stretch(course: Course, leg: Leg, done: Past, now: number, ends: number, soonest: number, calm: boolean, long: number, length: number, ms: number, random: () => number): Stretch | null {
   /** One after another, by chance, for so long at the least. */
+  const hunts = course.clips.some(c => isHunt(c.kind))
   const some = (lasts: number): Stretch | null => {
-    let at = now, on = leg, from = ends, past = done
+    let at = now, on = leg, from = ends, past = done, k = 0
     let made = null as Stretch | null
     do {
       // the first time, after so long a wait, that the round comes to the frame a clip sets out from
@@ -454,21 +493,27 @@ export function stretch(course: Course, leg: Leg, done: Past, now: number, ends:
       made = { leg: on, begins: made?.begins ?? t, marks: [...(made?.marks ?? []), { at: t, past, flip: on.flip }] }
       from = made.begins + lengthOf(on) * ms
       at = t
-    } while (lengthOf(on) * ms < lasts)
+      // (while it hunts it ends in that: while it lies in wait for it, out of sight, what comes after this takes over, see `goOn` in register.tsx)
+    } while (lengthOf(on) * ms < lasts || (hunts && lasts === RUNS.hunts && ++k < 12 && !isHunt(course.clips[past.last!]!.kind)))
     return made
   }
   const until = calm && course.clips.some(c => c.kind === 'hide') ? now + hidesIn(done, now, long) + LATE : Infinity
-  const most = calm ? PICTURES.rests : course.clips.some(c => isHunt(c.kind)) ? PICTURES.hunts : PICTURES.thinks
+  const most = calm ? PICTURES.rests : hunts ? PICTURES.hunts : PICTURES.thinks
   // Of some that hold the same things the first that is short enough, or the shortest. (Of any at all, what is short would come more often than it is meant to.)
-  const holds = (way: Stretch) => way.marks.map(m => course.clips[m.past.last!]!.kind).filter(kind => kind !== 'link').sort().join()
-  let least: { way: Stretch; n: number } | null = null, like: string | null = null
+  // (Where it hunts, that begin with the same kind of hunt: what holds two of them is too heavy.)
+  const holds = (way: Stretch) => {
+    const kinds = way.marks.map(m => course.clips[m.past.last!]!.kind)
+    return hunts ? kinds.find(isHunt) : kinds.filter(kind => kind !== 'link').sort().join()
+  }
+  let least: { way: Stretch; n: number } | null = null, like: string | null | undefined = null
   for (let k = 0; k < TRIES; k++) {
-    const way = some(calm ? RUNS.rest : RUNS.busy)
+    const way = some(calm ? RUNS.rest : hunts ? RUNS.hunts : RUNS.thinks)
     // (unless there is no short one of that)
-    if (way && holds(way) !== (like ??= holds(way)) && (k < TRIES / 2 || (least && least.n < most * 1.25))) continue
-    const round = way && closed(course, way.leg, length)
+    if (way && holds(way) !== (like ??= holds(way)) && (hunts ? !!least || k < TRIES / 2 : k < TRIES / 2 || (least && least.n < most * 1.25))) continue
+    const round = way && (hunts ? huntsAgain(course, way.leg, length) : closed(course, way.leg, length))
     if (!way || !round || way.begins + lengthOf(round.leg) * ms > until) continue
-    const n = pictures(round.leg, course, length)
+    // (what it does until its first clip is sent with it)
+    const waits = calm ? 0 : Math.round((way.begins - ends) / ms), n = pictures(joined({ ...leg, parts: [] }, round.leg, waits), course, length)
     if (least && n >= least.n) continue
     const marks = [...way.marks], parts = round.leg.parts
     // (the clips on the way back, at the places they came to)

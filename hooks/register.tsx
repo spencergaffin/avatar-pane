@@ -6,7 +6,7 @@ import { CHAR_W, FRAME, LINE_H, LETTERS, bestSvg, carryOver, flightDrawings, shi
 import type { Drawing, Placed, Play, SvgLook } from './svg'
 import { dance, storm } from './dance'
 import type { Dance } from './dance'
-import { anyRound, between, did, faces, hunting, leaves, lengthOf, mirror, resting, restsOn, goesFrom, LANDS, shown, since, stretch, wander, ahead, GLIDE, glided, lively, thrown, FACES, HIDDEN_FROM, HIDDEN_TO } from './course'
+import { anyRound, between, did, faces, hunting, huntsOf, joined, leaves, lengthOf, mirror, resting, restsOn, goesFrom, whole, LANDS, LURKS, shown, since, stretch, wander, ahead, GLIDE, glided, lively, thrown, FACES, HIDDEN_FROM, HIDDEN_TO } from './course'
 import type { Course, Leg, Part, Past } from './course'
 import { COMES, LONG, LONGER, murmuration, shadeOf, shift, SHIFTED } from './murmur'
 import type { End, Flight } from './murmur'
@@ -143,7 +143,7 @@ async function runTour($: EngineInterface, route: string[]) {
 }
 
 /** When something that lands in the middle of its course, with a clip to come at once (see `hunting`), is through with that, in `$.clock.now()` ms; null for anything else. */
-const hunted = ({ when, to: { way, film, begin } }: Change) => (way?.glides && way.leg.parts.length ? when.at + begin + (lengthOf(way.leg) - way.from - ahead(film.course!)) * film.ms : null)
+const hunted = ({ when, to: { way, film, begin } }: Change) => (way?.glides && way.leg.parts.length && way.leg.again === undefined ? when.at + begin + (lengthOf(way.leg) - way.from - ahead(film.course!)) * film.ms : null)
 
 /** Ends the tour that is on: back to the avatar that was on before, and to what Claude is doing. */
 async function endTour($: EngineInterface) {
@@ -211,10 +211,13 @@ const LABEL_MOST_MS = 1500 // and how much longer if one is on its way
 const SETTLE_MS = 300 // a state that is over sooner than this is passed by
 const CLOSING_MS = 1200 // so shortly before all has gone into its hole, a change waits for that
 const COVERED_MS = 1200 // from a flight's takeoff until, however late the app has it, it covers what was there: only then may that be taken away
+const LAGS_MS = 2500 // so far the app may be behind with what is up: of many drawings at once it began to play the first over a second late, and at 1000 the one on show went before the next had come on: it blinked
 const TURN_MS = 4800 // a flight goes on for this long at least before the next: it lands, and is seen there for a moment. Cut off in the air (at 2000), where all is moving, the next was some frames off as it took over, and it showed; and with short tools one after another it never landed
 const UNDER_MS = 450 // how long before a flight is down what it ends in turns up under it: at the takeoff, when a busy page was late with the flight, that showed for some pictures instead
 const AHEAD_MS = 2300 // how long before it takes over the next clip of a course goes up: whenever the app fetches it, it has time to load
 const REST_MS = 1200 // how much longer a change takes to work out that ends in a whole rest (see `resting` in course.ts)
+const BUSY_MS = 500 // and one that ends in all that it does for a while (see `whole` there)
+const LONG_MS = 75_000 // for so long at the least it is left to go on with that before something new takes over, where that can be seen
 const UNSEEN_MS = 6000 // no fetch for so long: nobody is looking
 
 /** When a change begins, in `$.clock.now()` ms: settled as the app fetches it. */
@@ -271,7 +274,7 @@ let pumping = false
 /** From `at` on, in `$.clock.now()` ms: a clip that it does, and so what it did last, and the way it faces. */
 type Mark = { at: number; past: Past; flip: boolean }
 /** What is next on the course of what is up (see course.ts): all that it does from its next clip on, and when that begins, in `$.clock.now()` ms; it goes up in time to take over at `hands`. */
-type Next = { on: Change; leg: Leg; marks: Mark[]; at: number; hands: number; /** Whether it is time to work it out. */ due: boolean; /** How long that may take, in ms, if not as long as anything else does. */ takes?: number }
+type Next = { on: Change; leg: Leg; marks: Mark[]; at: number; hands: number; /** Whether it is time to work it out. */ due: boolean; /** How long that may take, in ms, if not as long as anything else does. */ takes?: number; /** Whether it takes over only while nothing shows: when it is too late for that, the next time it comes round. */ unseen?: boolean }
 let next: Next | null = null
 /** What it did last on its course, which way it swims, and since when it has been at rest there. */
 const past: Past & { flip: boolean; rests: number | null } = { turned: -Infinity, touched: -Infinity, worked: -Infinity, lunged: -Infinity, hid: -Infinity, last: null, flip: false, rests: null }
@@ -381,7 +384,25 @@ async function goOn($: EngineInterface, c: Change) {
   const last = c.marks[c.marks.length - 1]
   // (not while it hunts as it has landed; and a tour is about to go on by itself: nothing new is wanted before that)
   const soonest = Math.max(now + AHEAD_MS + 3 * work + 100, c.when.at + c.to.begin + (way.glides ? GLIDE * ms : 0), tour ? (hunted(c) ?? c.when.at + STOP_MS) + 4000 : hunted(c) ?? 0)
-  const ends = comesTo(lengthOf(way.leg))
+  const hunts = tour ? [] : huntsOf(course, way.leg), lasts = way.leg.again === undefined ? 0 : (lengthOf(way.leg) - way.leg.again) * ms
+  if (hunts.length) {
+    // What comes next takes over while it lies in wait for what it hunts, where nothing shows of that: the last time that it does so before all of this
+    // begins again, or, if it is too late for that, the first time after it. From when it is through with that hunt on, all is new.
+    for (let late = 0; late === 0 || (lasts && late < 40 * lasts); late += lasts || 1) {
+      const those = hunts.filter(h => (late === 0 || h.begins >= way.leg.again!) && comesTo(h.begins + LURKS[1]) + late > soonest + 300)
+      const hunt = late ? those[0] : those.at(-1)
+      if (!hunt) continue
+      const { n, to, into } = course.clips[hunt.clip]!, begins = comesTo(hunt.begins) + late, at = begins + n * ms
+      const been = did(course, c.marks.filter(m => m.at <= begins + 1).at(-1)?.past ?? past, hunt.clip, begins, ms), from: Leg = { parts: [], round: to, into, flip: hunt.flip }
+      const what = stretch(course, from, been, at, at, at, false, 0, round, ms, Math.random)
+      if (!what) break
+      const hands = await stillest($, endAt(c, 0), Math.max(soonest, begins + LURKS[0] * ms), begins + LURKS[1] * ms, ms)
+      return goThen($, { on: c, leg: joined(from, what.leg, Math.round((what.begins - at) / ms)), marks: what.marks, at, hands, due: false, unseen: true })
+    }
+  }
+  // (what goes on again and again does so for a while: each time something new takes over, that may show)
+  let ends = comesTo(lengthOf(way.leg))
+  while (lasts && !calm && ends < Math.max(soonest, c.when.at + LONG_MS)) ends += lasts
   const what = stretch(course, way.leg, last?.past ?? past, now, ends, soonest, calm, now - (past.rests ?? now), round, ms, Math.random)
   if (!what) {
     // nothing that it may do just now: it is asked again in a while
@@ -637,6 +658,12 @@ function restsFrom(course: Course, { leg, from }: Going, length: number, ms: num
   return { leg: { ...rest.leg, parts: [...parts, ...rest.leg.parts], again: rest.leg.again! + until - from + before }, from: before }
 }
 
+/** What it is just doing, and then all that it does for a while (see `whole`). */
+function busyFrom(course: Course, { leg, from }: Going, length: number, ms: number, at: number): Going {
+  const before = Math.min(from, BEFORE), until = Math.max(lengthOf(leg), from + 1), parts = between(leg, from - before, until, length)
+  return { leg: whole(course, { ...since(leg, until, length), parts }, past, at - before * ms, length, ms, Math.random), from: before }
+}
+
 /** Works out one flight and sends it on its way; comes back once the app has it, or without one if by then something else is wanted. */
 async function fly($: EngineInterface, want: { skin: string; mode: Mode }) {
   const was = current!
@@ -649,8 +676,8 @@ async function fly($: EngineInterface, want: { skin: string; mode: Mode }) {
   let end = -Infinity
   // the flight from there to "idle" is a longer one, and takes longer to work out
   const home = want.mode === 'idle' && ends(was) !== null
-  const whole = want.mode === 'idle' && (await allSkins($))[want.skin]?.modes.idle.course ? REST_MS : 0
-  const need = () => (home ? work * LONGER : work) + whole
+  const more = !(await allSkins($))[want.skin]?.modes[want.mode].course ? 0 : want.mode === 'idle' ? REST_MS : BUSY_MS
+  const need = () => (home ? work * LONGER : work) + more
   const over = want.skin === was.to.skin && want.mode === 'idle' || tour ? ends(was) : null
   if (over !== null) {
     const soon = () => need() + TRIP_MS + FETCH_MS / 2 + LEAD + 40
@@ -675,8 +702,8 @@ async function fly($: EngineInterface, want: { skin: string; mode: Mode }) {
     const { ms, round } = was.to.film as { ms: number; round: number }
     let late = 0
     const again = was.to.way!.leg, lasts = again.again === undefined ? round : lengthOf(again) - again.again // (a long swim: as it ends the next time)
-    while (join.at + late < at) late += lasts * ms
-    at = late ? join.at + late : join.hands < at ? join.at - Math.floor((join.at - at) / ms) * ms : join.hands
+    while ((join.unseen ? join.hands : join.at) + late < at) late += lasts * ms
+    at = join.unseen ? join.hands + late : late ? join.at + late : join.hands < at ? join.at - Math.floor((join.at - at) / ms) * ms : join.hands
     join.at += late
     for (const m of join.marks) m.at += late
     for (let t = started; t < at - AHEAD_MS - 2 * takes(); t = await $.clock.now()) {
@@ -715,7 +742,8 @@ async function fly($: EngineInterface, want: { skin: string; mode: Mode }) {
   const near = level && want.skin === was.to.skin && was.to.film.near.includes(want.mode)
   const goes: Going | null = !same ? null : join ? joinedTo(join.leg, between(was.to.way!.leg, placeAt(was, at), placeAt(was, join.at), was.to.film.round!)) : was.to.way!.leg.again !== undefined ? leaves(same, was.to.way!.leg, placeAt(was, at + SHIFTED)) : { leg: was.to.way!.leg, from: placeAt(was, at + SHIFTED) }
   const rests = goes && !join && want.mode === 'idle' && !tour // (it comes to rest: all of that at once, see `resting`)
-  const to = await restOf($, want.skin, want.mode, when, 0, was.to.mode, rests ? restsFrom(same!, goes, was.to.film.round!, was.to.film.ms) : goes, !join && !near)
+  const busy = goes && !join && want.mode !== 'idle' && !tour // (or it goes on with what it is at, and has all that comes next with it, too)
+  const to = await restOf($, want.skin, want.mode, when, 0, was.to.mode, rests ? restsFrom(same!, goes, was.to.film.round!, was.to.film.ms) : busy ? busyFrom(same!, goes, was.to.film.round!, was.to.film.ms, at) : goes, !join && !near)
   if (!to) throw new Error('nothing to fly to')
   const [from, into]: [End, End] = [endAt(was, at), ms => frameOf(to, ms)]
   if (to.way?.glides && want.skin === was.to.skin && was.to.mode === 'talking') to.push = pushOf(from, into)
@@ -737,7 +765,7 @@ async function fly($: EngineInterface, want: { skin: string; mode: Mode }) {
   if (!stays.length || (f && !flying.length)) throw new Error('too large to draw')
   const ready = await $.clock.now()
   // (a long swim is worked out at leisure, and tells nothing about the rest)
-  if (to.way?.leg.again === undefined) work = Math.round(Math.max(work * 0.8, ((ready - started) / (births && home ? LONGER : 1)) * 1.2 + 20))
+  if (!join?.takes) work = Math.round(Math.max(work * 0.8, (Math.max(0, ready - started - (join ? 0 : more)) / (births && home ? LONGER : 1)) * 1.2 + 20))
 
   // ---- up it goes, no earlier than it must: until then another state may still be wanted. And not before the
   // flight it sets off from has covered all that was there before that: so no more than the two are ever up. ----
@@ -747,10 +775,10 @@ async function fly($: EngineInterface, want: { skin: string; mode: Mode }) {
   const change = changeOf(when, to, stays, f, flying, true)
   current = change
   const now = await $.clock.now()
-  // of a loop in many drawings, only those with a turn until it has been covered (and a while longer, should that be late)
+  // of a loop in many drawings, only those with a turn until it has been covered (and a while longer, should that be late; as well as those whose turn is only just over, for the app may be behind)
   const needed = (l: Layer) => {
     const since = was.when.at + (l.part < was.stays ? was.to.begin : 0) // a flight's own are timed from its takeoff
-    return l.change !== was.id || (was.drawings[l.part]!.seen?.(now - since - 1000, at - since + 1200) ?? true)
+    return l.change !== was.id || (was.drawings[l.part]!.seen?.(now - since - LAGS_MS, at - since + LAGS_MS) ?? true)
   }
   await update($, stage, s => ({ ...s, layers: [...inSight(s.layers.length ? s.layers : layersOf(was), now).filter(needed), ...layersOf(change)] }))
   const kept = new Set((await read($, stage)).layers.map(l => l.change))
@@ -760,7 +788,7 @@ async function fly($: EngineInterface, want: { skin: string; mode: Mode }) {
   $.clock.after(Math.max(0, when.at + (f ? f.length : COVERED_MS) + AFTER_MS - (await $.clock.now())), () => tidy($, change))
   if (to.way) {
     change.marks = join ? join.marks : same && was.to.way!.leg.again === undefined ? was.marks.filter(m => m.at > at) : []
-    if (rests || (!same && to.way.leg.parts.length)) {
+    if (rests || busy || (!same && to.way.leg.parts.length)) {
       const { course, ms } = to.film
       change.marks = marksOf(course!, to.way.leg, when.at + to.begin - (to.way.from + (to.way.glides ? ahead(course!) : 0)) * ms, ms).filter(m => m.at > at)
     }
@@ -1143,6 +1171,8 @@ async function courseOf($: EngineInterface, skin: Skin, mode: Mode, way: Going |
       await $.clock.sleep(0)
     }
     if (rest) way = { leg: rest.leg, from: 0 }
+    // and while it is busy all that it does for a while
+    else if (flies && mode !== 'idle' && !tour) way = { leg: whole(course, way.leg, past, (await $.clock.now()) + LEAD, round.length, look.msPerFrame ?? speed, Math.random), from: 0 }
   } else round = await file(way.leg.round)
   if (!round) return null
   const length = round.length
@@ -1184,7 +1214,7 @@ async function courseOf($: EngineInterface, skin: Skin, mode: Mode, way: Going |
     const nth = new Map<string, number>(), frames: string[] = [], order: number[] = []
     const all: ReturnType<typeof shown>[] = []
     for (const p of leg.parts) {
-      const hides = course.clips[p.file - course.rounds]?.kind === 'hide'
+      const hides = mode === 'idle' && course.clips[p.file - course.rounds]?.kind === 'hide' // (while it thinks it is all there: see `file`)
       for (let k = p.at; k < p.at + p.n; k++) {
         const frame = p.file < course.rounds ? k % length : k
         all.push({ file: p.file, flip: p.flip, frame: hides && frame >= HIDDEN_FROM && frame < films.get(p.file)!.length - HIDDEN_TO ? frame - ((frame - HIDDEN_FROM) % 3) : frame })
