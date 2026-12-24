@@ -2,7 +2,7 @@ import { expect, mock, test } from 'claude-code/testing'
 import { after, ahead, anyRound, between, choose, did, faces, FACES, GLIDE, glided, hunting, huntsOf, joined, leaves, whole, lengthOf, lively, mirror, shown, since, thrown, wander, resting, LANDS, type Clip, type Course, type Leg, stretch, pictures } from '../hooks/course'
 import { chance, dance, storm, twist } from '../hooks/dance'
 import { COMES, DENSITY, finish, LONG as LONG_FLIGHT, murmuration, shadeOf, shift, type End } from '../hooks/murmur'
-import { apartStill, arrange, AWAY, flightDrawings, FRAME, loopDrawings, OVER, placeLoop, shiftDrawings, type Drawing, type Placed } from '../hooks/svg'
+import { apartStill, arrange, AWAY, flightDrawings, FRAME, asideDrawings, backdrop, loopDrawings, OVER, placeLoop, shiftDrawings, type Drawing, type Placed } from '../hooks/svg'
 
 const PANE = {
   plugin: 'avatar-pane',
@@ -1386,6 +1386,33 @@ test('a picture that fills the box and hardly moves: each drawing has what stand
   }
   expect(found.size).toBe(new Set(frames).size)
   expect(frames.every(f => found.has(f))).toBe(true)
+})
+
+test('a loop most of which stands still: its moving pieces lie side by side, all on show all the time, and make up every frame', { timeoutMs: 20000 }, () => {
+  const COLS = 100, ROWS = 40, look = { background: '#04110b', ink: '#bdf7c8', mid: '', faint: '', ramp: null, glow: 0.25 }
+  // two strands that sway over water, each at its own pace
+  const frames = Array.from({ length: 60 }, (_, i) => Array.from({ length: ROWS }, (_, r) => Array.from({ length: COLS }, (_, c) => {
+    const left = 20 + ((r + i) % 20), right = 70 + ((r + 2 * i) % 20)
+    return c === left || c === right ? 'x' : c === left + 1 ? ' ' : '.:;'[(r * 7 + c * 3) % 3]!
+  }).join('')).join('\n'))
+  const areas: [number, number, number, number][] = [[0, 20, 0, 50], [20, 40, 0, 50], [0, 40, 50, 100]]
+  const all = asideDrawings(frames, areas, { intro: [], loop: frames.map((_, i) => i) }, 1000 / 30, look, { begin: 0 })
+  expect(all.length).toBe(4)
+  const svgs = all.map(d => d(500))
+  // only the lowest has a background, and none has a turn to wait for or to end
+  expect(svgs.map(s => s.includes(backdrop(look.background)))).toEqual([true, false, false, false])
+  const signs = (svg: string) => [...svg.matchAll(/<text[^>]*>([^<]*)/g)].reduce((n, [, s]) => n + s!.replace(/\s/g, '').length, 0)
+  const strips = svgs.slice(1).map(s => s.split('<g id="i">')[1]!.split('<g style="transform:translateY(calc(var(--y)*').slice(1))
+  // what is written in all of them together is all there is in each frame: the right strand is back after ten frames, and is written ten times
+  expect(strips.map(s => s.length)).toEqual([20, 20, 10])
+  const still = signs(svgs[0]!)
+  frames.forEach((f, i) => expect(still + strips.reduce((n, s) => n + signs(s[i % s.length]!), 0)).toBe(f.replace(/\s/g, '').length))
+  // a piece too long for one drawing: then it goes as any other loop does
+  const play = { intro: [], loop: frames.map((_, i) => i) }
+  const sizes = (of: Drawing[]) => of.map(d => d(500).length), whole = sizes(asideDrawings(frames, [[0, ROWS, 0, COLS]], play, 1000 / 30, look, { begin: 0 }))
+  const turns = sizes(loopDrawings(frames, play, 1000 / 30, look, { begin: 0 }, 70_000))
+  expect([whole.length, whole[1]! > 70_000 ? 'long' : whole[1], turns.length > 1 ? 'turns' : turns.length]).toEqual([2, 'long', 'turns'])
+  expect(sizes(asideDrawings(frames, [[0, ROWS, 0, COLS]], play, 1000 / 30, look, { begin: 0 }, 70_000))).toEqual(turns)
 })
 
 test('what is behind an avatar does not fly: it fades as the flock takes off, and is all there as it lands', { timeoutMs: 20000 }, () => {

@@ -511,6 +511,65 @@ export function loopDrawings(frames: string[], play: Play, ms: number, look: Svg
   return allOf(partsOf(film(frames, look), play, ms, look, when, limit))
 }
 
+/**
+ * A loop most of which stands still, as one drawing of that and one for each of the `areas` where it moves, which lie side by side over it. They are all on show
+ * all the time. Where a loop's drawings take turns, each on a clock of its own, all depends on their clocks having started together; in the app some once
+ * started six seconds after the others, and from then on there was nothing at all to be seen for two seconds of every round, and the rest came in the wrong order.
+ * Here nothing waits for anything: at the worst one piece is a little behind the one next to it (and those load one right after the other).
+ */
+export function* asideSteps(frames: string[], areas: Area[], play: Play, ms: number, look: SvgLook, when: Plan, limit = SVG_LIMIT): Generator<void, Drawing[], void> {
+  const parts: Drawing[] = []
+  let made = pieces.get(frames)
+  if (!made || made.glow !== look.glow || made.areas !== areas) {
+    const all: Piece[] = []
+    for (const piece of piecesOf(frames, areas, look)) {
+      all.push(piece)
+      yield
+    }
+    pieces.set(frames, (made = { glow: look.glow, areas, all }))
+  }
+  const whole = (order: number[]): Turn[] => (order.length ? [{ part: 0, from: 0, to: order.length }] : [])
+  for (const [k, { film, at }] of made.all.entries()) {
+    const its: Play = at ? { intro: play.intro.map(i => at[i]!), loop: play.loop.map(i => at[i]!) } : { intro: [], loop: [0] }
+    parts.push(loopPart(film, its, { intro: whole(its.intro), loop: whole(its.loop) }, ms, look, when, { from: 0, to: film.strips.length, of: 1, nth: k }, 0))
+    yield
+  }
+  // (a piece too long for one drawing: then in turns after all)
+  return parts.every(d => d(1000).length <= limit) ? parts : yield* loopSteps(frames, play, ms, look, when, limit)
+}
+
+/** The same at once. */
+export const asideDrawings = (...of: Parameters<typeof asideSteps>): Drawing[] => allOf(asideSteps(...of))
+
+/** What a drawing of such a loop is of; and which of its pictures each frame of the loop has, unless there is but one. (A piece looks the same time and again while others move.) */
+type Piece = { film: Film; at?: number[] }
+const pieces = new WeakMap<string[], { glow: number; areas: Area[]; all: Piece[] }>()
+
+/** What stands still in the frames, and then what moves in each of the areas. */
+function* piecesOf(frames: string[], areas: Area[], look: SvgLook): Generator<Piece, void, void> {
+  const split = frames.map(f => f.split('\n')), rows = split.reduce((n, ls) => Math.max(n, ls.length), 0), cols = split.reduce((n, ls) => ls.reduce((m, l) => Math.max(m, l.length), n), 0)
+  const rest = Array.from({ length: rows }, (_, r) => [...(split[0]![r] ?? '').padEnd(cols)])
+  const moving = areas.map(([r0, r1, c0, c1]) => {
+    const its = split.map(() => [] as string[])
+    for (let r = r0; r < r1; r++) {
+      const cut = split.map(ls => (ls[r] ?? '').slice(c0, c1).padEnd(c1 - c0)), first = cut[0]!
+      const turns = Array.from({ length: c1 - c0 }, (_, c) => cut.some(l => l[c] !== first[c]))
+      turns.forEach((on, c) => { if (on) rest[r]![c0 + c] = ' ' })
+      cut.forEach((l, i) => its[i]!.push(turns.includes(true) ? ' '.repeat(c0) + [...l].map((ch, c) => (turns[c] ? ch : ' ')).join('') : ''))
+    }
+    return its
+  })
+  const lay = layOf(cols, rows), top = 6
+  const still = rest.map(l => l.join('').trimEnd()), c2 = centerOf([still.join('\n')])
+  yield { film: { ...lay.by(c2), strips: [''], still: still.map((l, y) => scattered(l, c2, top + (y + 1) * LINE_H - 3)).join(''), glow: lay.glow(look.glow) } }
+  for (const [k, its] of moving.entries()) {
+    const area = areas[k]!, middle = centerOf(its.map(ls => ls.join('\n')))
+    const nth = new Map<string, number>(), at = its.map(ls => ls.join('\n')).map(s => nth.get(s) ?? (nth.set(s, nth.size), nth.size - 1))
+    const strips = [...nth.keys()].map(s => s.split('\n').map((l, y) => textLine(l, middle, top + (area[0] + y + 1) * LINE_H - 3)).join(''))
+    yield { film: { ...lay.by(middle), bare: true, still: '', strips, glow: lay.glow(look.glow, area) }, at }
+  }
+}
+
 /** The same a step at a time, for one of dozens of drawings: they take a while. */
 export function* loopSteps(frames: string[], play: Play, ms: number, look: SvgLook, when: Plan, limit = SVG_LIMIT): Generator<void, Drawing[], void> {
   const f = film(frames, look)
@@ -818,7 +877,10 @@ export function arrange(n: number, shown: number[][], from?: number): number[] {
   return best
 }
 
-type Film = { strips: string[]; /** What is the same in every frame, drawn once. */ still?: string; /** How it is written where each drawing has a way of its own. */ own?: Own; step: number; /** The scale it is drawn at; `place` is that as a transform, and what is in it is moved to its place by `inner` (see `whole`). */ fit: number; place: string; inner: string; w: number; h: number; x0: number; glow: string }
+/** A part of a loop's grid: from a row up to another, and from a column up to another. */
+export type Area = [number, number, number, number]
+
+type Film = { /** Whether it lies over others that are to be seen around it: then it has no background. */ bare?: boolean; strips: string[]; /** What is the same in every frame, drawn once. */ still?: string; /** How it is written where each drawing has a way of its own. */ own?: Own; step: number; /** The scale it is drawn at; `place` is that as a transform, and what is in it is moved to its place by `inner` (see `whole`). */ fit: number; place: string; inner: string; w: number; h: number; x0: number; glow: string }
 /** What one drawing has that holds the frames `has`: what stands still in it, what of each frame does not, and what only fades. */
 type Drawn = { still: string; strips: string[]; veils?: Veil[] }
 /**
@@ -925,28 +987,38 @@ function film(frames: string[], look: SvgLook, stands?: string[], middle?: numbe
   const rows = frames.reduce((n, f) => Math.max(n, f.split('\n').length), 1)
   const cols = frames.reduce((n, f) => Math.max(n, ...f.split('\n').map(l => l.length)), 1)
   const pad = 6
-  const w = cols * CHAR_W + pad * 2
-  const h = rows * LINE_H + pad * 2
-  const c2 = middle ?? centerOf(frames)
-  const x0 = -(pad + (c2 * CHAR_W) / 2)
-  const fit = Math.round(Math.min(FRAME.width / w, FRAME.height / h) * 512) / 512 // (exactly held: see `whole`)
-  const tx = (FRAME.width - w * fit) / 2 - x0 * fit
-  const ty = (FRAME.height - h * fit) / 2
+  const c2 = middle ?? centerOf(frames), lay = layOf(cols, rows)
   const { moving, still } = stands ? { moving: frames.map(f => f.split('\n').map((l, r) => (stands[r]?.trim() ? [...l].map((ch, c) => (ch === stands[r]![c] ? ' ' : ch)).join('') : l)).join('\n')), still: stands.join('\n') } : apartStill(frames)
   const written = (f: string, line = textLine) => f.split('\n').map((l, y) => line(l, c2, pad + (y + 1) * LINE_H - 3)).join('')
   const stood = written(still, scattered), full = !stands && stood.length > DENSE
   const made: Film = {
     strips: full ? frames.map(() => '') : moving.map(f => written(f)),
     ...(full ? { own: ownOf(frames, c2, pad) } : { still: stood }),
-    step: FRAME.height / fit,
-    fit, place: `scale(${fx(fit, 9)})`, inner: ` transform="translate(${fx(tx / fit, 4)} ${fx(ty / fit, 4)})"`,
-    w, h, x0,
-    // (all of the box, told in what `place` makes of it: `inner` comes after. What lies outside is not drawn at all. Above and below it
-    // ends with the box: there the frames before and after lie, whose glow is not to be seen in this one.)
-    glow: glowOf(look.glow, w / 40, { x: -40, y: 0, w: FRAME.width / fit + 80, h: FRAME.height / fit }),
+    ...lay.by(c2),
+    glow: lay.glow(look.glow),
   }
   films.set(frames, { glow: look.glow, film: made })
   return made
+}
+
+/** How a grid lies in the box: `by`, with its rows placed by a column (doubled), and the glow of all of it, or of one area. */
+function layOf(cols: number, rows: number) {
+  const pad = 6, w = cols * CHAR_W + pad * 2, h = rows * LINE_H + pad * 2
+  const fit = Math.round(Math.min(FRAME.width / w, FRAME.height / h) * 512) / 512 // (exactly held: see `whole`)
+  const by = (c2: number) => {
+    const x0 = -(pad + (c2 * CHAR_W) / 2), tx = (FRAME.width - w * fit) / 2 - x0 * fit, ty = (FRAME.height - h * fit) / 2
+    return { step: FRAME.height / fit, fit, place: `scale(${fx(fit, 9)})`, inner: ` transform="translate(${fx(tx / fit, 4)} ${fx(ty / fit, 4)})"`, w, h, x0 }
+  }
+  // (all of the box, told in what `place` makes of it: `inner` comes after. What lies outside is not drawn at all. Above and below it
+  // ends with the box: there the frames before and after lie, whose glow is not to be seen in this one.)
+  const all = { x: -40, y: 0, w: FRAME.width / fit + 80, h: FRAME.height / fit }
+  const glow = (strength: number, area?: Area) => {
+    if (!area) return glowOf(strength, w / 40, all)
+    const far = (w / 40) * 3, left = (FRAME.width / fit - w) / 2 + pad, over = (FRAME.height / fit - h) / 2 + pad, [r0, r1, c0, c1] = area
+    const x = Math.max(all.x, left + c0 * CHAR_W - far), y = Math.max(0, over + r0 * LINE_H - far)
+    return glowOf(strength, w / 40, { x, y, w: Math.min(all.x + all.w, left + c1 * CHAR_W + far) - x, h: Math.min(all.h, over + r1 * LINE_H + far) - y })
+  }
+  return { by, glow }
 }
 
 /** How many frames a drawing plays on for after its turn, if the next one's turn is as long. */
@@ -992,7 +1064,7 @@ function piled(n: number, turns: { intro: Turn[]; loop: Turn[] }, lead: number, 
 }
 
 /** One of the `of` drawings of a loop: that with its frames `from` up to `to`, the `p`th from the bottom of the pile (and so is `part` in `turnsIn`). */
-function loopPart(f: Film, play: Play, turnsIn: { intro: Turn[]; loop: Turn[] }, ms: number, look: SvgLook, when: Plan, { from: first, to: end, of }: { from: number; to: number; of: number }, p: number, dense?: boolean): Drawing {
+function loopPart(f: Film, play: Play, turnsIn: { intro: Turn[]; loop: Turn[] }, ms: number, look: SvgLook, when: Plan, { from: first, to: end, of, nth: after }: { from: number; to: number; of: number; /** Which of those that go up together it is, where it has no turn to tell. */ nth?: number }, p: number, dense?: boolean): Drawing {
   const hand = handOf(dense), least = spareOf(ms, dense)
   /** What it draws: its own frames, and those it plays on with. */
   const has = Array.from({ length: end - first }, (_, i) => first + i)
@@ -1127,13 +1199,13 @@ function loopPart(f: Film, play: Play, turnsIn: { intro: Turn[]; loop: Turn[] },
   // The background comes in with the letters, not before them: when a busy page is late with those, what is under this shows a
   // little longer, and not an empty box. (Too faint to see, it is there from the start: what fades and moves has to have something in it.)
   const inside =
-    `<g id="z"><g id="f"><g id="a"><g id="b"><g fill-opacity="${FAINT}">${backdrop(look.background)}</g><g class="H">${backdrop(look.background)}</g>` +
+    `<g id="z"><g id="f"><g id="a"><g id="b">${f.bare ? '' : `<g fill-opacity="${FAINT}">${backdrop(look.background)}</g><g class="H">${backdrop(look.background)}</g>`}` +
     `<g transform="${f.place}"><g${f.glow ? ' filter="url(#g)"' : ''}><g>${drawn.still ? `<g class="H"${f.inner}>${drawn.still}</g>` : ''}${veils.map(v => v.svg).join('')}<g id="i"><g id="r"><g class="H"${f.inner}>${strip}</g></g></g></g></g></g><g class="H">${edges}</g>` +
     `</g></g></g></g>`
   const still = lettering(look.ink) + apart('z') + whole(f.step, f.fit, Math.max(0, ...(when.thrown ?? []).flat().map(d => Math.round(Math.abs(d) / NUDGE)))) + css + veils.map(v => v.css).join('')
   // Laid out one drawing after another; of many, each a while before its first turn, which may be long after the change.
   const turn = intro?.turns.find(t => t.part === p)?.from ?? play.intro.length + (loop.turns.find(t => t.part === p)?.from ?? 0)
-  const onWhen = [...new Set([...turnsIn.intro, ...turnsIn.loop].map(t => t.part))].indexOf(p)
+  const onWhen = after ?? [...new Set([...turnsIn.intro, ...turnsIn.loop].map(t => t.part))].indexOf(p)
   const letters = (at: number) => {
     const soon = when.on === undefined ? 0 : (when.letters ?? LETTERS.loop) + 90 * onWhen
     return Math.max(soon, of > 3 || when.end !== undefined ? at + turn * ms - SOON : 0)

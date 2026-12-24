@@ -63,6 +63,11 @@ export type SkinMode = {
   /** The characters that what is behind it is written in, where its picture has a background that fills the box: that doesn't fly, it goes and comes softly. */
   behind?: string
   /**
+   * Where it moves, if all the rest of a picture that fills the box stands still: pieces beside each other, each [from row, to row, from column, to column] of the size
+   * it is drawn at. Each piece is a drawing that has all of its movement, over one of what stands still: so none ever takes over from another.
+   */
+  areas?: [number, number, number, number][]
+  /**
    * It swims about for as long as it likes, never the same twice over: its rounds in `<mode>-<draw>.txt`, `-2` and on, and after those
    * its clips (see course.ts). A state `near` it that has the same course goes on from the same moment of it, frame for frame.
    */

@@ -28,7 +28,8 @@ def drift(w):
     a=soft(far,.18,1.25); long_=soft(far,1.05,1.45)
     side=np.sin(w-3.2*far+1.3*np.sin(ang))*1.+.5*np.sin(2*w-6.1*far+2.1*np.cos(ang)+1.1)+.22*np.sin(3*w-9*far+3*ang)
     out=.6*np.sin(w-2.*far+2.2*np.cos(ang)+2.)+.3*np.sin(2*w-4.*far+2*ang)
-    m=a*(50+46*long_); return m*(side*nx+out*np.cos(ang)), m*(side*ny+out*np.sin(ang))/1.25
+    m=a*(38+34*long_)*(1+1.5*soft(X4,1080,1230)); # (what is on the right lies nearer to her, and would hardly stir)
+    return m*(side*nx+out*np.cos(ang)), m*(side*ny+out*np.sin(ang))/1.25
 SHIFT=46*soft(425-X,0,60)-46*soft(X-1395,0,40) # the two long strands, nearer to her, so that they are in the picture
 # the five fingers that hang before her: down the middle of each from its knuckle to its tip, and half its breadth there. They stand a little farther apart than
 # in the still, where only thin lines part them, and none is less than three characters wide
@@ -38,17 +39,21 @@ TIPS=[[(806,498,8),(778,522,13),(764,552,14),(754,586,10),(748,610,6),(743,634,1
  [(894,500,8),(886,534,9),(880,570,12),(887,608,11),(897,640,6),(904,664,1)],
  [(908,500,9),(920,530,13),(926,562,14),(926,594,12),(922,622,7),(916,648,1)]]
 # without them: her breast in the shade of her hand, so that they stand before it, and the edge of her gown
-DEEP,SKIN,LINE=.30,.69,6 # how light her skin is in their shade, and they themselves; how broad the dark line round each is
+DEEP,LIT,SHADE,LINE,WIDE=.24,.68,.31,6,7 # how light her skin is in their shade, and they themselves along each side; how broad the dark round each is, and the shadows between
+dark=soft_((cv2.dilate(((me<.36)&(Y>470)&(Y<650)&(X<960)).astype(np.uint8),np.ones((WIDE,WIDE)))>0).astype(np.float32),1.5) # the shadows between them, as they are in the still
 BREAST=np.array([(762,470),(800,498),(850,506),(895,506),(930,500),(950,545),(975,590),(990,640),(996,678),(970,680),(920,662),(893,645),(868,622),(850,614),(830,614),(808,625),(775,657),(740,675),(700,683),(682,681)],np.int32)
-dark=soft_((cv2.dilate(((me<.36)&(Y>470)&(Y<650)&(X<960)).astype(np.uint8),np.ones((5,5)))>0).astype(np.float32),1.5) # the shadows between them, as they are in the still
 bare=me.copy(); zone=np.zeros((H,W),np.uint8); cv2.fillPoly(zone,[np.array([(800,498),(935,498),(935,720),(740,720),(735,560)],np.int32)],1); bare=np.where((zone>0)&(Y>512),.075,bare); c_=np.zeros((H,W),np.uint8); cv2.fillPoly(c_,[BREAST],1); c_=soft_(c_.astype(np.float32),1.2); bare=bare*(1-c_)+(DEEP*(1-dark)+.03*dark)*c_
 hand=np.zeros((H,W),np.uint8); cv2.fillPoly(hand,[np.array([(745,425),(765,430),(800,465),(840,487),(870,498),(905,492),(918,505),(912,516),(890,511),(840,511),(812,505),(790,494),(765,466)],np.int32)],1); hand=soft_(hand.astype(np.float32),1.); bare=bare*(1-hand)+np.maximum(me,.6)*hand; me=bare.copy()
 for P in TIPS:
     P=np.array(P,float); s=np.r_[0,np.cumsum(np.hypot(*np.diff(P[:,:2],axis=0).T))]; q=PchipInterpolator(s,P)(np.linspace(0,s[-1],60))
-    for more,tone in ((LINE,.05),(0,SKIN)):
-        one=np.zeros((H,W),np.uint8)
-        for x,y,r in q: cv2.circle(one,(round(x*16),round(y*16)),round((r+more)*16),255,-1,cv2.LINE_AA,4)
-        k=one.astype(np.float32)/255; me=me*(1-k)+tone*k
+    # each is round: light along its left, in shade along its right, and where it comes out from under the hand
+    edge,one,tone=(np.zeros((H,W),np.float32) for _ in range(3)); near=np.full((H,W),1e9,np.float32)
+    for n,(x,y,r) in enumerate(q):
+        x0_,x1_,y0_,y1_=int(x-26),int(x+27),int(y-26),int(y+27); gx,gy=X[y0_:y1_,x0_:x1_],Y[y0_:y1_,x0_:x1_]; dist=np.hypot(gx-x,gy-y); s=np.s_[y0_:y1_,x0_:x1_]
+        edge[s]=np.maximum(edge[s],np.clip(r+LINE-dist+.5,0,1)); one[s]=np.maximum(one[s],np.clip(r-dist+.5,0,1))
+        a_=q[min(n+1,len(q)-1)]-q[max(n-1,0)]; a_=a_[:2]/np.hypot(*a_[:2]); side=((gx-x)*-a_[1]+(gy-y)*a_[0])/max(r,3) # -1 at its right, 1 at its left
+        k=dist<near[s]; near[s]=np.where(k,dist,near[s]); tone[s]=np.where(k,SHADE+(LIT-SHADE)*soft(side,-.75,.35)*(.55+.45*soft(np.float32(n),4,20)),tone[s])
+    me=me*(1-edge)+.03*edge; me=me*(1-one)+tone*one
 me=np.maximum(me*(1-hand),bare*hand)
 warp=lambda a,x,y:cv2.remap(a,x.astype(np.float32),y.astype(np.float32),cv2.INTER_LINEAR,borderMode=cv2.BORDER_REPLICATE)
 X0,W0,Y0,H0=222,1217,11,1002
