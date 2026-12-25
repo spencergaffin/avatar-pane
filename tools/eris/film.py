@@ -1,11 +1,11 @@
-"""Her two pictures, in characters: `python film.py <folder for the films>`, where cut.npz and stand.npz lie (see cut.py and stand_cut.py). Idle is the first, thinking the second."""
-import sys, os, json, time, cv2, numpy as np; from multiprocessing import Pool; import move, stand; from letters import signs, written, cells
+"""Her second picture, in characters: `python film.py <ascii/eris>`, where stand.npz lies (see stand_cut.py). That is thinking; idle is made in scene/."""
+import sys, os, json, time, cv2, numpy as np; from multiprocessing import Pool; import stand; from letters import signs, written, cells
 C, R, FPS, STICK = 184, 76, 30, .014
 # Waves run out along her hair, from her head to its ends, and never back: the round is a whole turn of them, and has a picture for each of its frames.
 # So long, and no longer: her hair is then in five or six pieces. In ten, for a round of 160, the browser showed half as many pictures of it a second.
-ROUND = {'idle':112,'thinking':126}
+ROUND = {'thinking':126}
 SMALL = 42 # pictures of the version for phones, where all of her is in one drawing: its round takes as long
-PICTURES = {'idle':(move,107),'thinking':(stand,94)} # and the column where it is cut into the pieces of one side and of the other
+PICTURES = {'thinking':(stand,94)} # and the column where it is cut into the pieces of one side and of the other
 SOFT = {'thinking':.004} # standing, there is less of her hair, and so what is in between may show, too
 def job(j): n,at,c,r=j; return cells(PICTURES[n][0].picture(2*np.pi*at),c,r)
 def run(S,c,r,laps=2,stick=STICK):
@@ -58,6 +58,6 @@ def film(p,n,out):
 if __name__=='__main__':
     out=sys.argv[1]; os.makedirs(out,exist_ok=True)
     with Pool(4) as p: look={n:film(p,n,out) for n in PICTURES}
-    # writing, running and done are still to come: idle plays on through them
-    modes={m:{'label':n,**look.get(m,look['idle']),**({} if m in look else {'as':'idle'})} for m,n in (('idle','Idle'),('thinking','Thinking'),('talking','Writing'),('tool','Running'),('done','Done'))}
-    open(f'{out}/skin.json','w').write(json.dumps({'background':'#04110b','draw':C,'modes':modes},separators=(',',':')))
+    d=json.load(open(f'{out}/skin.json'))
+    for n,l in look.items(): d['modes'][n]={'label':d['modes'][n]['label'],**l}
+    open(f'{out}/skin.json','w').write(json.dumps(d,separators=(',',':')))

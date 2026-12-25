@@ -56,13 +56,6 @@ export type SkinMode = {
   gone?: { frame: number; at: [number, number]; opens?: number }
   /** There are so many of it, all alike but for how they go, in `<mode>-<draw>-2.txt` and on: each time it is another one. */
   takes?: number
-  /** It has other pictures besides the first, in `<mode>-<draw>-2.txt` and on, each with its own `areas` and `water`. For as long as it lasts it goes from one to another now and then (see faces.ts). */
-  faces?: { areas: Area[]; water: Water }[]
-  /**
-   * Between some of those there is a way drawn beforehand, in `<mode>-<draw>-<from>-<to>.txt`, by those two: she moves from the one into the other, and nothing flies. It begins with some frames of the loop it leaves,
-   * the last of its round (so many: `after`), comes to the other's at the frame `lands`, and that is there the frame `opens` of its round.
-   */
-  ways?: Record<string, { after: number; lands: number; opens: number }>
   /** It has no picture of its own (yet): it goes on as this other state, whose loop just plays on; only the label changes. */
   as?: Mode
   /** States whose picture is much the same as this one's: from here to there it only shifts (see `shift` in murmur.ts), and nothing flies. */
@@ -74,6 +67,11 @@ export type SkinMode = {
    * it is drawn at. Each piece is a drawing that has all of its movement, over one of what stands still: so none ever takes over from another.
    */
   areas?: Area[]
+  /**
+   * What it does as it stays there, once in every `of` frames (with `areas`, and those are then what moves beside that): `<mode>-<draw>-scene.txt` has for each of the frames what stands at the places `at`, in
+   * each row from a column up to another, or nothing where it is as in the round. `cuts`: the frames that its drawings begin with.
+   */
+  scene?: Scene
   /**
    * What lights up now and then, brighter than any character is by itself, where all the rest of it stands still (with `areas`): `at` these places, each [row, column, how many],
    * `when` in every `round` of so many ms: [from, how long it comes, how long it stays, how long it goes].
@@ -98,13 +96,14 @@ export type SkinMode = {
 
 /** A part of a loop's grid: from a row up to another, and from a column up to another. */
 export type Area = [number, number, number, number]
+export type Scene = { of: number; at: [number, number][]; cuts: number[] }
 /** Places beside each other on the grid: [row, column, how many]. */
 export type Spot = [number, number, number]
 /**
  * What is behind an avatar: the places that are its `own`, and stay out of all that; and how far that reaches from its middle `at`, all around it from the right on
  * by the clock, in units of the box: when it is at its widest, and at its narrowest.
  */
-export type Water = { own: Spot[]; at: [number, number]; edge: [number, number][] }
+export type Water = { own: Spot[]; at: [number, number]; edge: [number, number][]; /** Where none of it falls at all: [x, y, width, height] each, in the same units. */ off?: [number, number, number, number][] }
 
 export type Flares = { /** How much of it is to be seen in between, from 0 to 1. */ rest?: number; at: Spot[]; round: number; when: [number, number, number, number][] }
 

@@ -1,4 +1,4 @@
-"""She stands as she does in the still (see stand_cut.py); only her hair floats. `picture(w)` is one moment of the round, as in move.py."""
+"""She stands as she does in the still (see stand_cut.py); only her hair floats. `picture(w)` is one moment of the round, `w` from 0 to a whole turn."""
 import numpy as np, cv2
 from letters import soft, rim
 cv2.setNumThreads(1)

@@ -8,7 +8,7 @@
 // apart from the page's main thread, so nothing the app is busy with can hold
 // them up (see `apart`).
 
-import type { Area, Flares, Spot, Water } from './skins'
+import type { Area, Flares, Scene, Spot, Water } from './skins'
 
 /** The most characters an Svg's source may have. */
 const CAP = 131_072
@@ -519,24 +519,33 @@ export function loopDrawings(frames: string[], play: Play, ms: number, look: Svg
  * started six seconds after the others, and from then on there was nothing at all to be seen for two seconds of every round, and the rest came in the wrong order.
  * Here nothing waits for anything: at the worst one piece is a little behind the one next to it (and those load one right after the other).
  */
-export function* asideSteps(frames: string[], areas: Area[], play: Play, ms: number, look: SvgLook, when: Plan, limit = SVG_LIMIT, flares?: Flares, water?: Water): Generator<void, Drawing[], void> {
+export function* asideSteps(frames: string[], areas: Area[], play: Play, ms: number, look: SvgLook, when: Plan, limit = SVG_LIMIT, flares?: Flares, water?: Water, scene?: Act): Generator<void, Drawing[], void> {
   const parts: Drawing[] = []
   let made = pieces.get(frames)
   if (!made || made.glow !== look.glow || made.areas !== areas) {
     const all: Piece[] = []
-    for (const piece of piecesOf(frames, areas, look, water?.own)) {
-      all.push(piece)
+    const stage = scene && stageOf(frames, scene, look, water?.own)
+    for (const piece of piecesOf(stage?.beside ?? frames, areas, look, water?.own)) {
+      // (under a scene lies how it begins, all of it: whatever may be late there, she is never gone)
+      all.push(stage && !all.length ? { film: stage.first } : piece)
       yield
     }
-    pieces.set(frames, (made = { glow: look.glow, areas, all }))
+    pieces.set(frames, (made = { glow: look.glow, areas, all, ...(stage ? { stage } : {}) }))
   }
   const whole = (order: number[]): Turn[] => (order.length ? [{ part: 0, from: 0, to: order.length }] : [])
   for (const [k, { film, at }] of made.all.entries()) {
-    const its: Play = at ? { intro: play.intro.map(i => at[i]!), loop: play.loop.map(i => at[i]!) } : { intro: [], loop: [0] }
+    const its: Play = at ? { intro: play.intro.map(i => at[i % at.length]!), loop: play.loop.map(i => at[i % at.length]!) } : { intro: [], loop: [0] }
+    // (beside a scene it goes round several times in that: told once is enough)
+    if (at && its.loop.length > at.length && its.loop.length % at.length === 0 && its.loop.every((n, i) => n === its.loop[i % at.length])) its.loop.length = at.length
     // (light and shade drift over all but the last: that is the avatar itself)
     if (water && k === made.all.length - 1) parts.push(tideOf(look, when, water))
-    parts.push(loopPart(film, its, { intro: whole(its.intro), loop: whole(its.loop) }, ms, look, when, { from: 0, to: film.strips.length, of: 1, nth: parts.length, sheets: at ? SHEETS : 1 }, 0))
+    parts.push(loopPart(film, its, { intro: whole(its.intro), loop: whole(its.loop) }, ms, look, when, { from: 0, to: film.strips.length, of: 1, nth: parts.length, sheets: at ? Math.max(SHEETS, Math.ceil(film.strips.length / LONG_STRIP)) : 1 }, 0))
     yield
+    if (!k && made.stage) {
+      const acts = yield* partsOf(made.stage.film, play, ms, look, { ...when, sheets: SHEETS, holds: 3 }, limit)
+      if (!acts.length) return []
+      parts.push(...acts)
+    }
   }
   // (a piece too long for one drawing: then in turns after all)
   const all = parts.every(d => d(1000).length <= limit) ? parts : yield* loopSteps(frames, play, ms, look, when, limit)
@@ -550,6 +559,11 @@ export function* asideSteps(frames: string[], areas: Area[], play: Play, ms: num
  * picture is in its place for two others' time before it is seen, and a strip has three times as long to get to the next.
  */
 const SHEETS = 3
+/**
+ * How many frames a strip that goes on for good should have at the most. Of one with no more than 10 the browser keeps all painted, and only pushes it along; a longer one
+ * is painted anew with every picture, and all the page with it: with 28 to a strip that halved how many pictures were shown.
+ */
+const LONG_STRIP = 9
 
 /** What flares up now and then, as a drawing by itself on top of all the others: only how strongly it is to be seen changes, so it comes and goes as softly as can be. */
 function flareOf(frames: string[], { at, round, when: times, rest = 0 }: Flares, ms: number, look: SvgLook, when: Plan, nth: number): Drawing {
@@ -584,8 +598,6 @@ const wayOf = (leg: number): [number, number] => [TIDE.sway * (0.7 * Math.sin((2
  * seconds and has two breaths in it, one deeper than the other; no two parts of the edge go together.
  */
 const RIM = { size: 90, lasts: 24 }
-/** How long one breath of it takes, in ms: it begins and ends about as wide as it gets. */
-export const BREATH = (RIM.lasts / 2) * 1000
 /** How far in the `i`th of them has pushed, from 0 to 1, so many seconds into the round. */
 const pull = (s: number, i: number) => {
   const a = (2 * Math.PI * s) / RIM.lasts, breath = 0.5 - 0.5 * Math.cos(2 * a - 0.75 * Math.sin(2.4 * i))
@@ -629,7 +641,10 @@ function tide(color: string, water: Water, still?: number): Veil {
 /** That as a drawing by itself, to lie between what is behind the avatar and the avatar: with as little around it as can be, for all that costs once more. */
 function tideOf(look: SvgLook, when: Plan, water: Water): Drawing {
   const veil = tide(look.background, water)
-  return Object.assign((zero: number) => root(`<style>${veil.plays(zero + when.begin)}</style><style>${apart('z')}${veil.css}</style>`, '', `<g id="z">${veil.svg}</g>`), { seen: () => true })
+  // (where she moves, no shade falls: there she lies below it)
+  const off = water.off?.map(([x, y, w, h]) => `M${x} ${y}h${w}v${h}h${-w}z`).join('')
+  const svg = off ? `<clipPath id="c"><path clip-rule="evenodd" d="M${-FRAME.width} ${-FRAME.height}h${FRAME.width * 3}v${FRAME.height * 3}h${-FRAME.width * 3}z${off}"/></clipPath><g clip-path="url(#c)">${veil.svg}</g>` : veil.svg
+  return Object.assign((zero: number) => root(`<style>${veil.plays(zero + when.begin)}</style><style>${apart('z')}${veil.css}</style>`, '', `<g id="z">${svg}</g>`), { seen: () => true })
 }
 
 /** How much stronger the glow of what flares up is. */
@@ -640,7 +655,51 @@ export const asideDrawings = (...of: Parameters<typeof asideSteps>): Drawing[] =
 
 /** What a drawing of such a loop is of; and which of its pictures each frame of the loop has, unless there is but one. (A piece looks the same time and again while others move.) */
 type Piece = { film: Film; at?: number[] }
-const pieces = new WeakMap<string[], { glow: number; areas: Area[]; all: Piece[] }>()
+const pieces = new WeakMap<string[], { glow: number; areas: Area[]; all: Piece[]; stage?: Stage }>()
+
+/** A scene (see skins.ts), and the round that goes on beside it. */
+export type Act = Scene & { round: string[] }
+/** What a scene is drawn from: all but what moves beside it, as a film of its own; how that begins; and what moves beside it, frame by frame of the round. */
+type Stage = { film: Film; first: Film; beside: string[] }
+/**
+ * A scene plays in drawings that take turns, each with a background and all that stands still in it, and what moves beside it lies over them, always on show. In each of
+ * those drawings the even rows and the odd ones are on strips of their own: with every picture only one or the other change, so there is half as much of them.
+ */
+function stageOf(frames: string[], { at: places, cuts, round }: Act, look: SvgLook, own: Spot[] = []): Stage {
+  const its = round.map(f => f.split('\n')), cols = its.reduce((n, ls) => ls.reduce((m, l) => Math.max(m, l.length), n), 0), rows = its.reduce((n, ls) => Math.max(n, ls.length), 0)
+  const cut = Array.from({ length: rows }, (_, r) => places[r] ?? ([0, 0] as [number, number])), none = (r: number) => ' '.repeat(cut[r]![1] - cut[r]![0])
+  const beside = its.map(ls => cut.map(([a, b], r) => { const l = (ls[r] ?? '').padEnd(cols); return l.slice(0, a) + none(r) + l.slice(b) }))
+  // of what is beside it, all that stands still
+  const stays = cut.map((_, r) => {
+    const lines = [...new Set(beside.map(ls => ls[r]!))], first = lines[0]!
+    return lines.length < 2 ? first : [...first].map((ch, c) => (lines.every(l => l[c] === ch) ? ch : ' ')).join('')
+  })
+  const lines = frames.map(f => f.split('\n')).map(ls => cut.map(([a, b], r) => (a === b ? stays[r]! : stays[r]!.slice(0, a) + (ls[r] ?? '').slice(a, b).padEnd(b - a) + stays[r]!.slice(b))))
+  // (what is her own lies over all of it, in a drawing by itself: here, too, it would glow twice)
+  const c2 = centerOf([lines[0]!.map(l => l.trimEnd()).join('\n')])
+  for (const ls of lines) for (const [r, c, n] of own) ls[r] = ls[r]!.slice(0, c) + ' '.repeat(n) + ls[r]!.slice(c + n)
+  const lay = layOf(cols, rows), y = (r: number) => 6 + (r + 1) * LINE_H - 3, glow = lay.glow(look.glow), written = new Map<string, Drawn>()
+  const write = (has: number[]): Drawn => {
+    const key = has.join(), known = written.get(key)
+    if (known) return known
+    const lanes: Lane[] = [0, 1].map(lane => {
+      const nth = new Map<string, number>(), of = has.map(i => lines[i]!.filter((_, r) => r % 2 === lane).join('\n')).map(s => nth.get(s) ?? (nth.set(s, nth.size), nth.size - 1))
+      return { of, strips: [] }
+    })
+    let still = ''
+    for (const [l, lane] of lanes.entries()) {
+      const { still: s, strips } = once(Array.from({ length: Math.max(...lane.of) + 1 }, (_, k) => lines[has[lane.of.indexOf(k)]!]!.map((row, r) => (r % 2 === l ? row : ''))), c2, y)
+      still += s
+      lane.strips = strips
+    }
+    const drawn = { still, strips: [], lanes }
+    written.set(key, drawn)
+    return drawn
+  }
+  const on = cut.flatMap(([a, b], r) => (b > a ? [r] : []))
+  const film: Film = { ...lay.by(c2), strips: lines.map(() => ''), own: { write, fill: () => cuts }, glow, stir: lay.glow(look.glow, [Math.min(...on), Math.max(...on) + 1, Math.min(...on.map(r => cut[r]![0])), Math.max(...on.map(r => cut[r]![1]))]).replace('id="g"', 'id="h"') }
+  return { film, first: { ...lay.by(c2), strips: [''], still: lines[0]!.map((l, r) => scattered(l, c2, y(r))).join(''), glow }, beside: beside.map(ls => ls.join('\n')) }
+}
 
 /** What stands still in the frames, and then what moves in each of the areas; and last, by itself, what stands still at the places `own`, if they are given. */
 function* piecesOf(frames: string[], areas: Area[], look: SvgLook, own?: Spot[]): Generator<Piece, void, void> {
@@ -666,7 +725,9 @@ function* piecesOf(frames: string[], areas: Area[], look: SvgLook, own?: Spot[])
     const strips = [...nth.keys()].map(s => s.split('\n').map((l, y) => textLine(l, middle, top + (area[0] + y + 1) * LINE_H - 3)).join(''))
     yield { film: { ...lay.by(middle), bare: true, still: '', strips, glow: lay.glow(look.glow, area) }, at }
   }
-  if (own) yield { film: { ...lay.by(c2), bare: true, strips: [''], still: mine.map((l, y) => scattered(l, c2, top + (y + 1) * LINE_H - 3)).join(''), glow: lay.glow(look.glow) } }
+  // (its glow only as far as it goes: that is worked out with every picture, however still it stands)
+  const on = own?.length ? ([Math.min(...own.map(o => o[0])), Math.max(...own.map(o => o[0])) + 1, Math.min(...own.map(o => o[1])), Math.max(...own.map(o => o[1] + o[2]))] satisfies Area) : undefined
+  if (own) yield { film: { ...lay.by(c2), bare: true, strips: [''], still: mine.map((l, y) => scattered(l, c2, top + (y + 1) * LINE_H - 3)).join(''), glow: lay.glow(look.glow, on) } }
 }
 
 /** What of some lines stands at the places given, and what elsewhere: both with spaces where the other is. */
@@ -784,12 +845,12 @@ function* partsOf(f: Film, play: Play, ms: number, look: SvgLook, when: Plan, li
   // Where a drawing holds so few that what it plays on with (see `spareOf`) is much of it, that is reckoned with as it is cut.
   const dense = !!f.own || (tight && !apart && sizes.reduce((x, y) => x + y, 0) > (limit * sizes.length) / (4 * spareOf(ms)))
   let spare = spareOf(ms, dense), longest = Infinity, stuck = 0
-  let most = (limit - DENSE) * (when.holds ? 1.25 : 1) // (for one that is cut its own way; what full frames come to is reckoned on the high side)
+  let most = limit - DENSE // (for one that is cut its own way)
   /** As few as that takes, none fuller than need be. */
   const evenly = () => {
-    let best = f.own!.fill(most, when.holds ?? spare)
+    let best = f.own!.fill(most, spare)
     for (let low = most / 2, high = most, k = 0; k < 6; k++) {
-      const mid = (low + high) / 2, cuts = f.own!.fill(mid, when.holds ?? spare)
+      const mid = (low + high) / 2, cuts = f.own!.fill(mid, spare)
       if (cuts.length > best.length) low = mid
       else [best, high, most] = [cuts, mid, mid] // (what is too long after all is cut down from here: from further up, the next ones came out just the same)
     }
@@ -903,7 +964,7 @@ export function flightDrawings(frames: Placed[], ms: number, look: SvgLook, bloo
 /** How long what is behind an avatar takes to go, and to come, in ms. */
 const VEIL = 1000
 /** Something that stands still in a flight, and only fades. `plays`: when, for a drawing that begins `at`. */
-type Veil = { svg: string; css: string; plays: (at: number) => string; /** It lies over the frames, not under them. */ over?: boolean }
+type Veil = { svg: string; css: string; plays: (at: number) => string }
 
 /** What is behind the avatars that a flight goes between (see `Flight` in murmur.ts). `water`: light and shade drift over that of the first, but for these places, and have for so many ms at the takeoff. (They
  * stand still for the second that it takes to go.) */
@@ -930,29 +991,6 @@ function veilsOf({ from, into, lands, water }: Behind, ms: number, color: string
 export function shiftDrawings(frames: Placed[], ms: number, look: SvgLook, end: number, limit = SVG_LIMIT): Drawing[] {
   const last = frames.length - 1
   return allOf(partsOf(film(onCells(frames, frames[0]!), look, undefined, frames[last]!.c2), { intro: frames.map((_, i) => i), loop: [last] }, ms, look, { begin: 0, on: 0, letters: LETTERS.takeoff, end, sheets: SHEETS }, limit))
-}
-
-/**
- * The way from one picture of an avatar to another, drawn beforehand: a film that is seen once, all of whose frames are full ones. In each of its drawings what stands
- * still while that has its turn is written once. The first `goes` frames are those of the loop that it leaves (`of`): over them the light and shade that drifted over what is behind
- * that one stand still, as they have come to be by then (`since` ms after they began), and fade.
- */
-export function wayDrawings(frames: string[], ms: number, look: SvgLook, end: number, goes = 0, left?: { of: string[]; water: Water; since: number }, limit = SVG_LIMIT): Drawing[] {
-  const last = frames.length - 1, c2 = centerOf(frames), rows = frames[0]!.split('\n').length, cols = frames.reduce((n, f) => Math.max(n, ...f.split('\n').map(l => l.length)), 1), lay = layOf(cols, rows)
-  const f: Film = { ...lay.by(c2), strips: frames.map(() => ''), glow: lay.glow(look.glow) }
-  const mine = left && pieces.get(left.of)?.all.at(-1)?.film, shade = mine && left && tide(look.background, left.water, left.since).svg
-  const veil: Veil | null = !shade ? null : {
-    over: true,
-    // (over what is behind it, and under what stands still of the avatar itself, as in the loop's own pile)
-    svg: `<g id="v" class="H">${shade}</g><g transform="${mine.place}"><g${mine.glow ? ' filter="url(#g)"' : ''}><g class="H"${mine.inner}>${mine.still ?? ''}</g></g></g>`,
-    css: '@keyframes v{from{opacity:1}to{opacity:0}}',
-    plays: at => `#v{animation:v ${goes * ms}ms ease-in-out ${fx(at, 1)}ms both}`,
-  }
-  // Until then it is the loop that it leaves, and has drawings of its own. (As the last of those goes, over the next, it stays as it was: by then next to nothing has moved.)
-  const own = ownOf(frames, c2, 6, true, from => (veil && from < goes ? veil.svg.length : 0), veil ? [goes] : [])
-  const bare = veil && new Map(frames.slice(0, goes).map((f, i) => [i, splitBy(f.split('\n'), left!.water.own)[1]]))
-  f.own = { ...own, write: has => (veil && has[0]! < goes ? { ...once(has.map(i => bare!.get(Math.min(i, goes - 1))!), c2, y => 6 + (y + 1) * LINE_H - 3), veils: [veil] } : own.write(has)) }
-  return allOf(partsOf(f, { intro: frames.map((_, i) => i), loop: [last] }, ms, look, { begin: 0, on: 0, letters: LETTERS.takeoff, end, sheets: SHEETS, holds: 3 }, limit))
 }
 
 /**
@@ -1018,9 +1056,11 @@ export function arrange(n: number, shown: number[][], from?: number): number[] {
 }
 
 
-type Film = { /** Whether it lies over others that are to be seen around it: then it has no background. */ bare?: boolean; strips: string[]; /** What is the same in every frame, drawn once. */ still?: string; /** How it is written where each drawing has a way of its own. */ own?: Own; step: number; /** The scale it is drawn at; `place` is that as a transform, and what is in it is moved to its place by `inner` (see `whole`). */ fit: number; place: string; inner: string; w: number; h: number; x0: number; glow: string }
+type Film = { /** Whether it lies over others that are to be seen around it: then it has no background. */ bare?: boolean; strips: string[]; /** What is the same in every frame, drawn once. */ still?: string; /** How it is written where each drawing has a way of its own. */ own?: Own; /** The glow of what moves in it, by itself, where that is apart from what stands still (see `Lane`): then only so much of the box is lit anew with each picture. */ stir?: string; step: number; /** The scale it is drawn at; `place` is that as a transform, and what is in it is moved to its place by `inner` (see `whole`). */ fit: number; place: string; inner: string; w: number; h: number; x0: number; glow: string }
 /** What one drawing has that holds the frames `has`: what stands still in it, what of each frame does not, and what only fades. */
-type Drawn = { still: string; strips: string[]; veils?: Veil[] }
+type Drawn = { still: string; strips: string[]; veils?: Veil[]; /** Instead of `strips`: some rows on strips of their own, that change less often than the frames do. */ lanes?: Lane[] }
+/** Its pictures, and which of them each frame has that is drawn. */
+type Lane = { of: number[]; strips: string[] }
 /**
  * Where most of a picture stands still, or fades behind the flock: what is the same in the few frames that a drawing holds is written once in that one, and
  * that is far more than what is the same in all of them. `fill`: where each drawing begins, if one is to have no more than `most` characters
@@ -1065,8 +1105,7 @@ function once(its: string[][], c2: number, at: (y: number) => number): { still: 
 }
 
 /** A loop written so. Its frames follow each other in the order they are numbered. */
-// (`last`: it goes but once, from the first to the last. `more`: what else a drawing has that begins with a frame.)
-function ownOf(frames: string[], c2: number, top: number, last = false, more: (from: number) => number = () => 0, must: number[] = []): Own {
+function ownOf(frames: string[], c2: number, top: number): Own {
   const lines = frames.map(f => f.split('\n')), n = frames.length, rows = lines.reduce((m, ls) => Math.max(m, ls.length), 0)
   /** What is not as it was in the frame before: each place as a number, by rows of 1000. */
   const turned = lines.map((ls, i) => {
@@ -1079,15 +1118,15 @@ function ownOf(frames: string[], c2: number, top: number, last = false, more: (f
   })
   const at = (y: number) => top + (y + 1) * LINE_H - 3
   const all = lines[0]!.reduce((m, l, y) => m + scattered(l, c2, at(y)).length, 0)
-  const open = (from: number) => {
-    const besides = all + more(from), places = new Set<number>(), touched = new Set<number>()
+  const open = () => {
+    const places = new Set<number>(), touched = new Set<number>()
     let held = 0
     return (frame: number) => {
       if (held++) for (const place of turned[frame]!) { places.add(place); touched.add(Math.floor(place / 1000)) }
-      return besides + held * (places.size * PLACE + touched.size * ROW + 45)
+      return all + held * (places.size * PLACE + touched.size * ROW + 45)
     }
   }
-  return { write: has => once(has.map(i => lines[i]!), c2, at), fill: filled(n, open, !last, must) }
+  return { write: has => once(has.map(i => lines[i]!), c2, at), fill: filled(n, open, true) }
 }
 /** What a place that changes costs in each frame of a drawing, and a row that has any: about so many characters, spaces and all. */
 const PLACE = 1.6, ROW = 60
@@ -1219,8 +1258,11 @@ function loopPart(f: Film, play: Play, turnsIn: { intro: Turn[]; loop: Turn[] },
     const way = (n: number) => (n ? `var(--e${Math.abs(n)})*${Math.sign(n)}` : '0px')
     return when.thrown?.length ? `transform:translate(calc(${way(x)}),calc(var(--y)*${frame === HOME ? 0 : -place[nth.get(frame)!]!}px + ${way(y)}))` : move(frame)
   }
+  // (A scene's drawings wait in their place, not to be seen at all: with a move of their own around the strips' the browser shows those half a pixel off, and that is soft.
+  // They are painted all the same, for this is known to change.)
   const show = (on: number) =>
-    on === WAITS ? `opacity:1;transform:translateX(${ASIDE}px)`
+    when.holds ? (on === RISES || on === FALLS ? `opacity:${on === RISES ? FAINT : 1};animation-timing-function:linear` : `opacity:${on === WAITS ? 0 : on}`)
+      : on === WAITS ? `opacity:1;transform:translateX(${ASIDE}px)`
       : on === RISES || on === FALLS ? `opacity:${on === RISES ? FAINT : 1};transform:translateX(0px);animation-timing-function:linear`
       : `opacity:${on};transform:translateX(0px)`
   const length = play.loop.length * ms
@@ -1282,7 +1324,7 @@ function loopPart(f: Film, play: Play, turnsIn: { intro: Turn[]; loop: Turn[] },
       if (!k) comes = from - ahead
       moves.push([!last ? from : was ? Math.min(left + (from - left > LONG_TURN ? LATER : LATE) + 10, from - ahead) : 0, order[t.from]!])
       const run = [...order.slice(t.from, t.to), ...Array.from({ length: cyclic ? more : Math.min(more, order.length - t.to) }, (_, j) => order[(t.to + Math.min(j, (when.holds ?? Infinity) - 1)) % order.length]!)]
-      run.forEach((frame, j) => { if ((j && frame !== run[j - 1]) || (when.thrown && !cyclic)) moves.push([from + j * ms, frame]) })
+      run.forEach((frame, j) => { if (j || (when.thrown && !cyclic)) moves.push([from + j * ms, frame]) })
       runs.push(run)
       if (!last) shows.push([0, 1])
       else if (!was || !stays(was.i)) {
@@ -1323,14 +1365,16 @@ function loopPart(f: Film, play: Play, turnsIn: { intro: Turn[]; loop: Turn[] },
     } else if (h.still) css += `#${id}{${h.still}}`
   }
   const strips = Array.from({ length: sheets }, () => '')
+  const drawn: Drawn = f.own?.write(has) ?? { still: f.still ?? '', strips: has.map(frame => f.strips[frame]!) }, veils = drawn.veils ?? []
   /** Where a sheet lies, and when it is to be seen, over one of the two orders: `then` is what is shown after that. */
-  const sheet = (id: string, k: number, marks: [number, number][], then: [number, number][], length: number, cyclic: boolean, once?: number) => {
-    const on = (frame: number) => place[nth.get(frame)!]! % sheets === k, spot = (frame: number) => Math.floor(place[nth.get(frame)!]! / sheets), all = [...marks, ...then]
+  const sheet = (id: string, k: number, marks: [number, number][], then: [number, number][], length: number, cyclic: boolean, once?: number, lane?: Lane) => {
+    const at = (frame: number) => (lane ? lane.of[nth.get(frame)!]! : place[nth.get(frame)!]!), on = (frame: number) => at(frame) % sheets === k, spot = (frame: number) => Math.floor(at(frame) / sheets), all = [...marks, ...then]
     const lies: [number, number][] = [], seen: [number, number][] = []
     marks.forEach(([t, frame], i) => {
       const next = on(frame) ? frame : (all.slice(i).find(([, f]) => on(f)) ?? marks.find(([, f]) => on(f)))?.[1]
       lies.push([t, next === undefined ? 0 : spot(next)])
-      seen.push([t, on(frame) ? 1 : FAINT])
+      // (of many strips only those whose turn is next lie there, too faint to see: each of them has to be drawn)
+      seen.push([t, on(frame) ? 1 : sheets === SHEETS || [1, 2].some(n => on((all[i + n] ?? marks[i + n - marks.length] ?? marks[0]!)[1])) ? FAINT : 0])
     })
     // (only where something changes)
     const changes = (of: [number, number][]) => of.filter(([, v], i) => !i || v !== of[i - 1]![1])
@@ -1346,9 +1390,13 @@ function loopPart(f: Film, play: Play, turnsIn: { intro: Turn[]; loop: Turn[] },
   }
   if (sheets > 1) {
     const round = loop.moves.filter(([t]) => t < length - 0.1)
-    for (let k = 0; k < sheets; k++) {
-      if (intro) sheet(`i${k}`, k, intro.moves, round, lead, false, lead + TAIL)
-      if (goes) sheet(`r${k}`, k, round, round, length, true)
+    for (const [l, lane] of (drawn.lanes ?? [undefined]).entries()) {
+      for (let k = 0; k < sheets; k++) {
+        const n = l * sheets + k
+        if (intro) sheet(`i${n}`, k, intro.moves, round, lead, false, lead + TAIL, lane)
+        if (goes) sheet(`r${n}`, k, round, round, length, true, undefined, lane)
+        if (lane) strips[n] = lane.strips.map((strip, i) => (i % sheets === k ? `<g style="transform:translateY(calc(var(--y)*${Math.floor(i / sheets)}px))">${strip}</g>` : '')).join('')
+      }
     }
   }
   if (intro) {
@@ -1360,8 +1408,7 @@ function loopPart(f: Film, play: Play, turnsIn: { intro: Turn[]; loop: Turn[] },
   if (sheets < 2 && goes) give('r', undefined, held(loop.moves, length, true, move))
   if (shared && (loop.moves.length || !intro?.runs.length)) give('b', undefined, loop.shows.length ? held(loop.shows, length, true, show) : { still: show(loop.moves.length ? 1 : 0) })
 
-  const drawn: Drawn = f.own?.write(has) ?? { still: f.still ?? '', strips: has.map(frame => f.strips[frame]!) }, veils = drawn.veils ?? []
-  has.forEach((_, i) => (strips[place[i]! % sheets] += `<g style="transform:translateY(calc(var(--y)*${Math.floor(place[i]! / sheets)}px))">${drawn.strips[i]}</g>`))
+  if (!drawn.lanes) has.forEach((_, i) => (strips[place[i]! % sheets] += `<g style="transform:translateY(calc(var(--y)*${Math.floor(place[i]! / sheets)}px))">${drawn.strips[i]}</g>`))
   // The frames before and after the one that shows lie right above and under the box. Where there is room for a bit of them, this covers
   // them. (A clip would do, but what is in one is blurred at times: see `whole`.)
   const edges = [-FRAME.height, FRAME.height].map(y => `<rect x="${-FRAME.width}" y="${y}" width="${FRAME.width * 3}" height="${FRAME.height}" fill="${look.background}"/>`).join('')
@@ -1369,7 +1416,7 @@ function loopPart(f: Film, play: Play, turnsIn: { intro: Turn[]; loop: Turn[] },
   // little longer, and not an empty box. (Too faint to see, it is there from the start: what fades and moves has to have something in it.)
   const inside =
     `<g id="z"><g id="f"><g id="a"><g id="b">${f.bare ? '' : `<g fill-opacity="${FAINT}">${backdrop(look.background)}</g><g class="H">${backdrop(look.background)}</g>`}` +
-    `<g transform="${f.place}"><g${f.glow ? ' filter="url(#g)"' : ''}><g>${veils.map(v => (v.over ? '' : v.svg)).join('')}${drawn.still ? `<g class="H"${f.inner}>${drawn.still}</g>` : ''}${strips.map((strip, k) => `<g id="i${sheets > 1 ? k : ''}"><g id="r${sheets > 1 ? k : ''}"><g class="H"${f.inner}>${strip}</g></g></g>`).join('')}</g></g></g>${veils.map(v => (v.over ? v.svg : '')).join('')}<g class="H">${edges}</g>` +
+    `<g transform="${f.place}"><g${f.glow ? ' filter="url(#g)"' : ''}><g>${veils.map(v => v.svg).join('')}${drawn.still ? `<g class="H"${f.inner}>${drawn.still}</g>` : ''}${drawn.lanes && f.stir ? '</g></g><g filter="url(#h)"><g>' : ''}${strips.map((strip, k) => `<g id="i${sheets > 1 ? k : ''}"><g id="r${sheets > 1 ? k : ''}"><g class="H"${f.inner}>${strip}</g></g></g>`).join('')}</g></g></g><g class="H">${edges}</g>` +
     `</g></g></g></g>`
   const still = lettering(look.ink) + apart('z') + whole(f.step, f.fit, Math.max(0, ...(when.thrown ?? []).flat().map(d => Math.round(Math.abs(d) / NUDGE)))) + css + veils.map(v => v.css).join('')
   // Laid out one drawing after another; of many, each a while before its first turn, which may be long after the change.
@@ -1396,7 +1443,7 @@ function loopPart(f: Film, play: Play, turnsIn: { intro: Turn[]; loop: Turn[] },
       (fresh ? `#f{animation:f ${TAIL}ms step-end ${fx(Math.max(0, at + loop.comes), 1)}ms both}@keyframes f{0%{opacity:0}0.1%,to{opacity:1}}` : when.on === undefined ? (look.fade ? `#f{animation:f ${look.fade}ms ease-out both}@keyframes f{from{opacity:0}to{opacity:1}}` : '') : when.on === 0 ? over('f', zero, when.end === undefined ? undefined : zero + when.end) : faint('f', zero + when.on)) +
       (letters(at) > 0 ? later(Math.round(letters(at)), when.end === undefined ? undefined : zero + when.end + 40) : '') +
       plays.map(({ id, once, names = [id] }) => `#${id}{animation:${names.map(name => (once !== undefined ? `${name} ${fx(once, 1)}ms step-end ${fx(at, 1)}ms both` : `${name} ${fx(length, 1)}ms step-end ${fx(at + wait, 1)}ms infinite${wait ? '' : ' both'}`)).join()}}`).join('') + veils.map(v => v.plays(at)).join('')
-    return root(`<style>${times}</style><style>${still}</style>`, f.glow, inside)
+    return root(`<style>${times}</style><style>${still}</style>`, f.glow + (drawn.lanes && f.stir ? f.stir : ''), inside)
   }
   return Object.assign(drawing, { seen })
 }
